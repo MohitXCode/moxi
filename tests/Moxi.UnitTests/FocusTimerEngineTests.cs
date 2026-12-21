@@ -157,6 +157,74 @@ public sealed class FocusTimerEngineTests
         Assert.Equal(expected, FocusTimerEngine.FormatTime(TimeSpan.FromSeconds(seconds)));
     }
 
+    [Fact]
+    public void WallClockAdjustments_DoNotAffectActiveMonotonicCountdown()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+
+        engine.StartOrResume();
+        clock.AdvanceMonotonicOnly(TimeSpan.FromMinutes(5));
+
+        // Manual forward jump of +2 hours must NOT prematurely complete the session.
+        clock.ShiftWallClock(TimeSpan.FromHours(2));
+        Assert.Null(engine.AdvanceAndCheckCompletion());
+        Assert.Equal(FocusTimerState.Running, engine.State);
+        Assert.Equal(TimeSpan.FromMinutes(20), engine.GetRemaining());
+
+        // Manual backward jump of -5 hours must NOT extend the session.
+        clock.ShiftWallClock(TimeSpan.FromHours(-5));
+        Assert.Null(engine.AdvanceAndCheckCompletion());
+        Assert.Equal(TimeSpan.FromMinutes(20), engine.GetRemaining());
+
+        // Real monotonic completion after remaining 20 minutes still fires normally.
+        clock.AdvanceMonotonicOnly(TimeSpan.FromMinutes(20));
+        var completed = engine.AdvanceAndCheckCompletion();
+        Assert.NotNull(completed);
+        Assert.Equal(1, engine.Stats.TotalSessions);
+    }
+
+    [Fact]
+    public void ReconcileAfterSystemResume_CompletesUsingUtcDeadlineWhenSleepPausedMonotonic()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+
+        engine.StartOrResume();
+        // Simulate sleep where monotonic counter stalled while wall clock advanced 40 minutes.
+        clock.ShiftWallClock(TimeSpan.FromMinutes(40));
+        var completed = engine.ReconcileAfterSystemResume();
+
+        Assert.NotNull(completed);
+        Assert.Equal(FocusTimerState.Completed, engine.State);
+        Assert.Equal(1, engine.Stats.TotalSessions);
+    }
+
+    [Fact]
+    public void Restore_PreservesCompletedStateAndClampsMalformedDurations()
+    {
+        var now = new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(now);
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+
+        engine.Restore(new FocusTimerSnapshot
+        {
+            Phase = FocusPhase.Focus,
+            State = FocusTimerState.Completed,
+            DurationTicks = TimeSpan.FromHours(999).Ticks, // malformed extreme value
+            RemainingTicks = TimeSpan.FromHours(500).Ticks,
+            Stats = new FocusSessionStats { CompletedInCycle = 1, TotalSessions = 1, TotalMinutes = 25 },
+        });
+        Assert.Equal(FocusTimerState.Completed, engine.State);
+        Assert.Equal(TimeSpan.Zero, engine.GetRemaining());
+        Assert.Equal(TimeSpan.FromMinutes(25), engine.Duration);
+
+        // Starting from Completed Focus transitions to ShortBreak.
+        engine.StartOrResume();
+        Assert.Equal(FocusPhase.ShortBreak, engine.Phase);
+        Assert.Equal(FocusTimerState.Running, engine.State);
+    }
+
     private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _utcNow = start.ToUniversalTime();
@@ -173,5 +241,9 @@ public sealed class FocusTimerEngineTests
             _utcNow += delta;
             _timestamp += delta.Ticks;
         }
+
+        public void AdvanceMonotonicOnly(TimeSpan delta) => _timestamp += delta.Ticks;
+
+        public void ShiftWallClock(TimeSpan delta) => _utcNow += delta;
     }
 }

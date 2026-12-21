@@ -91,10 +91,10 @@ public partial class TimerControl : UserControl
             return;
         }
 
-        // Do not intercept typing when entering a custom duration.
-        if (Keyboard.FocusedElement == CustomMinutesBox)
+        // Do not intercept typing when entering a custom duration or preferences.
+        if (Keyboard.FocusedElement is TextBox)
         {
-            if (e.Key == Key.Enter)
+            if (e.Key == Key.Enter && Keyboard.FocusedElement == CustomMinutesBox)
             {
                 _ = vm.ApplyCustomDurationCommand.ExecuteAsync(null);
                 e.Handled = true;
@@ -102,6 +102,7 @@ public partial class TimerControl : UserControl
             else if (e.Key == Key.Escape)
             {
                 vm.IsCustomDialogOpen = false;
+                vm.IsSettingsOpen = false;
                 e.Handled = true;
             }
 

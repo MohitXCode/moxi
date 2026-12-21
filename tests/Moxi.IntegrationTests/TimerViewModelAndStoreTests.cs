@@ -88,6 +88,55 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
         Assert.True(vm.IsRunning);
     }
 
+    [Fact]
+    public async Task TimerViewModel_BackgroundTimerCallback_CompletesWithoutVisualTick()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore();
+        var notifications = new List<FocusCompletionEvent>();
+
+        using var vm = new TimerViewModel(engine, store, clock, (ev, _) => notifications.Add(ev));
+        await vm.InitializeAsync();
+        await vm.SelectPresetAsync("1");
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+        Assert.Equal(1, clock.ActiveTimerCount);
+
+        // Advance clock and fire the scheduled ITimer directly — NEVER call RefreshVisualTick().
+        clock.AdvanceAndFireTimers(TimeSpan.FromMinutes(1));
+
+        Assert.Single(notifications);
+        Assert.Equal(FocusTimerState.Completed, vm.State);
+        Assert.Equal("Today: 1 session · 1 min", vm.StatsSummaryText);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_PreferencesAndShutdownFlush_PreserveRunningSessionAndStopWrites()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore();
+
+        using var vm = new TimerViewModel(engine, store, clock);
+        await vm.InitializeAsync();
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+
+        // Changing preferences while running must NOT discard the running session.
+        vm.ToggleSettingsCommand.Execute(null);
+        vm.PrefFocusMinutes = "50";
+        vm.PrefAutoStartBreaks = true;
+        await vm.ApplyPreferencesAsync();
+        Assert.True(vm.IsRunning);
+        Assert.Equal(50, engine.Options.FocusMinutes);
+        Assert.True(engine.Options.AutoStartBreaks);
+
+        // Shutdown flush persists final state and blocks subsequent writes.
+        Assert.True(await vm.FlushPendingSavesAsync());
+        var countAtShutdown = store.SaveCount;
+        await vm.PersistStateAsync();
+        Assert.Equal(countAtShutdown, store.SaveCount);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
@@ -99,6 +148,8 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
     private sealed class InMemoryTimerStore : IFocusTimerStore
     {
         public bool FailSave { get; set; }
+
+        public int SaveCount { get; private set; }
 
         public FocusTimerSnapshot? Saved { get; private set; }
 
@@ -112,6 +163,7 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
                 throw new IOException("Simulated write failure");
             }
 
+            SaveCount++;
             Saved = snapshot;
             return Task.CompletedTask;
         }
@@ -119,8 +171,11 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
 
     private sealed class ControllableTimeProvider(DateTimeOffset start) : TimeProvider
     {
+        private readonly List<FakeTimer> _timers = [];
         private DateTimeOffset _utc = start;
         private long _ticks;
+
+        public int ActiveTimerCount => _timers.Count(t => !t.Disposed);
 
         public override DateTimeOffset GetUtcNow() => _utc;
 
@@ -128,10 +183,58 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var t = new FakeTimer(callback, state, _ticks + dueTime.Ticks);
+            _timers.Add(t);
+            return t;
+        }
+
         public void Advance(TimeSpan delta)
         {
             _utc += delta;
             _ticks += delta.Ticks;
+        }
+
+        public void AdvanceAndFireTimers(TimeSpan delta)
+        {
+            Advance(delta);
+            foreach (var t in _timers.ToArray())
+            {
+                if (!t.Disposed && !t.Fired && _ticks >= t.DueTick)
+                {
+                    t.Fire();
+                }
+            }
+        }
+
+        private sealed class FakeTimer(TimerCallback callback, object? state, long dueTick) : ITimer
+        {
+            public long DueTick { get; private set; } = dueTick;
+
+            public bool Fired { get; private set; }
+
+            public bool Disposed { get; private set; }
+
+            public void Fire()
+            {
+                Fired = true;
+                callback(state);
+            }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                DueTick = dueTime.Ticks;
+                return !Disposed;
+            }
+
+            public void Dispose() => Disposed = true;
+
+            public ValueTask DisposeAsync()
+            {
+                Disposed = true;
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

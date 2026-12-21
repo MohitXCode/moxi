@@ -123,6 +123,29 @@ public sealed class PreviewFocusTimerStore : IFocusTimerStore
                 vm.IsCustomDialogOpen = true;
                 vm.CustomMinutesInput = "40";
                 break;
+
+            case "preferences":
+                vm.ToggleSettingsCommand.Execute(null);
+                break;
+
+            case "completed":
+                engine.Restore(new FocusTimerSnapshot
+                {
+                    Phase = FocusPhase.Focus,
+                    State = FocusTimerState.Completed,
+                    DurationTicks = TimeSpan.FromMinutes(25).Ticks,
+                    RemainingTicks = 0,
+                    Stats = new FocusSessionStats
+                    {
+                        TodayDateKey = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        TodaySessions = 3,
+                        TodayMinutes = 75,
+                        TotalSessions = 12,
+                        TotalMinutes = 300,
+                        CompletedInCycle = 3,
+                    },
+                });
+                break;
         }
 
         vm.SyncFromEngine();

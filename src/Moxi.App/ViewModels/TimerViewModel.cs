@@ -37,8 +37,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     private ITimer? _completionTimer;
     private bool _isInitialized;
     private bool _isStorageBlocked;
+    private bool _isShuttingDown;
     private bool _disposed;
     private string? _lastNotifiedSessionId;
+    private long _stateRevision;
+    private long _savedRevision;
 
     [ObservableProperty]
     private string _timeRemainingText = "25:00";
@@ -87,6 +90,36 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isConfirmingResetStats;
+
+    [ObservableProperty]
+    private bool _isSettingsOpen;
+
+    [ObservableProperty]
+    private bool _isConfirmingRestoreDefaults;
+
+    [ObservableProperty]
+    private string _prefFocusMinutes = "25";
+
+    [ObservableProperty]
+    private string _prefShortBreakMinutes = "5";
+
+    [ObservableProperty]
+    private string _prefLongBreakMinutes = "15";
+
+    [ObservableProperty]
+    private string _prefSessionsBeforeLongBreak = "4";
+
+    [ObservableProperty]
+    private bool _prefAutoStartBreaks;
+
+    [ObservableProperty]
+    private bool _prefAutoStartFocus;
+
+    [ObservableProperty]
+    private bool _prefNotificationsEnabled = true;
+
+    [ObservableProperty]
+    private bool _prefSoundEnabled = true;
 
     [ObservableProperty]
     private string _errorMessage = string.Empty;
@@ -184,10 +217,12 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var completed = _engine.AdvanceAndCheckCompletion();
+        // Reconcile explicitly against UTC deadline after system sleep/resume.
+        var completed = _engine.ReconcileAfterSystemResume();
         SyncFromEngine();
         if (completed is not null)
         {
+            Interlocked.Increment(ref _stateRevision);
             HandleCompletion(completed);
             _ = PersistStateAsync();
         }
@@ -298,9 +333,94 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     {
         _engine.ResetStats();
         IsConfirmingResetStats = false;
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
+
+    [RelayCommand]
+    private void ToggleSettings()
+    {
+        if (!IsSettingsOpen)
+        {
+            var opts = _engine.Options;
+            PrefFocusMinutes = opts.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            PrefShortBreakMinutes = opts.ShortBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            PrefLongBreakMinutes = opts.LongBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            PrefSessionsBeforeLongBreak = opts.SessionsBeforeLongBreak.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            PrefAutoStartBreaks = opts.AutoStartBreaks;
+            PrefAutoStartFocus = opts.AutoStartFocus;
+            PrefNotificationsEnabled = opts.NotificationsEnabled;
+            PrefSoundEnabled = opts.SoundEnabled;
+            IsConfirmingRestoreDefaults = false;
+            IsCustomDialogOpen = false;
+            ClearError();
+        }
+
+        IsSettingsOpen = !IsSettingsOpen;
+    }
+
+    [RelayCommand]
+    public async Task ApplyPreferencesAsync()
+    {
+        if (!TryParseRange(PrefFocusMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var focus) ||
+            !TryParseRange(PrefShortBreakMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var shortBreak) ||
+            !TryParseRange(PrefLongBreakMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var longBreak) ||
+            !TryParseRange(PrefSessionsBeforeLongBreak, 1, 12, out var cycle))
+        {
+            SetError($"Durations: {FocusTimerOptions.MinDurationMinutes}–{FocusTimerOptions.MaxDurationMinutes}m · Cycle: 1–12.");
+            return;
+        }
+
+        ClearError();
+        var updated = new FocusTimerOptions
+        {
+            FocusMinutes = focus,
+            ShortBreakMinutes = shortBreak,
+            LongBreakMinutes = longBreak,
+            SessionsBeforeLongBreak = cycle,
+            AutoStartBreaks = PrefAutoStartBreaks,
+            AutoStartFocus = PrefAutoStartFocus,
+            NotificationsEnabled = PrefNotificationsEnabled,
+            SoundEnabled = PrefSoundEnabled,
+        };
+
+        // Engine updates options without interrupting an active running session.
+        _engine.UpdateOptions(updated);
+        IsSettingsOpen = false;
+        Interlocked.Increment(ref _stateRevision);
+        SyncFromEngine();
+        await PersistStateAsync();
+    }
+
+    [RelayCommand]
+    private void RequestRestoreDefaults() => IsConfirmingRestoreDefaults = true;
+
+    [RelayCommand]
+    private void CancelRestoreDefaults() => IsConfirmingRestoreDefaults = false;
+
+    [RelayCommand]
+    private async Task ConfirmRestoreDefaultsAsync()
+    {
+        var defaults = new FocusTimerOptions();
+        _engine.UpdateOptions(defaults);
+        PrefFocusMinutes = defaults.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PrefShortBreakMinutes = defaults.ShortBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PrefLongBreakMinutes = defaults.LongBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PrefSessionsBeforeLongBreak = defaults.SessionsBeforeLongBreak.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PrefAutoStartBreaks = defaults.AutoStartBreaks;
+        PrefAutoStartFocus = defaults.AutoStartFocus;
+        PrefNotificationsEnabled = defaults.NotificationsEnabled;
+        PrefSoundEnabled = defaults.SoundEnabled;
+        IsConfirmingRestoreDefaults = false;
+        ClearError();
+        Interlocked.Increment(ref _stateRevision);
+        SyncFromEngine();
+        await PersistStateAsync();
+    }
+
+    private static bool TryParseRange(string raw, int min, int max, out int value) =>
+        int.TryParse(raw?.Trim(), out value) && value >= min && value <= max;
 
     public void SyncFromEngine()
     {
@@ -354,29 +474,60 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
     public async Task PersistStateAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || _isStorageBlocked)
+        if (_disposed || _isStorageBlocked || _isShuttingDown)
         {
             return;
         }
 
-        await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await PersistCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Flushes any pending timer state changes during application shutdown and prevents further writes.
+    /// Waits safely for any in-flight save to finish before returning.
+    /// </summary>
+    public async Task<bool> FlushPendingSavesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _isStorageBlocked)
+        {
+            return true;
+        }
+
+        _isShuttingDown = true;
+        CancelCompletionCallback();
+        return await PersistCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> PersistCoreAsync(CancellationToken cancellationToken)
+    {
+        var acquired = false;
         try
         {
+            await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            var targetRevision = Volatile.Read(ref _stateRevision);
             var snapshot = _engine.CreateSnapshot();
             await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _savedRevision, targetRevision);
             PostToUi(ClearError);
+            return true;
         }
         catch (OperationCanceledException)
         {
-            // Ignore cancellation during shutdown.
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             PostToUi(() => SetError("Could not save timer state locally."));
+            return false;
         }
         finally
         {
-            _saveGate.Release();
+            if (acquired)
+            {
+                _saveGate.Release();
+            }
         }
     }
 
@@ -518,6 +669,6 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         CancelCompletionCallback();
-        _saveGate.Dispose();
+        // Do not dispose _saveGate while an async save might still hold it; GC reclaims WaitHandle-free SemaphoreSlim.
     }
 }

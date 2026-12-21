@@ -1136,6 +1136,7 @@ public partial class MainWindow : Window
                 }
             }
 
+            await _viewModel.Timer.FlushPendingSavesAsync();
             _isExiting = true;
             Close();
             Application.Current.Shutdown(0);

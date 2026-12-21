@@ -39,7 +39,7 @@ Core priorities:
 - **Focus Timer (local Pomodoro):** Monotonic + UTC-deadline countdown engine with Start/Pause/Resume/Reset/Skip, presets (`15m`/`25m`/`45m`/`60m`/`Custom`), 4-session long-break cycle, sleep/resume and restart recovery, optional tray notifications & completion sound, local daily/total stats (`%LOCALAPPDATA%\Moxi\timer.json`), collapsed timer pill & combined media+timer pill, and scoped shortcuts (`Space`, `R`, `S`, `Esc`).
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (125 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (130 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 

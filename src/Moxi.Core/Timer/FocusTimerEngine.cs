@@ -103,6 +103,7 @@ public sealed class FocusTimerEngine
                 DurationTicks = _duration.Ticks,
                 RemainingTicks = rem.Ticks,
                 EndsAtUtc = _state == FocusTimerState.Running ? _endsAtUtc : null,
+                ActiveSessionId = _state == FocusTimerState.Running ? _activeSessionId : null,
                 LastCompletedSessionId = _lastCompletedSessionId,
             };
         }
@@ -124,14 +125,29 @@ public sealed class FocusTimerEngine
             _lastCompletedSessionId = snapshot.LastCompletedSessionId;
 
             var fallbackDuration = _options.GetDuration(_phase);
-            _duration = snapshot.DurationTicks > 0 ? TimeSpan.FromTicks(snapshot.DurationTicks) : fallbackDuration;
+            var maxAllowedTicks = TimeSpan.FromMinutes(FocusTimerOptions.MaxDurationMinutes).Ticks;
+            var safeDurationTicks = snapshot.DurationTicks > 0 && snapshot.DurationTicks <= maxAllowedTicks
+                ? snapshot.DurationTicks
+                : fallbackDuration.Ticks;
+            _duration = TimeSpan.FromTicks(safeDurationTicks);
 
             if (snapshot.State == FocusTimerState.Running && snapshot.EndsAtUtc is DateTimeOffset endsAtUtc)
             {
                 var remaining = endsAtUtc - _timeProvider.GetUtcNow();
+                if (remaining > _duration)
+                {
+                    // Guard against backward system clock jumps creating extreme countdowns.
+                    remaining = _duration;
+                    endsAtUtc = _timeProvider.GetUtcNow() + remaining;
+                }
+
+                var sessionId = string.IsNullOrWhiteSpace(snapshot.ActiveSessionId)
+                    ? $"restored-{endsAtUtc.ToUnixTimeSeconds()}"
+                    : snapshot.ActiveSessionId;
+
                 if (remaining <= TimeSpan.Zero)
                 {
-                    _activeSessionId = $"restored-{endsAtUtc.ToUnixTimeSeconds()}";
+                    _activeSessionId = sessionId;
                     return CompleteCurrentPhaseLocked(isRecovery: true);
                 }
 
@@ -140,14 +156,23 @@ public sealed class FocusTimerEngine
                 _startRemaining = remaining;
                 _startTimestamp = _timeProvider.GetTimestamp();
                 _endsAtUtc = endsAtUtc;
-                _activeSessionId = Guid.NewGuid().ToString("N");
+                _activeSessionId = sessionId;
                 return null;
             }
 
             if (snapshot.State == FocusTimerState.Paused && snapshot.RemainingTicks > 0)
             {
                 _state = FocusTimerState.Paused;
-                _remaining = TimeSpan.FromTicks(Math.Min(snapshot.RemainingTicks, _duration.Ticks));
+                _remaining = TimeSpan.FromTicks(Math.Clamp(snapshot.RemainingTicks, 1, _duration.Ticks));
+                _endsAtUtc = null;
+                _activeSessionId = null;
+                return null;
+            }
+
+            if (snapshot.State == FocusTimerState.Completed)
+            {
+                _state = FocusTimerState.Completed;
+                _remaining = TimeSpan.Zero;
                 _endsAtUtc = null;
                 _activeSessionId = null;
                 return null;
@@ -310,6 +335,45 @@ public sealed class FocusTimerEngine
         }
     }
 
+    /// <summary>
+    /// Reconciles an active running session explicitly after system sleep/resume using the UTC deadline,
+    /// since monotonic counters may pause during suspend on some Windows hardware.
+    /// </summary>
+    public FocusCompletionEvent? ReconcileAfterSystemResume()
+    {
+        lock (_gate)
+        {
+            if (_state != FocusTimerState.Running)
+            {
+                return null;
+            }
+
+            var monotonicRemaining = ComputeRemainingLocked();
+            if (_endsAtUtc is DateTimeOffset endsAtUtc)
+            {
+                var wallRemaining = endsAtUtc - _timeProvider.GetUtcNow();
+                var effective = wallRemaining < monotonicRemaining ? wallRemaining : monotonicRemaining;
+                if (effective <= TimeSpan.Zero)
+                {
+                    return CompleteCurrentPhaseLocked(isRecovery: true);
+                }
+
+                _remaining = effective;
+                _startRemaining = effective;
+                _startTimestamp = _timeProvider.GetTimestamp();
+                return null;
+            }
+
+            if (monotonicRemaining <= TimeSpan.Zero)
+            {
+                return CompleteCurrentPhaseLocked(isRecovery: true);
+            }
+
+            _remaining = monotonicRemaining;
+            return null;
+        }
+    }
+
     private TimeSpan ComputeRemainingLocked()
     {
         if (_state != FocusTimerState.Running)
@@ -317,17 +381,10 @@ public sealed class FocusTimerEngine
             return _remaining < TimeSpan.Zero ? TimeSpan.Zero : _remaining;
         }
 
-        // Use monotonic elapsed time during active execution; fall back to UTC deadline if sleep jumped past monotonic.
+        // Authoritative monotonic clock during normal execution: immune to manual forward/backward
+        // wall-clock adjustments, DST transitions, and time-zone changes.
         var monotonicElapsed = _timeProvider.GetElapsedTime(_startTimestamp);
         var byMonotonic = _startRemaining - monotonicElapsed;
-
-        if (_endsAtUtc is DateTimeOffset endsAtUtc)
-        {
-            var byWallClock = endsAtUtc - _timeProvider.GetUtcNow();
-            var effective = byWallClock < byMonotonic ? byWallClock : byMonotonic;
-            return effective <= TimeSpan.Zero ? TimeSpan.Zero : effective;
-        }
-
         return byMonotonic <= TimeSpan.Zero ? TimeSpan.Zero : byMonotonic;
     }
 

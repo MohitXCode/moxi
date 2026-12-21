@@ -134,6 +134,8 @@ public sealed record FocusTimerSnapshot
 
     public DateTimeOffset? EndsAtUtc { get; init; }
 
+    public string? ActiveSessionId { get; init; }
+
     public string? LastCompletedSessionId { get; init; }
 }
 
