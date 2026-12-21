@@ -22,6 +22,8 @@ public sealed class ClipboardViewModelTests
 
         public int SuppressionClearedCount { get; private set; }
 
+        public int PendingCapturesCancelledCount { get; private set; }
+
         public bool StartMonitoring()
         {
             if (!ShouldSucceedStart)
@@ -41,6 +43,8 @@ public sealed class ClipboardViewModelTests
         }
 
         public void SetPaused(bool paused) => IsPaused = paused;
+
+        public void CancelPendingCaptures() => PendingCapturesCancelledCount++;
 
         public void ClearSuppressionState() => SuppressionClearedCount++;
 
@@ -215,5 +219,71 @@ public sealed class ClipboardViewModelTests
         Assert.Null(vm.SelectedEntry);
         Assert.Empty(vm.Entries);
         Assert.True(fake.SuppressionClearedCount >= 1);
+    }
+
+    [Fact]
+    public void ConfirmClear_CancelsPendingCapturesClearsSuppressionAndPreservesMonitoring()
+    {
+        var fake = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(fake);
+        vm.EnableCommand.Execute(null);
+
+        fake.Emit("pinned item");
+        vm.TogglePinCommand.Execute(vm.Entries[0]);
+        vm.SearchQuery = "pinned";
+
+        vm.RequestClearCommand.Execute(null);
+        vm.ConfirmClearCommand.Execute(null);
+
+        Assert.Equal(1, fake.PendingCapturesCancelledCount);
+        Assert.Equal(1, fake.SuppressionClearedCount);
+        Assert.Empty(vm.Entries);
+        Assert.Equal(string.Empty, vm.SearchQuery);
+        Assert.Null(vm.SelectedEntry);
+        Assert.True(vm.IsEnabled);
+        Assert.True(fake.IsMonitoring);
+
+        // New eligible clipboard event afterward is still captured.
+        fake.Emit("fresh copy");
+        Assert.Single(vm.Entries);
+        Assert.Equal("fresh copy", vm.Entries[0].RawText);
+    }
+
+    [Fact]
+    public void WindowsClipboardService_UnregisterFailure_DisablesLogicallyAndPreventsDuplicateAdd()
+    {
+        var addCalls = 0;
+        var removeCalls = 0;
+        var service = new Moxi.Platform.Windows.Clipboard.WindowsClipboardService(
+            addListener: _ =>
+            {
+                addCalls++;
+                return true;
+            },
+            removeListener: _ =>
+            {
+                removeCalls++;
+                return false;
+            });
+
+        service.AttachHandleForTesting(new IntPtr(0x1234));
+        Assert.True(service.StartMonitoring());
+        Assert.True(service.IsMonitoring);
+        Assert.Equal(1, addCalls);
+
+        // Remove returns false: logical monitoring stops immediately, listener remains tracked.
+        service.StopMonitoring();
+        Assert.False(service.IsMonitoring);
+        Assert.Equal(1, removeCalls);
+
+        // Re-enabling must NOT call AddClipboardFormatListener a second time.
+        Assert.True(service.StartMonitoring());
+        Assert.True(service.IsMonitoring);
+        Assert.Equal(1, addCalls);
+
+        // Dispose is safe and idempotent.
+        service.Dispose();
+        service.Dispose();
+        Assert.False(service.IsMonitoring);
     }
 }

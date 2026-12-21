@@ -38,6 +38,10 @@ public sealed class PreviewClipboardService : IClipboardService
 
     public void SetPaused(bool paused) => IsPaused = paused;
 
+    public void CancelPendingCaptures()
+    {
+    }
+
     public void ClearSuppressionState()
     {
     }

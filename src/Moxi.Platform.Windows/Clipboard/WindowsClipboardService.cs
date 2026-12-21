@@ -18,12 +18,27 @@ public sealed class WindowsClipboardService : IClipboardService
     private const int RetryDelayMs = 25;
 
     private readonly Lock _gate = new();
+    private readonly Func<IntPtr, bool> _addListener;
+    private readonly Func<IntPtr, bool> _removeListener;
     private HwndSource? _source;
     private IntPtr _windowHandle;
     private bool _listenerRegistered;
     private bool _isMonitoring;
     private bool _isPaused;
     private bool _disposed;
+
+    public WindowsClipboardService()
+        : this(NativeMethods.AddClipboardFormatListener, NativeMethods.RemoveClipboardFormatListener)
+    {
+    }
+
+    public WindowsClipboardService(Func<IntPtr, bool> addListener, Func<IntPtr, bool> removeListener)
+    {
+        ArgumentNullException.ThrowIfNull(addListener);
+        ArgumentNullException.ThrowIfNull(removeListener);
+        _addListener = addListener;
+        _removeListener = removeListener;
+    }
 
     private CancellationTokenSource? _retryCts;
     private long _updateVersion;
@@ -37,6 +52,8 @@ public sealed class WindowsClipboardService : IClipboardService
     public bool IsMonitoring => _isMonitoring && _listenerRegistered;
 
     public bool IsPaused => _isPaused;
+
+    internal void AttachHandleForTesting(IntPtr handle) => _windowHandle = handle;
 
     public void Attach(Window window)
     {
@@ -76,7 +93,7 @@ public sealed class WindowsClipboardService : IClipboardService
 
         // Intentionally do NOT read existing clipboard contents on enable;
         // only future WM_CLIPBOARDUPDATE events are eligible for capture.
-        _listenerRegistered = NativeMethods.AddClipboardFormatListener(_windowHandle);
+        _listenerRegistered = _addListener(_windowHandle);
         _isMonitoring = _listenerRegistered;
         _isPaused = false;
         return _listenerRegistered;
@@ -84,7 +101,7 @@ public sealed class WindowsClipboardService : IClipboardService
 
     public void StopMonitoring()
     {
-        CancelPendingRetry();
+        CancelPendingCaptures();
         _isMonitoring = false;
         _isPaused = false;
         ClearSuppressionState();
@@ -96,9 +113,11 @@ public sealed class WindowsClipboardService : IClipboardService
         _isPaused = paused;
         if (paused)
         {
-            CancelPendingRetry();
+            CancelPendingCaptures();
         }
     }
+
+    public void CancelPendingCaptures() => CancelPendingRetry();
 
     public void ClearSuppressionState()
     {
@@ -153,8 +172,12 @@ public sealed class WindowsClipboardService : IClipboardService
             return;
         }
 
-        _ = NativeMethods.RemoveClipboardFormatListener(_windowHandle);
-        _listenerRegistered = false;
+        // Keep _listenerRegistered true if removal fails so re-enabling cannot register a duplicate listener.
+        // Logical monitoring is already disabled via _isMonitoring = false.
+        if (_removeListener(_windowHandle))
+        {
+            _listenerRegistered = false;
+        }
     }
 
     private void Detach()
@@ -166,7 +189,10 @@ public sealed class WindowsClipboardService : IClipboardService
             _source = null;
         }
 
-        _windowHandle = IntPtr.Zero;
+        if (!_listenerRegistered)
+        {
+            _windowHandle = IntPtr.Zero;
+        }
     }
 
     private void CancelPendingRetry()

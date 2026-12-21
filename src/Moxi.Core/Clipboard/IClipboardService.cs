@@ -31,6 +31,11 @@ public interface IClipboardService : IDisposable
     void SetPaused(bool paused);
 
     /// <summary>
+    /// Cancels any in-flight clipboard capture retries without changing the monitoring state.
+    /// </summary>
+    void CancelPendingCaptures();
+
+    /// <summary>
     /// Clears any retained suppression state used for copy-back feedback-loop prevention.
     /// </summary>
     void ClearSuppressionState();

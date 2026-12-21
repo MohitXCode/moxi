@@ -255,7 +255,11 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ConfirmClear()
     {
+        _clipboardService.CancelPendingCaptures();
+        _clipboardService.ClearSuppressionState();
         _history.Clear(includePinned: true);
+        SearchQuery = string.Empty;
+        SelectedEntry = null;
         IsConfirmingClear = false;
         ShowFeedback("Cleared");
         RefreshList();

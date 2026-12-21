@@ -45,24 +45,43 @@ public static class ClipboardContentPolicy
 
         if (markerData is Stream stream)
         {
-            if (!stream.CanRead || stream.Length < 4)
+            try
             {
+                if (!stream.CanRead)
+                {
+                    return false;
+                }
+
+                if (stream.CanSeek)
+                {
+                    if (stream.Length < 4)
+                    {
+                        return false;
+                    }
+
+                    stream.Position = 0;
+                }
+
+                Span<byte> buffer = stackalloc byte[4];
+                var totalRead = 0;
+                while (totalRead < 4)
+                {
+                    var read = stream.Read(buffer[totalRead..]);
+                    if (read <= 0)
+                    {
+                        return false;
+                    }
+
+                    totalRead += read;
+                }
+
+                return BitConverter.ToInt32(buffer) != 0;
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or NotSupportedException or IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                // Reject disposed, unreadable, unsupported, or failing marker streams conservatively.
                 return false;
             }
-
-            if (stream.CanSeek)
-            {
-                stream.Position = 0;
-            }
-
-            Span<byte> buffer = stackalloc byte[4];
-            var read = stream.Read(buffer);
-            if (read != 4)
-            {
-                return false;
-            }
-
-            return BitConverter.ToInt32(buffer) != 0;
         }
 
         // Reject null, malformed, or unsupported marker representations conservatively.
