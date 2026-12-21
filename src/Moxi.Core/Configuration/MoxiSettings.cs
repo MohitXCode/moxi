@@ -28,4 +28,10 @@ public sealed record MoxiSettings
 
     /// <summary>Gets a value indicating whether optional update checks are enabled.</summary>
     public bool CheckForUpdates { get; init; }
+
+    /// <summary>Gets the preferred first day of week for the Calendar widget (System, Monday, or Sunday).</summary>
+    public string CalendarFirstDayOfWeek { get; init; } = "System";
+
+    /// <summary>Gets a value indicating whether ISO-8601 week numbers are displayed in the Calendar widget.</summary>
+    public bool CalendarShowWeekNumbers { get; init; }
 }

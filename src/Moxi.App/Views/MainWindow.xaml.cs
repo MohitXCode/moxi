@@ -289,6 +289,7 @@ public partial class MainWindow : Window
         if (!_isPointerInside
             && !NotchContextMenu.IsOpen
             && !SessionMenu.IsOpen
+            && !MoreWidgetsMenu.IsOpen
             && !MediaPlayer.IsSeeking
             && !ClipboardPanel.IsInteracting
             && !ShelfPanel.IsDraggingOut
@@ -523,8 +524,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Never interrupt active Clipboard, Shelf, Notes, or Timer usage with incoming media events.
-                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer))
+                // Never interrupt active secondary/productivity widgets with incoming media events.
+                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer or NotchTab.Calendar))
                 {
                     _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
                 }
@@ -566,7 +567,7 @@ public partial class MainWindow : Window
     }
 
     private double GetTargetExpandedHeight() =>
-        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer
+        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer or NotchTab.Calendar
             ? ClipboardExpandedHeight
             : ExpandedHeight;
 
@@ -612,6 +613,25 @@ public partial class MainWindow : Window
         _viewModel.ActiveTab = NotchTab.Timer;
     }
 
+    private void OnNavCalendarClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
+        _viewModel.Calendar.SyncToday();
+        _viewModel.ActiveTab = NotchTab.Calendar;
+    }
+
+    private void OnNavMoreClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var active = _viewModel.ActiveTab;
+        MenuClipboardWidget.Header = active == NotchTab.Clipboard ? "●  Clipboard" : "Clipboard";
+        MenuShelfWidget.Header = active == NotchTab.Shelf ? "●  File Shelf" : "File Shelf";
+        MenuCalendarWidget.Header = active == NotchTab.Calendar ? "●  Calendar" : "Calendar";
+        MoreWidgetsMenu.PlacementTarget = NavMoreButton;
+        MoreWidgetsMenu.IsOpen = true;
+    }
+
     private void SyncMediaPresentation()
     {
         var hasMedia = _viewModel.Media.HasActiveMedia;
@@ -636,19 +656,26 @@ public partial class MainWindow : Window
         ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
         NotesPanel.Visibility = activeTab == NotchTab.Notes ? Visibility.Visible : Visibility.Collapsed;
         TimerPanel.Visibility = activeTab == NotchTab.Timer ? Visibility.Visible : Visibility.Collapsed;
+        CalendarPanel.Visibility = activeTab == NotchTab.Calendar ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
+        var isSecondaryActive = activeTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Calendar;
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
         var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
         NavHomeButton.Style = activeTab == NotchTab.Home ? activeStyle : normalStyle;
         NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
-        NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
-        NavShelfButton.Style = activeTab == NotchTab.Shelf ? activeStyle : normalStyle;
         NavNotesButton.Style = activeTab == NotchTab.Notes ? activeStyle : normalStyle;
         NavTimerButton.Style = activeTab == NotchTab.Timer ? activeStyle : normalStyle;
+        NavMoreButton.Style = isSecondaryActive ? activeStyle : normalStyle;
         NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        if (activeTab == NotchTab.Timer)
+        if (activeTab == NotchTab.Calendar)
+        {
+            HeaderTitleText.Text = "Calendar";
+            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
+        else if (activeTab == NotchTab.Timer)
         {
             HeaderTitleText.Text = "Focus";
             HeaderAccentDot.Fill = _viewModel.Timer.AccentBrush;

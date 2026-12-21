@@ -17,6 +17,7 @@ using Moxi.Platform.Windows.Media;
 using Moxi.Platform.Windows.Notes;
 using Moxi.Platform.Windows.Shelf;
 using Moxi.Platform.Windows.Timer;
+using Moxi.Widgets.Calendar;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
@@ -39,6 +40,7 @@ public static class Program
         var previewShelfScenario = GetArgValue(args, "--preview-shelf-scenario");
         var previewNotesScenario = GetArgValue(args, "--preview-notes-scenario");
         var previewTimerScenario = GetArgValue(args, "--preview-timer-scenario");
+        var previewCalendarScenario = GetArgValue(args, "--preview-calendar-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -98,6 +100,15 @@ public static class Program
                     Preview.PreviewFocusTimerStore.SeedScenario(engine, vm.Timer, previewTimerScenario);
                 }
 
+                if (!string.IsNullOrEmpty(previewCalendarScenario))
+                {
+                    ApplyPreviewCalendarScenario(vm.Calendar, previewCalendarScenario);
+                    // Re-apply after OnWindowLoaded finishes LoadSettingsAsync so default settings.json does not overwrite preview options.
+                    mainWindow.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        () => ApplyPreviewCalendarScenario(vm.Calendar, previewCalendarScenario));
+                }
+
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Clipboard;
@@ -113,6 +124,10 @@ public static class Program
                 else if (string.Equals(previewTab, "timer", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Timer;
+                }
+                else if (string.Equals(previewTab, "calendar", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Calendar;
                 }
                 else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
                 {
@@ -210,6 +225,7 @@ public static class Program
         services.AddSingleton<IMoxiWidget, ShelfWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, NotesWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, TimerWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, CalendarWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();
@@ -220,6 +236,9 @@ public static class Program
             provider.GetRequiredService<IFocusTimerStore>(),
             TimeProvider.System,
             provider.GetRequiredService<TimerNotificationService>().NotifyPhaseCompleted));
+        services.AddSingleton(provider => new CalendarViewModel(
+            provider.GetRequiredService<ISettingsStore>(),
+            TimeProvider.System));
         services.AddSingleton(provider => new ShelfViewModel(
             provider.GetRequiredService<FileShelf>(),
             provider.GetRequiredService<IShellFileService>(),
@@ -241,6 +260,33 @@ public static class Program
         }
 
         return null;
+    }
+
+    private static void ApplyPreviewCalendarScenario(CalendarViewModel vm, string scenario)
+    {
+        switch (scenario.Trim().ToLowerInvariant())
+        {
+            case "leap":
+                vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Monday" });
+                vm.SetDisplayDate(2024, 2, new DateOnly(2024, 2, 29));
+                break;
+            case "weeks":
+                vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Monday", CalendarShowWeekNumbers = true });
+                vm.SetDisplayDate(2026, 12, new DateOnly(2026, 12, 21));
+                break;
+            case "future":
+                vm.SetDisplayDate(2026, 12, vm.Today.AddDays(5));
+                break;
+            case "sunday":
+                vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Sunday" });
+                break;
+            case "preferences":
+                vm.TogglePreferencesCommand.Execute(null);
+                break;
+            default:
+                vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Monday" });
+                break;
+        }
     }
 #endif
 }

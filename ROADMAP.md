@@ -27,7 +27,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 ## 3. Productivity Widgets
 
-- [x] Calendar and clock display in the notch shell (live minute-aligned clock & date)
+- [x] Calendar and clock display in the notch shell (live minute-aligned clock & date, offline monthly calendar with ISO week numbers and configurable first day of week)
 - [x] Media playback controls (Windows Global System Media Transport Controls)
 - [x] Opt-in clipboard history (memory-only, event-driven `WM_CLIPBOARDUPDATE`, search, pin, copy, delete, clear confirmation)
 - [x] Focus timer widget (Pomodoro engine, monotonic + UTC deadline recovery, sleep/resume, optional tray notification & sound, local daily stats)

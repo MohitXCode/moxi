@@ -17,6 +17,7 @@ public enum NotchTab
     Shelf,
     Notes,
     Timer,
+    Calendar,
 }
 
 /// <summary>
@@ -59,7 +60,8 @@ public sealed partial class NotchViewModel : ObservableObject
         ClipboardViewModel clipboardViewModel,
         ShelfViewModel shelfViewModel,
         NotesViewModel notesViewModel,
-        TimerViewModel timerViewModel)
+        TimerViewModel timerViewModel,
+        CalendarViewModel calendarViewModel)
     {
         StateMachine = stateMachine;
         _windowService = windowService;
@@ -69,6 +71,7 @@ public sealed partial class NotchViewModel : ObservableObject
         Shelf = shelfViewModel;
         Notes = notesViewModel;
         Timer = timerViewModel;
+        Calendar = calendarViewModel;
 
         StateMachine.StateChanged += (_, state) =>
         {
@@ -91,6 +94,8 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public TimerViewModel Timer { get; }
 
+    public CalendarViewModel Calendar { get; }
+
     public bool ReduceMotion => _windowService.ShouldReduceMotion();
 
     public MoxiSettings CurrentSettings { get; private set; } = new();
@@ -99,6 +104,7 @@ public sealed partial class NotchViewModel : ObservableObject
     {
         CurrentSettings = await _settingsStore.LoadAsync(cancellationToken);
         HoverToExpand = CurrentSettings.HoverToExpand;
+        Calendar.ApplySettings(CurrentSettings);
     }
 
     public async Task SetHoverToExpandAsync(bool enabled, CancellationToken cancellationToken = default)
@@ -113,6 +119,7 @@ public sealed partial class NotchViewModel : ObservableObject
         CompactTimeText = now.ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture);
         HeroTimeText = now.ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture);
         DateText = now.ToString("dddd, MMMM d", System.Globalization.CultureInfo.CurrentCulture);
+        Calendar.SyncToday();
     }
 
     [RelayCommand]
