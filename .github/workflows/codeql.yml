@@ -26,7 +26,7 @@ jobs:
           global-json-file: global.json
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@107d1be7610058864724a2ef63b392b451ae9491 # v3.39.7
+        uses: github/codeql-action/init@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
         with:
           languages: csharp
 
@@ -34,6 +34,6 @@ jobs:
         run: dotnet build Moxi.sln --configuration Release
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@107d1be7610058864724a2ef63b392b451ae9491 # v3.39.7
+        uses: github/codeql-action/analyze@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7
         with:
           category: "/language:csharp"
