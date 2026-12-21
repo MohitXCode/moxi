@@ -6,16 +6,19 @@ using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
+using Moxi.Core.Notes;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Media;
+using Moxi.Platform.Windows.Notes;
 using Moxi.Platform.Windows.Shelf;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
+using Moxi.Widgets.Notes;
 using Moxi.Widgets.Shelf;
 
 namespace Moxi.App;
@@ -31,6 +34,7 @@ public static class Program
         var previewTab = GetArgValue(args, "--preview-tab");
         var previewClipboardScenario = GetArgValue(args, "--preview-clipboard-scenario");
         var previewShelfScenario = GetArgValue(args, "--preview-shelf-scenario");
+        var previewNotesScenario = GetArgValue(args, "--preview-notes-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -78,6 +82,11 @@ public static class Program
                     Preview.PreviewShellFileService.SeedScenario(vm.Shelf, previewShelfScenario);
                 }
 
+                if (!string.IsNullOrEmpty(previewNotesScenario))
+                {
+                    Preview.PreviewNoteStore.SeedScenarioAsync(vm.Notes, previewNotesScenario).GetAwaiter().GetResult();
+                }
+
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Clipboard;
@@ -85,6 +94,10 @@ public static class Program
                 else if (string.Equals(previewTab, "shelf", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Shelf;
+                }
+                else if (string.Equals(previewTab, "notes", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Notes;
                 }
                 else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
                 {
@@ -130,22 +143,34 @@ public static class Program
             services.AddSingleton<IMediaSessionService>(_ => new Preview.PreviewMediaSessionService(previewScenario));
             services.AddSingleton<IClipboardService, Preview.PreviewClipboardService>();
             services.AddSingleton<IShellFileService, Preview.PreviewShellFileService>();
+            services.AddSingleton<INoteStore, Preview.PreviewNoteStore>();
         }
         else
         {
             services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
             services.AddSingleton<IClipboardService, WindowsClipboardService>();
             services.AddSingleton<IShellFileService, WindowsShellFileService>();
+            services.AddSingleton<INoteStore>(provider =>
+            {
+                var paths = provider.GetRequiredService<IAppPaths>();
+                return new WindowsNoteStore(System.IO.Path.Combine(paths.ConfigDirectory, "notes", "notes.dat"));
+            });
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
         services.AddSingleton<IClipboardService, WindowsClipboardService>();
         services.AddSingleton<IShellFileService, WindowsShellFileService>();
+        services.AddSingleton<INoteStore>(provider =>
+        {
+            var paths = provider.GetRequiredService<IAppPaths>();
+            return new WindowsNoteStore(System.IO.Path.Combine(paths.ConfigDirectory, "notes", "notes.dat"));
+        });
 #endif
 
         services.AddSingleton<ClipboardHistory>();
         services.AddSingleton<FileShelf>();
         services.AddSingleton<FileIconProvider>();
+        services.AddSingleton<NoteBook>();
         services.AddSingleton<NotchStateMachine>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<GlobalHotkeyService>();
@@ -155,10 +180,12 @@ public static class Program
         services.AddSingleton<IMoxiWidget, ClockWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ClipboardWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ShelfWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, NotesWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();
         services.AddSingleton<ClipboardViewModel>();
+        services.AddSingleton<NotesViewModel>();
         services.AddSingleton(provider => new ShelfViewModel(
             provider.GetRequiredService<FileShelf>(),
             provider.GetRequiredService<IShellFileService>(),

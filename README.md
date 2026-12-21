@@ -35,13 +35,14 @@ Core priorities:
 - **System-wide media player (Windows GSMTC):** Automatically detects active playback from compatible apps (Spotify, Chrome, Edge, Firefox, Apple Music, VLC, Media Player) with rounded album artwork, artwork-derived accent color, truncated title/artist metadata, drag-to-seek progress bar, live/unknown-duration support, vector transport controls, and multi-session switching (including duplicate app instances).
 - **Privacy-first clipboard history (opt-in, memory-only):** Disabled by default with a first-use consent screen. Event-driven (`WM_CLIPBOARDUPDATE`), stores up to 25 recent plain-text copies strictly in memory (cleared on exit), respects Windows exclusion markers, and includes search, pinning, copying, deletion, pause/resume, and inline clear confirmation.
 - **Temporary File Shelf (memory-only):** Drag up to 12 local files or folders onto the notch (or pick via `Add files…`) and drag them back out with `DragDropEffects.Copy` only. Originals are never copied, moved, modified, deleted, read, or uploaded; UNC/device/network paths are rejected; cached shell file-type icons are used safely; cleared on exit.
+- **Quick Notes (local, DPAPI-encrypted):** Create, edit, search, pin, copy, and delete up to 100 plain-text notes (20,000 chars max) with 500 ms debounced autosave, atomic writes, corrupted-storage backup preservation, undo delete, and keyboard shortcuts (`Ctrl+N`, `Ctrl+S`, `Ctrl+F`, `Esc`). Encrypted at rest via Windows DPAPI (`CurrentUser`) at `%LOCALAPPDATA%\Moxi\notes\notes.dat`.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (89 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (105 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 
-- Quick notes and focus timer
+- Focus timer
 - System resource monitoring
 - Optional weather integration
 - Theme customization & full settings UI

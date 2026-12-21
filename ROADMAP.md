@@ -31,7 +31,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Media playback controls (Windows Global System Media Transport Controls)
 - [x] Opt-in clipboard history (memory-only, event-driven `WM_CLIPBOARDUPDATE`, search, pin, copy, delete, clear confirmation)
 - [ ] Focus timer widget
-- [ ] Quick notes (local-only storage)
+- [x] Quick notes (local-only, DPAPI CurrentUser encrypted storage, debounced autosave, search, pin, undo delete)
 - [ ] System resource monitoring (event/low-frequency sampling)
 - [x] File shelf and drag-and-drop (memory-only path references, max 12 items, native copy-only drag-out, UNC/device/network rejection)
 - [ ] Optional weather integration
@@ -53,6 +53,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Mixed-DPI multi-monitor testing
 - [ ] Real Spotify, Chrome, Edge, and VLC integration testing
 - [ ] Clipboard contention and password-manager exclusion marker compatibility testing
+- [ ] Physical drag-and-drop compatibility across external apps, removable-drive ejection, cloud-placeholder validation, and async rejection behavior
 - [ ] Extended memory stability testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
