@@ -18,7 +18,13 @@
         Closing="OnWindowClosing"
         AutomationProperties.Name="Moxi desktop notch">
 
-  <Grid VerticalAlignment="Top" HorizontalAlignment="Center">
+  <Grid VerticalAlignment="Top"
+        HorizontalAlignment="Center"
+        AllowDrop="True"
+        DragEnter="OnFileDragEnter"
+        DragOver="OnFileDragOver"
+        DragLeave="OnFileDragLeave"
+        Drop="OnFileDrop">
     <!-- Seamless top-edge notch surface with symmetrical curved shoulders -->
     <Path x:Name="NotchSurface"
           Fill="{DynamicResource MoxiBackgroundBrush}"
@@ -239,7 +245,7 @@
                       Style="{StaticResource MoxiIconButtonStyle}"
                       Width="26"
                       Height="26"
-                      Margin="0,0,6,0"
+                      Margin="0,0,2,0"
                       Click="OnNavClipboardClick"
                       ToolTip="Clipboard"
                       AutomationProperties.Name="Clipboard widget">
@@ -248,6 +254,20 @@
                       Stretch="Uniform"
                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M7,7H17V5H19V19H5V5H7V7Z" />
+              </Button>
+              <Button x:Name="NavShelfButton"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="26"
+                      Height="26"
+                      Margin="0,0,6,0"
+                      Click="OnNavShelfClick"
+                      ToolTip="File Shelf"
+                      AutomationProperties.Name="File Shelf widget">
+                <Path Width="12"
+                      Height="12"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z" />
               </Button>
 
               <Button x:Name="PinButton"
@@ -318,6 +338,13 @@
                                      Margin="0,6,0,0"
                                      Visibility="Collapsed"
                                      DataContext="{Binding Clipboard}" />
+
+          <!-- Temporary memory-only File Shelf content (Shelf tab) -->
+          <controls:ShelfControl x:Name="ShelfPanel"
+                                 Grid.Row="1"
+                                 Margin="0,6,0,0"
+                                 Visibility="Collapsed"
+                                 DataContext="{Binding Shelf}" />
         </Grid>
       </Grid>
     </Grid>

@@ -33,7 +33,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Focus timer widget
 - [ ] Quick notes (local-only storage)
 - [ ] System resource monitoring (event/low-frequency sampling)
-- [ ] File shelf and drag-and-drop
+- [x] File shelf and drag-and-drop (memory-only path references, max 12 items, native copy-only drag-out, UNC/device/network rejection)
 - [ ] Optional weather integration
 
 ## 4. Customization
@@ -52,6 +52,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Sleep and resume testing
 - [ ] Mixed-DPI multi-monitor testing
 - [ ] Real Spotify, Chrome, Edge, and VLC integration testing
+- [ ] Clipboard contention and password-manager exclusion marker compatibility testing
 - [ ] Extended memory stability testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)

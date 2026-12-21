@@ -7,13 +7,16 @@ using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
+using Moxi.Core.Shelf;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Media;
+using Moxi.Platform.Windows.Shelf;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
+using Moxi.Widgets.Shelf;
 
 namespace Moxi.App;
 
@@ -27,6 +30,7 @@ public static class Program
         var previewScenario = GetArgValue(args, "--preview-scenario");
         var previewTab = GetArgValue(args, "--preview-tab");
         var previewClipboardScenario = GetArgValue(args, "--preview-clipboard-scenario");
+        var previewShelfScenario = GetArgValue(args, "--preview-shelf-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -69,9 +73,18 @@ public static class Program
                     previewClip.SeedScenario(vm.Clipboard, previewClipboardScenario);
                 }
 
+                if (!string.IsNullOrEmpty(previewShelfScenario))
+                {
+                    Preview.PreviewShellFileService.SeedScenario(vm.Shelf, previewShelfScenario);
+                }
+
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Clipboard;
+                }
+                else if (string.Equals(previewTab, "shelf", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Shelf;
                 }
                 else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
                 {
@@ -116,18 +129,23 @@ public static class Program
         {
             services.AddSingleton<IMediaSessionService>(_ => new Preview.PreviewMediaSessionService(previewScenario));
             services.AddSingleton<IClipboardService, Preview.PreviewClipboardService>();
+            services.AddSingleton<IShellFileService, Preview.PreviewShellFileService>();
         }
         else
         {
             services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
             services.AddSingleton<IClipboardService, WindowsClipboardService>();
+            services.AddSingleton<IShellFileService, WindowsShellFileService>();
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
         services.AddSingleton<IClipboardService, WindowsClipboardService>();
+        services.AddSingleton<IShellFileService, WindowsShellFileService>();
 #endif
 
         services.AddSingleton<ClipboardHistory>();
+        services.AddSingleton<FileShelf>();
+        services.AddSingleton<FileIconProvider>();
         services.AddSingleton<NotchStateMachine>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<GlobalHotkeyService>();
@@ -136,10 +154,15 @@ public static class Program
         services.AddSingleton<IMoxiWidget, MediaWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ClockWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ClipboardWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, ShelfWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();
         services.AddSingleton<ClipboardViewModel>();
+        services.AddSingleton(provider => new ShelfViewModel(
+            provider.GetRequiredService<FileShelf>(),
+            provider.GetRequiredService<IShellFileService>(),
+            provider.GetRequiredService<FileIconProvider>().GetIcon));
         services.AddSingleton<NotchViewModel>();
         services.AddSingleton<MainWindow>();
         services.AddSingleton<App>();

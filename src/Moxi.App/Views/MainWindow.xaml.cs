@@ -42,11 +42,15 @@ public partial class MainWindow : Window
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
+    private readonly DispatcherTimer _dragLeaveTimer;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _mediaProgressTimer;
     private static readonly SineEase BarEase = CreateFrozenSineEase();
     private bool _barsAnimating;
     private bool _isSystemSuspended;
+    private bool _isFileDragOver;
+    private bool _expandedByFileDrag;
+    private NotchTab _previousTabBeforeDrag = NotchTab.Home;
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -88,6 +92,9 @@ public partial class MainWindow : Window
 
         _mouseLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(MouseLeaveDelayMs) };
         _mouseLeaveTimer.Tick += OnMouseLeaveTick;
+
+        _dragLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _dragLeaveTimer.Tick += OnDragLeaveTick;
 
         _clockTimer = new DispatcherTimer();
         _clockTimer.Tick += OnClockTick;
@@ -160,6 +167,7 @@ public partial class MainWindow : Window
         StopPlaybackBars();
         _hoverIntentTimer.Stop();
         _mouseLeaveTimer.Stop();
+        _dragLeaveTimer.Stop();
         _clockTimer.Stop();
         _mediaProgressTimer.Stop();
 
@@ -260,8 +268,112 @@ public partial class MainWindow : Window
             && !SessionMenu.IsOpen
             && !MediaPlayer.IsSeeking
             && !ClipboardPanel.IsInteracting
+            && !ShelfPanel.IsDraggingOut
+            && !_isFileDragOver
+            && !_viewModel.Shelf.IsConfirmingClear
             && !_viewModel.StateMachine.IsPinned)
         {
+            _viewModel.StateMachine.RequestCollapse();
+        }
+    }
+
+    private void OnFileDragEnter(object sender, DragEventArgs e)
+    {
+        if (!IsEligibleFileDrop(e))
+        {
+            return;
+        }
+
+        _dragLeaveTimer.Stop();
+        _mouseLeaveTimer.Stop();
+        _hoverIntentTimer.Stop();
+
+        if (!_isFileDragOver)
+        {
+            _isFileDragOver = true;
+            _previousTabBeforeDrag = _viewModel.ActiveTab;
+            _expandedByFileDrag = !_viewModel.StateMachine.IsExpandedOrExpanding;
+            _viewModel.ActiveTab = NotchTab.Shelf;
+            _viewModel.Shelf.IsDropTargetActive = true;
+            if (_expandedByFileDrag)
+            {
+                _viewModel.StateMachine.RequestExpand();
+            }
+        }
+
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    private void OnFileDragOver(object sender, DragEventArgs e)
+    {
+        if (!IsEligibleFileDrop(e))
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        _dragLeaveTimer.Stop();
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    private void OnFileDragLeave(object sender, DragEventArgs e)
+    {
+        if (_isFileDragOver)
+        {
+            _dragLeaveTimer.Stop();
+            _dragLeaveTimer.Start();
+        }
+    }
+
+    private void OnDragLeaveTick(object? sender, EventArgs e)
+    {
+        _dragLeaveTimer.Stop();
+        if (!_isFileDragOver)
+        {
+            return;
+        }
+
+        ClearFileDragState(restoreCollapse: _expandedByFileDrag && !_viewModel.StateMachine.IsPinned);
+    }
+
+    private void OnFileDrop(object sender, DragEventArgs e)
+    {
+        _dragLeaveTimer.Stop();
+        if (!IsEligibleFileDrop(e))
+        {
+            ClearFileDragState(restoreCollapse: false);
+            return;
+        }
+
+        var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+        ClearFileDragState(restoreCollapse: false);
+        _expandedByFileDrag = false;
+
+        if (paths is { Length: > 0 })
+        {
+            _viewModel.ActiveTab = NotchTab.Shelf;
+            _viewModel.Shelf.AddPaths(paths);
+        }
+
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    private bool IsEligibleFileDrop(DragEventArgs e) =>
+        !ShelfPanel.IsDraggingOut && e.Data.GetDataPresent(DataFormats.FileDrop);
+
+    private void ClearFileDragState(bool restoreCollapse)
+    {
+        _isFileDragOver = false;
+        _viewModel.Shelf.IsDropTargetActive = false;
+
+        if (restoreCollapse)
+        {
+            _expandedByFileDrag = false;
+            _viewModel.ActiveTab = _previousTabBeforeDrag;
             _viewModel.StateMachine.RequestCollapse();
         }
     }
@@ -350,8 +462,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Keep Clipboard active if the user explicitly selected it; never interrupt active clipboard usage.
-                if (_viewModel.ActiveTab != NotchTab.Clipboard)
+                // Never interrupt active Clipboard or Shelf usage with incoming media events.
+                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf))
                 {
                     _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
                 }
@@ -362,7 +474,9 @@ public partial class MainWindow : Window
     }
 
     private double GetTargetExpandedHeight() =>
-        _viewModel.ActiveTab == NotchTab.Clipboard ? ClipboardExpandedHeight : ExpandedHeight;
+        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf
+            ? ClipboardExpandedHeight
+            : ExpandedHeight;
 
     private void OnNavHomeClick(object sender, RoutedEventArgs e)
     {
@@ -380,6 +494,13 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         _viewModel.ActiveTab = NotchTab.Clipboard;
+    }
+
+    private void OnNavShelfClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _viewModel.Shelf.RefreshStatuses();
+        _viewModel.ActiveTab = NotchTab.Shelf;
     }
 
     private void SyncMediaPresentation()
@@ -400,6 +521,7 @@ public partial class MainWindow : Window
         }
 
         ClipboardPanel.Visibility = activeTab == NotchTab.Clipboard ? Visibility.Visible : Visibility.Collapsed;
+        ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
@@ -407,9 +529,16 @@ public partial class MainWindow : Window
         NavHomeButton.Style = activeTab == NotchTab.Home ? activeStyle : normalStyle;
         NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
         NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
+        NavShelfButton.Style = activeTab == NotchTab.Shelf ? activeStyle : normalStyle;
         NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        if (activeTab == NotchTab.Clipboard)
+        if (activeTab == NotchTab.Shelf)
+        {
+            HeaderTitleText.Text = "File Shelf";
+            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
+        else if (activeTab == NotchTab.Clipboard)
         {
             HeaderTitleText.Text = "Clipboard";
             HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
