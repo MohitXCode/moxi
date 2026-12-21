@@ -104,6 +104,8 @@ public interface IPlatformWindowService
 {
     event EventHandler? DisplaySettingsChanged;
 
+    event EventHandler? SystemSuspended;
+
     event EventHandler? SystemResumed;
 
     IReadOnlyList<DisplayInfo> GetDisplays();

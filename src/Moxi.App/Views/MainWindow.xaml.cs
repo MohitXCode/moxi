@@ -38,7 +38,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _mouseLeaveTimer;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _mediaProgressTimer;
+    private static readonly SineEase BarEase = CreateFrozenSineEase();
     private bool _barsAnimating;
+    private bool _isSystemSuspended;
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -86,7 +88,9 @@ public partial class MainWindow : Window
         _viewModel.StateMachine.StateChanged += OnNotchStateChanged;
         _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
-        _windowService.SystemResumed += OnDisplaySettingsChanged;
+        _windowService.SystemSuspended += OnSystemSuspended;
+        _windowService.SystemResumed += OnSystemResumed;
+        IsVisibleChanged += OnWindowIsVisibleChanged;
 
         _trayIconService.ToggleVisibilityRequested += (_, _) => Dispatcher.Invoke(ToggleVisibility);
         _trayIconService.TogglePinRequested += (_, _) => Dispatcher.Invoke(() => _viewModel.StateMachine.TogglePin());
@@ -141,7 +145,9 @@ public partial class MainWindow : Window
         _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;
         _viewModel.Media.PropertyChanged -= OnMediaPropertyChanged;
         _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-        _windowService.SystemResumed -= OnDisplaySettingsChanged;
+        _windowService.SystemSuspended -= OnSystemSuspended;
+        _windowService.SystemResumed -= OnSystemResumed;
+        IsVisibleChanged -= OnWindowIsVisibleChanged;
 
         _viewModel.Media.Dispose();
         _hotkeyService.Dispose();
@@ -323,7 +329,9 @@ public partial class MainWindow : Window
 
     private void UpdateMediaProgressTimer()
     {
-        var shouldRun = _viewModel.Media.HasActiveMedia
+        var shouldRun = IsVisible
+            && !_isSystemSuspended
+            && _viewModel.Media.HasActiveMedia
             && _viewModel.Media.IsPlaying
             && _viewModel.StateMachine.IsExpandedOrExpanding;
 
@@ -343,7 +351,9 @@ public partial class MainWindow : Window
 
     private void UpdatePlaybackBarsAnimation()
     {
-        var shouldAnimate = _viewModel.Media.HasActiveMedia
+        var shouldAnimate = IsVisible
+            && !_isSystemSuspended
+            && _viewModel.Media.HasActiveMedia
             && _viewModel.Media.IsPlaying
             && !_viewModel.StateMachine.IsExpandedOrExpanding
             && !_viewModel.ReduceMotion;
@@ -353,9 +363,9 @@ public partial class MainWindow : Window
         if (shouldAnimate && !_barsAnimating)
         {
             _barsAnimating = true;
-            AnimateBar(Bar1, 4, 11, 420);
-            AnimateBar(Bar2, 6, 14, 340);
-            AnimateBar(Bar3, 5, 12, 480);
+            AnimateBarScale(Bar1Scale, 0.36, 1.0, 420);
+            AnimateBarScale(Bar2Scale, 0.42, 1.0, 340);
+            AnimateBarScale(Bar3Scale, 0.40, 1.0, 480);
         }
         else if (!shouldAnimate && _barsAnimating)
         {
@@ -363,26 +373,61 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void AnimateBar(FrameworkElement bar, double from, double to, int durationMs)
+    private static SineEase CreateFrozenSineEase()
     {
-        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(durationMs))
+        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static void AnimateBarScale(ScaleTransform transform, double fromScale, double toScale, int durationMs)
+    {
+        var anim = new DoubleAnimation(fromScale, toScale, TimeSpan.FromMilliseconds(durationMs))
         {
             AutoReverse = true,
             RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            EasingFunction = BarEase,
         };
-        bar.BeginAnimation(HeightProperty, anim);
+        Timeline.SetDesiredFrameRate(anim, 30);
+        transform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
 
     private void StopPlaybackBars()
     {
         _barsAnimating = false;
-        Bar1.BeginAnimation(HeightProperty, null);
-        Bar2.BeginAnimation(HeightProperty, null);
-        Bar3.BeginAnimation(HeightProperty, null);
-        Bar1.Height = 6;
-        Bar2.Height = 11;
-        Bar3.Height = 7;
+        Bar1Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        Bar2Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        Bar3Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        Bar1Scale.ScaleY = 0.55;
+        Bar2Scale.ScaleY = 0.78;
+        Bar3Scale.ScaleY = 0.58;
+    }
+
+    private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        UpdateMediaProgressTimer();
+        UpdatePlaybackBarsAnimation();
+    }
+
+    private void OnSystemSuspended(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _isSystemSuspended = true;
+            UpdateMediaProgressTimer();
+            UpdatePlaybackBarsAnimation();
+        });
+    }
+
+    private void OnSystemResumed(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _isSystemSuspended = false;
+            RepositionOnSelectedMonitor();
+            UpdateMediaProgressTimer();
+            UpdatePlaybackBarsAnimation();
+        });
     }
 
     private void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
