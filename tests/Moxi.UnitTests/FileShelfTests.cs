@@ -277,6 +277,60 @@ public sealed class FileShelfTests
         Assert.Equal(0, shelf.Count);
     }
 
+    [Fact]
+    public async Task AddRangeAsync_DiscardsStaleResultsWhenClearedInFlight_AndAllowsSubsequentAdds()
+    {
+        var shelf = new FileShelf();
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+
+        var slowService = new SlowFakeShellFileService(path =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(2));
+            return new ShellPathMetadata(path, Path.GetFileName(path), ".pdf", false, 1024, ShelfItemStatus.Available);
+        });
+
+        var addTask = shelf.AddRangeAsync([@"C:\Docs\stale.pdf"], slowService, FixedTime);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+
+        shelf.Clear();
+        release.Set();
+
+        var staleResult = await addTask;
+        Assert.True(staleResult.WasInvalidated);
+        Assert.Equal(0, staleResult.AddedCount);
+        Assert.Equal(0, shelf.Count);
+
+        // New additions after clearing must work normally.
+        var afterClear = await shelf.AddRangeAsync([@"C:\Docs\fresh.pdf"], new FakeShellFileService(), FixedTime);
+        Assert.False(afterClear.WasInvalidated);
+        Assert.Equal(1, afterClear.AddedCount);
+        Assert.Equal("fresh.pdf", shelf.GetAll()[0].FileName);
+    }
+
+    [Fact]
+    public async Task AddRangeAsync_StressRepeatedAddsRemovesAndClears_RemainsConsistent()
+    {
+        var shelf = new FileShelf(new ShelfOptions { MaxItems = 12 });
+        var service = new FakeShellFileService();
+
+        for (var round = 0; round < 50; round++)
+        {
+            var batch = Enumerable.Range(0, 15).Select(i => $@"C:\Docs\r{round}_f{i}.txt").ToArray();
+            var result = await shelf.AddRangeAsync(batch, service, FixedTime);
+            Assert.Equal(12, shelf.Count);
+            Assert.Equal(3, result.CapacitySkippedCount);
+
+            var firstId = shelf.GetAll()[0].Id;
+            Assert.True(shelf.Remove(firstId));
+            Assert.Equal(11, shelf.Count);
+
+            shelf.Clear();
+            Assert.Equal(0, shelf.Count);
+        }
+    }
+
     private sealed class SlowFakeShellFileService(Func<string, ShellPathMetadata?> inspect) : IShellFileService
     {
         public ShellPathMetadata? InspectPath(string path) => inspect(path);

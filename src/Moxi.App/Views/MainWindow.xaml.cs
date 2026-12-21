@@ -363,14 +363,24 @@ public partial class MainWindow : Window
             return;
         }
 
+        var existing = _viewModel.Shelf.GetNormalizedPathSet();
         var mayAccept = FileDragPolicy.HasPotentiallyEligiblePath(
             paths,
             _viewModel.Shelf.Count,
             _viewModel.Shelf.MaxItems,
-            _viewModel.Shelf.GetNormalizedPathSet());
+            existing);
+
+        if (!mayAccept)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            ClearFileDragState(restoreTab: true);
+            _viewModel.Shelf.SetRejectedDropFeedback(paths, _viewModel.Shelf.Count, _viewModel.Shelf.MaxItems, existing);
+            return;
+        }
 
         // Set DragDropEffects synchronously before awaiting async metadata inspection.
-        e.Effects = mayAccept ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = DragDropEffects.Copy;
         e.Handled = true;
 
         _dragSession.CompleteDrop();

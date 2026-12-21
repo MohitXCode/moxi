@@ -50,7 +50,8 @@ public sealed record ShelfAddResult(
     int AddedCount,
     int DuplicateCount,
     int RejectedCount,
-    int CapacitySkippedCount);
+    int CapacitySkippedCount,
+    bool WasInvalidated = false);
 
 /// <summary>
 /// Human-readable binary byte size formatter.

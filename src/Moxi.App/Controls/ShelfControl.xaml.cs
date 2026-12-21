@@ -11,13 +11,17 @@ public partial class ShelfControl : UserControl
 {
     private Point _dragStartPoint;
     private ShelfItemViewModel? _dragCandidate;
+    private CancellationTokenSource? _pendingDragCts;
+    private bool _isDraggingOut;
+    private bool _isValidatingDrag;
 
     public ShelfControl()
     {
         InitializeComponent();
+        Unloaded += (_, _) => CancelPendingDrag();
     }
 
-    public bool IsDraggingOut { get; private set; }
+    public bool IsDraggingOut => _isDraggingOut || _isValidatingDrag;
 
     private void OnActionClick(object sender, RoutedEventArgs e)
     {
@@ -74,9 +78,9 @@ public partial class ShelfControl : UserControl
         }
     }
 
-    private void OnItemMouseMove(object sender, MouseEventArgs e)
+    private async void OnItemMouseMove(object sender, MouseEventArgs e)
     {
-        if (_dragCandidate is null || e.LeftButton != MouseButtonState.Pressed || DataContext is not ShelfViewModel vm)
+        if (_dragCandidate is null || _isValidatingDrag || _isDraggingOut || e.LeftButton != MouseButtonState.Pressed || DataContext is not ShelfViewModel vm)
         {
             return;
         }
@@ -88,9 +92,39 @@ public partial class ShelfControl : UserControl
             return;
         }
 
-        var paths = vm.GetDragPaths(_dragCandidate);
+        var candidate = _dragCandidate;
         _dragCandidate = null;
-        if (paths.Length == 0)
+        var candidatePaths = vm.GetCandidateDragPaths(candidate);
+        if (candidatePaths.Length == 0)
+        {
+            return;
+        }
+
+        CancelPendingDrag();
+        using var cts = new CancellationTokenSource();
+        _pendingDragCts = cts;
+        _isValidatingDrag = true;
+
+        string[] paths;
+        try
+        {
+            paths = await vm.ValidateDragPathsAsync(candidatePaths, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            _isValidatingDrag = false;
+            if (ReferenceEquals(_pendingDragCts, cts))
+            {
+                _pendingDragCts = null;
+            }
+        }
+
+        // Never start a late drag if the gesture was cancelled or the button was released during validation.
+        if (cts.IsCancellationRequested || Mouse.LeftButton != MouseButtonState.Pressed || !IsLoaded || paths.Length == 0)
         {
             return;
         }
@@ -100,7 +134,7 @@ public partial class ShelfControl : UserControl
         collection.AddRange(paths);
         data.SetFileDropList(collection);
 
-        IsDraggingOut = true;
+        _isDraggingOut = true;
         try
         {
             // Exclusively Copy effect — never Move or Link.
@@ -108,14 +142,24 @@ public partial class ShelfControl : UserControl
         }
         finally
         {
-            IsDraggingOut = false;
+            _isDraggingOut = false;
         }
     }
 
     private void OnItemMouseUp(object sender, MouseButtonEventArgs e)
     {
-        _dragCandidate = null;
+        CancelPendingDrag();
         e.Handled = true;
+    }
+
+    private void CancelPendingDrag()
+    {
+        _dragCandidate = null;
+        var cts = Interlocked.Exchange(ref _pendingDragCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+        }
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -138,7 +182,12 @@ public partial class ShelfControl : UserControl
         }
         else if (e.Key == Key.Escape)
         {
-            if (vm.IsConfirmingClear)
+            if (_isValidatingDrag || _pendingDragCts is not null)
+            {
+                CancelPendingDrag();
+                e.Handled = true;
+            }
+            else if (vm.IsConfirmingClear)
             {
                 vm.CancelClearCommand.Execute(null);
                 e.Handled = true;

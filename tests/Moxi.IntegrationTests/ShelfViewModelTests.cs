@@ -179,6 +179,94 @@ public sealed class ShelfViewModelTests : IDisposable
         Assert.All(paths, p => Assert.True(File.Exists(p)));
     }
 
+    [Fact]
+    public async Task ConfirmClear_AndDispose_InvalidatePendingAddWithoutOverwritingFeedback()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var slowService = new DelayedFakeShellFileService(path =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(2));
+            return new ShellPathMetadata(path, Path.GetFileName(path), ".pdf", false, 1024, ShelfItemStatus.Available);
+        });
+
+        using var vm = new ShelfViewModel(new FileShelf(), slowService);
+        var pendingAdd = vm.AddPathsAsync([@"C:\Preview\pending.pdf"]);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+
+        vm.RequestClearCommand.Execute(null);
+        // Even with empty shelf, confirm-clear via direct reset: seed one item first in a second scenario below.
+        vm.ConfirmClearCommand.Execute(null);
+        release.Set();
+
+        var staleResult = await pendingAdd;
+        Assert.True(staleResult.WasInvalidated);
+        Assert.Empty(vm.Items);
+        Assert.Equal("Shelf cleared", vm.FeedbackText);
+
+        // Disposal during pending add returns invalidated without throwing or adding items.
+        entered.Reset();
+        release.Reset();
+        var vm2 = new ShelfViewModel(new FileShelf(), slowService);
+        var pending2 = vm2.AddPathsAsync([@"C:\Preview\disposed.pdf"]);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+        vm2.Dispose();
+        release.Set();
+
+        var disposedResult = await pending2;
+        Assert.True(disposedResult.WasInvalidated);
+        Assert.Empty(vm2.Items);
+    }
+
+    [Fact]
+    public async Task ValidateDragPathsAsync_ExcludesMissing_AndHonorsCancellation()
+    {
+        var service = new DelayedFakeShellFileService(path =>
+        {
+            if (path.Contains("missing", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return new ShellPathMetadata(path, Path.GetFileName(path), ".txt", false, 64, ShelfItemStatus.Available);
+        });
+
+        using var vm = new ShelfViewModel(new FileShelf(), service);
+        await vm.AddPathsAsync([@"C:\Preview\keep.txt", @"C:\Preview\missing.txt"]);
+
+        var validated = await vm.ValidateDragPathsAsync([@"C:\Preview\keep.txt", @"C:\Preview\missing.txt"]);
+        Assert.Equal([@"C:\Preview\keep.txt"], validated);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            vm.ValidateDragPathsAsync([@"C:\Preview\keep.txt"], cts.Token));
+    }
+
+    [Fact]
+    public void SetRejectedDropFeedback_DistinguishesFullDuplicateAndUnsupported()
+    {
+        using var vm = new ShelfViewModel(new FileShelf(), new FakeShellFileService());
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Preview\a.pdf" };
+
+        vm.SetRejectedDropFeedback([@"C:\Preview\b.pdf"], 12, 12, existing);
+        Assert.Equal("Shelf full (12/12)", vm.FeedbackText);
+
+        vm.SetRejectedDropFeedback([@"C:\Preview\a.pdf"], 1, 12, existing);
+        Assert.Equal("Already on shelf", vm.FeedbackText);
+
+        vm.SetRejectedDropFeedback([@"\\server\share\x.pdf"], 1, 12, existing);
+        Assert.Equal("Unsupported location", vm.FeedbackText);
+    }
+
+    private sealed class DelayedFakeShellFileService(Func<string, ShellPathMetadata?> inspect) : IShellFileService
+    {
+        public ShellPathMetadata? InspectPath(string path) => inspect(path);
+
+        public bool RevealInExplorer(string fullPath) => true;
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))

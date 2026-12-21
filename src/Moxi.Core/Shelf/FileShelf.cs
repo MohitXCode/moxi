@@ -9,6 +9,7 @@ public sealed class FileShelf
     private readonly Lock _gate = new();
     private readonly List<ShelfItem> _items = [];
     private readonly ShelfOptions _options;
+    private long _clearGeneration;
 
     public FileShelf(ShelfOptions? options = null)
     {
@@ -127,6 +128,7 @@ public sealed class FileShelf
     {
         lock (_gate)
         {
+            _clearGeneration++;
             _items.Clear();
         }
     }
@@ -165,8 +167,10 @@ public sealed class FileShelf
 
         HashSet<string> existingSnapshot;
         int remainingSlots;
+        long startGeneration;
         lock (_gate)
         {
+            startGeneration = _clearGeneration;
             existingSnapshot = _items
                 .Select(static i => i.FullPath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -210,6 +214,7 @@ public sealed class FileShelf
         }
 
         var inspected = new ShellPathMetadata?[candidates.Count];
+        var skippedForCapacity = new bool[candidates.Count];
         using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
         var validAcceptedCount = 0;
 
@@ -222,6 +227,7 @@ public sealed class FileShelf
                 // Avoid unnecessary filesystem calls once we have already found enough eligible entries.
                 if (Volatile.Read(ref validAcceptedCount) >= remainingSlots)
                 {
+                    skippedForCapacity[idx] = true;
                     return;
                 }
 
@@ -245,21 +251,24 @@ public sealed class FileShelf
         var added = 0;
         lock (_gate)
         {
+            if (_clearGeneration != startGeneration)
+            {
+                // Shelf was cleared while inspection was in flight — discard stale additions.
+                return new ShelfAddResult(0, 0, 0, 0, WasInvalidated: true);
+            }
+
             for (var i = 0; i < candidates.Count; i++)
             {
+                if (skippedForCapacity[i])
+                {
+                    capacitySkipped++;
+                    continue;
+                }
+
                 var meta = inspected[i];
                 if (meta is null)
                 {
-                    // Skipped early after capacity was already satisfied or returned null metadata.
-                    if (_items.Count >= _options.MaxItems)
-                    {
-                        capacitySkipped++;
-                    }
-                    else
-                    {
-                        rejected++;
-                    }
-
+                    rejected++;
                     continue;
                 }
 
