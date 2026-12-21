@@ -1,0 +1,812 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Moxi.Core.Notes;
+
+namespace Moxi.App.ViewModels;
+
+/// <summary>
+/// Observable row item for a note in the Quick Notes list.
+/// </summary>
+public sealed partial class NoteListItemViewModel : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public NoteListItemViewModel(Note note, DateTimeOffset nowUtc)
+    {
+        Note = note;
+        TimestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
+    }
+
+    public Note Note { get; }
+
+    public Guid Id => Note.Id;
+
+    public string Title => Note.Title;
+
+    public string Preview => Note.Preview;
+
+    public bool HasPreview => !string.IsNullOrEmpty(Note.Preview);
+
+    public bool IsPinned => Note.IsPinned;
+
+    public string TimestampText { get; }
+}
+
+/// <summary>
+/// View model driving Moxi's local-first, debounced-autosave Quick Notes widget.
+/// Separates debounce cancellation from active saves so scheduled autosaves never cancel themselves,
+/// never silently overwrites corrupted storage, and never logs note contents.
+/// </summary>
+public sealed partial class NotesViewModel : ObservableObject, IDisposable
+{
+    private readonly NoteBook _collection;
+    private readonly INoteStore _store;
+    private readonly int _autosaveDebounceMs;
+    private readonly SynchronizationContext? _uiContext;
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+    private CancellationTokenSource? _debounceCts;
+    private readonly CancellationTokenSource _disposeCts = new();
+    private long _editRevision;
+    private long _savedRevision;
+    private bool _isLoaded;
+    private bool _isLoadInFlight;
+    private bool _suppressContentCallback;
+    private bool _disposed;
+    private Note? _lastDeletedNote;
+
+    [ObservableProperty]
+    private bool _isEditing;
+
+    [ObservableProperty]
+    private bool _isEmpty = true;
+
+    [ObservableProperty]
+    private bool _hasNotes;
+
+    [ObservableProperty]
+    private bool _hasNoSearchResults;
+
+    [ObservableProperty]
+    private bool _isConfirmingDelete;
+
+    [ObservableProperty]
+    private bool _canUndoDelete;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    private bool _isStorageBlocked;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    private bool _isLoading;
+
+    [ObservableProperty]
+    private bool _isOverCharacterLimit;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private Guid? _activeNoteId;
+
+    [ObservableProperty]
+    private string _editorText = string.Empty;
+
+    [ObservableProperty]
+    private bool _activeNotePinned;
+
+    [ObservableProperty]
+    private string _characterCountText = "0 characters";
+
+    [ObservableProperty]
+    private string _footerCountText = "0 notes";
+
+    [ObservableProperty]
+    private NoteSaveState _saveState = NoteSaveState.Idle;
+
+    [ObservableProperty]
+    private string _saveStatusText = string.Empty;
+
+    [ObservableProperty]
+    private string _errorMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasError;
+
+    [ObservableProperty]
+    private bool _hasFeedback;
+
+    [ObservableProperty]
+    private string _feedbackText = string.Empty;
+
+    [ObservableProperty]
+    private int _selectedIndex = -1;
+
+    public NotesViewModel(
+        NoteBook collection,
+        INoteStore store,
+        int autosaveDebounceMs = NoteOptions.DefaultAutosaveDebounceMs)
+    {
+        _collection = collection;
+        _store = store;
+        _autosaveDebounceMs = Math.Max(0, autosaveDebounceMs);
+        _uiContext = SynchronizationContext.Current;
+    }
+
+    public ObservableCollection<NoteListItemViewModel> VisibleNotes { get; } = [];
+
+    public int MaxNotes => _collection.MaxNotes;
+
+    public int MaxCharactersPerNote => _collection.MaxCharactersPerNote;
+
+    public bool IsDirty => Volatile.Read(ref _editRevision) != Volatile.Read(ref _savedRevision);
+
+    public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
+
+    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked;
+
+    /// <summary>
+    /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
+    /// </summary>
+    public Func<string, bool>? CopyHandler { get; set; }
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        SelectedIndex = -1;
+        RefreshList();
+    }
+
+    partial void OnEditorTextChanged(string value)
+    {
+        UpdateCharacterCount(value);
+
+        if (_suppressContentCallback || !IsEditing || ActiveNoteId is not Guid id)
+        {
+            return;
+        }
+
+        if (IsLoading)
+        {
+            return;
+        }
+
+        if (IsStorageBlocked)
+        {
+            SetError("Storage is locked for recovery. Retry loading before editing.");
+            SetSaveState(NoteSaveState.Error, "Storage error");
+            return;
+        }
+
+        if (value.Length > _collection.MaxCharactersPerNote)
+        {
+            IsOverCharacterLimit = true;
+            CancelDebounce();
+            SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
+            SetSaveState(NoteSaveState.Error, "Limit exceeded");
+            return;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            IsOverCharacterLimit = false;
+            ClearError();
+        }
+
+        var (updated, error) = _collection.TryUpdate(id, value, DateTimeOffset.UtcNow);
+        if (updated is null)
+        {
+            SetError(error ?? "Unable to update note.");
+            SetSaveState(NoteSaveState.Error, "Update failed");
+            return;
+        }
+
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+        ScheduleDebouncedSave();
+    }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        if (_isLoaded || _isLoadInFlight || _disposed)
+        {
+            return;
+        }
+
+        await LoadFromStoreAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    public async Task RetryLoadAsync()
+    {
+        if (_disposed || _isLoadInFlight)
+        {
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            SetError("Cannot reload while unsaved changes exist.");
+            return;
+        }
+
+        await LoadFromStoreAsync(CancellationToken.None).ConfigureAwait(true);
+    }
+
+    private async Task LoadFromStoreAsync(CancellationToken cancellationToken)
+    {
+        if (_isLoadInFlight)
+        {
+            return;
+        }
+
+        _isLoadInFlight = true;
+        IsLoading = true;
+        try
+        {
+            var result = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
+            _isLoaded = true;
+
+            if (result.WasCorrupted)
+            {
+                IsStorageBlocked = true;
+                SetError(result.ErrorMessage ?? "Notes storage is corrupted. Original file preserved.");
+                SetSaveState(NoteSaveState.Error, "Storage error");
+            }
+            else
+            {
+                IsStorageBlocked = false;
+                if (!HasUnsavedChanges)
+                {
+                    _collection.LoadFrom(result.Notes);
+                    if (SaveState == NoteSaveState.Error)
+                    {
+                        ClearError();
+                        SetSaveState(NoteSaveState.Idle, string.Empty);
+                    }
+                }
+            }
+
+            RefreshList();
+        }
+        finally
+        {
+            _isLoadInFlight = false;
+            IsLoading = false;
+        }
+    }
+
+    public void RefreshList()
+    {
+        var nowUtc = DateTimeOffset.UtcNow;
+        var sorted = _collection.GetAllSorted();
+        var filtered = NoteSearchService.Filter(sorted, SearchQuery);
+        var selectedId = SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count
+            ? VisibleNotes[SelectedIndex].Id
+            : (Guid?)null;
+
+        VisibleNotes.Clear();
+        var restoredIndex = -1;
+        for (var i = 0; i < filtered.Count; i++)
+        {
+            var vm = new NoteListItemViewModel(filtered[i], nowUtc);
+            if (selectedId == vm.Id)
+            {
+                vm.IsSelected = true;
+                restoredIndex = i;
+            }
+
+            VisibleNotes.Add(vm);
+        }
+
+        SelectedIndex = restoredIndex >= 0
+            ? restoredIndex
+            : (VisibleNotes.Count > 0 && SelectedIndex >= 0 ? Math.Min(SelectedIndex, VisibleNotes.Count - 1) : -1);
+        if (SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count)
+        {
+            VisibleNotes[SelectedIndex].IsSelected = true;
+        }
+
+        HasNotes = sorted.Count > 0;
+        IsEmpty = !HasNotes;
+        HasNoSearchResults = HasNotes && filtered.Count == 0;
+        FooterCountText = sorted.Count == 1 ? "1 note" : $"{sorted.Count} notes";
+    }
+
+    public void MoveSelection(int delta)
+    {
+        if (VisibleNotes.Count == 0)
+        {
+            SelectedIndex = -1;
+            return;
+        }
+
+        var next = SelectedIndex < 0
+            ? (delta > 0 ? 0 : VisibleNotes.Count - 1)
+            : Math.Clamp(SelectedIndex + delta, 0, VisibleNotes.Count - 1);
+
+        SetSelectedIndex(next);
+    }
+
+    public void SetSelectedIndex(int index)
+    {
+        for (var i = 0; i < VisibleNotes.Count; i++)
+        {
+            VisibleNotes[i].IsSelected = i == index;
+        }
+
+        SelectedIndex = index;
+    }
+
+    public async Task OpenSelectedNoteAsync()
+    {
+        if (SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count)
+        {
+            await OpenNoteAsync(VisibleNotes[SelectedIndex]);
+        }
+    }
+
+    [RelayCommand]
+    public async Task CreateNoteAsync()
+    {
+        if (IsLoading)
+        {
+            return;
+        }
+
+        if (IsStorageBlocked)
+        {
+            SetError("Storage is locked for recovery. Retry loading before creating notes.");
+            return;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
+            SetSaveState(NoteSaveState.Error, "Limit exceeded");
+            return;
+        }
+
+        if (!await FlushPendingSaveAsync())
+        {
+            // Keep the current note open and error visible rather than hiding an unresolved save failure.
+            return;
+        }
+
+        ClearFeedback();
+        IsConfirmingDelete = false;
+
+        var (note, error) = _collection.TryCreate(DateTimeOffset.UtcNow);
+        if (note is null)
+        {
+            SetError(error ?? "Unable to create note.");
+            return;
+        }
+
+        OpenNoteInternal(note);
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+        ScheduleDebouncedSave();
+    }
+
+    [RelayCommand]
+    public async Task OpenNoteAsync(NoteListItemViewModel? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        if (!await FlushPendingSaveAsync())
+        {
+            return;
+        }
+
+        ClearFeedback();
+        IsConfirmingDelete = false;
+
+        var latest = _collection.GetById(item.Id);
+        if (latest is not null)
+        {
+            OpenNoteInternal(latest);
+        }
+    }
+
+    [RelayCommand]
+    public async Task BackToListAsync()
+    {
+        if (!await FlushPendingSaveAsync())
+        {
+            return;
+        }
+
+        IsConfirmingDelete = false;
+        IsEditing = false;
+        ActiveNoteId = null;
+        RefreshList();
+    }
+
+    [RelayCommand]
+    public async Task<bool> SaveNowAsync()
+    {
+        CancelDebounce();
+        return await FlushPendingSaveAsync();
+    }
+
+    [RelayCommand]
+    private async Task TogglePinActiveNoteAsync()
+    {
+        if (ActiveNoteId is not Guid id || IsStorageBlocked)
+        {
+            return;
+        }
+
+        var updated = _collection.TogglePin(id, DateTimeOffset.UtcNow);
+        if (updated is null)
+        {
+            return;
+        }
+
+        ActiveNotePinned = updated.IsPinned;
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+        await FlushPendingSaveAsync();
+    }
+
+    [RelayCommand]
+    private async Task TogglePinItemAsync(NoteListItemViewModel? item)
+    {
+        if (item is null || IsStorageBlocked)
+        {
+            return;
+        }
+
+        var updated = _collection.TogglePin(item.Id, DateTimeOffset.UtcNow);
+        if (updated is null)
+        {
+            return;
+        }
+
+        if (ActiveNoteId == updated.Id)
+        {
+            ActiveNotePinned = updated.IsPinned;
+        }
+
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+        await FlushPendingSaveAsync();
+    }
+
+    [RelayCommand]
+    private void CopyActiveNote()
+    {
+        if (string.IsNullOrEmpty(EditorText))
+        {
+            return;
+        }
+
+        var copied = CopyHandler?.Invoke(EditorText) ?? false;
+        ShowFeedback(copied ? "Copied" : "Copy failed");
+    }
+
+    [RelayCommand]
+    private void RequestDelete()
+    {
+        if (ActiveNoteId is null || IsStorageBlocked)
+        {
+            return;
+        }
+
+        IsConfirmingDelete = true;
+    }
+
+    [RelayCommand]
+    private void CancelDelete() => IsConfirmingDelete = false;
+
+    [RelayCommand]
+    private async Task ConfirmDeleteAsync()
+    {
+        if (ActiveNoteId is not Guid id || IsStorageBlocked)
+        {
+            IsConfirmingDelete = false;
+            return;
+        }
+
+        CancelDebounce();
+        _lastDeletedNote = _collection.GetById(id);
+        _collection.Delete(id);
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+
+        var saved = await FlushPendingSaveAsync();
+        if (!saved)
+        {
+            if (_lastDeletedNote is not null)
+            {
+                _collection.Restore(_lastDeletedNote);
+                _lastDeletedNote = null;
+                RefreshList();
+            }
+
+            IsConfirmingDelete = false;
+            return;
+        }
+
+        CanUndoDelete = _lastDeletedNote is not null;
+        IsConfirmingDelete = false;
+        IsEditing = false;
+        ActiveNoteId = null;
+        _suppressContentCallback = true;
+        EditorText = string.Empty;
+        _suppressContentCallback = false;
+        ShowFeedback("Note deleted");
+    }
+
+    [RelayCommand]
+    private async Task UndoDeleteAsync()
+    {
+        if (_lastDeletedNote is null || IsStorageBlocked)
+        {
+            return;
+        }
+
+        var note = _lastDeletedNote;
+        _collection.Restore(note);
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+
+        if (await FlushPendingSaveAsync())
+        {
+            _lastDeletedNote = null;
+            CanUndoDelete = false;
+            ShowFeedback("Note restored");
+        }
+        else
+        {
+            _collection.Delete(note.Id);
+            RefreshList();
+        }
+    }
+
+    /// <summary>
+    /// Flushes any dirty note changes to persistent storage without cancelling an active save.
+    /// Returns <c>true</c> only when all current edits are safely persisted (or nothing is dirty).
+    /// </summary>
+    public Task<bool> FlushPendingSaveAsync(CancellationToken cancellationToken = default)
+    {
+        CancelDebounce();
+        return FlushCoreAsync(cancellationToken);
+    }
+
+    private async Task<bool> FlushCoreAsync(CancellationToken cancellationToken)
+    {
+        if (_disposed)
+        {
+            return !IsDirty;
+        }
+
+        if (IsStorageBlocked || IsLoading)
+        {
+            return false;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            PostToUi(() =>
+            {
+                SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
+                SetSaveState(NoteSaveState.Error, "Limit exceeded");
+            });
+            return false;
+        }
+
+        if (!IsDirty)
+        {
+            return true;
+        }
+
+        await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            while (!_disposed && !IsStorageBlocked)
+            {
+                if (IsOverCharacterLimit)
+                {
+                    return false;
+                }
+
+                var targetRevision = Volatile.Read(ref _editRevision);
+                if (targetRevision == Volatile.Read(ref _savedRevision))
+                {
+                    return !IsOverCharacterLimit;
+                }
+
+                PostToUi(() =>
+                {
+                    if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
+                    {
+                        return;
+                    }
+
+                    SetSaveState(NoteSaveState.Saving, "Saving…");
+                });
+                var snapshot = _collection.GetAllSorted();
+                await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                Volatile.Write(ref _savedRevision, targetRevision);
+
+                if (IsOverCharacterLimit)
+                {
+                    // An older in-flight save must never clear a newer validation error.
+                    return false;
+                }
+
+                if (Volatile.Read(ref _editRevision) == targetRevision)
+                {
+                    PostToUi(() =>
+                    {
+                        // Recheck freshness on the UI thread in case a newer edit or limit error arrived while queued.
+                        if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
+                        {
+                            return;
+                        }
+
+                        ClearError();
+                        SetSaveState(NoteSaveState.Saved, "Saved");
+                    });
+                    return true;
+                }
+            }
+
+            return !HasUnsavedChanges;
+        }
+        catch (OperationCanceledException)
+        {
+            return !IsDirty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            PostToUi(() =>
+            {
+                SetError("Could not save notes locally.");
+                SetSaveState(NoteSaveState.Error, "Save failed");
+            });
+            return false;
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
+    public void SetSaveState(NoteSaveState state, string label)
+    {
+        SaveState = state;
+        SaveStatusText = label;
+    }
+
+    public void SetError(string message)
+    {
+        ErrorMessage = message;
+        HasError = !string.IsNullOrEmpty(message);
+    }
+
+    public void ClearError()
+    {
+        ErrorMessage = string.Empty;
+        HasError = false;
+    }
+
+    public void ShowFeedback(string message)
+    {
+        FeedbackText = message;
+        HasFeedback = !string.IsNullOrEmpty(message);
+    }
+
+    public void ClearFeedback()
+    {
+        FeedbackText = string.Empty;
+        HasFeedback = false;
+    }
+
+    private void PostToUi(Action action)
+    {
+        if (_uiContext is null || SynchronizationContext.Current == _uiContext)
+        {
+            action();
+        }
+        else
+        {
+            _uiContext.Post(_ => action(), null);
+        }
+    }
+
+    private void OpenNoteInternal(Note note)
+    {
+        _suppressContentCallback = true;
+        ActiveNoteId = note.Id;
+        ActiveNotePinned = note.IsPinned;
+        EditorText = note.Content;
+        UpdateCharacterCount(note.Content);
+        _suppressContentCallback = false;
+        IsEditing = true;
+        if (!IsStorageBlocked && !IsDirty && SaveState != NoteSaveState.Error)
+        {
+            SetSaveState(NoteSaveState.Saved, "Saved");
+        }
+    }
+
+    private void UpdateCharacterCount(string text)
+    {
+        var len = text?.Length ?? 0;
+        CharacterCountText = len == 1 ? "1 character" : $"{len:N0} characters";
+    }
+
+    private void ScheduleDebouncedSave()
+    {
+        CancelDebounce();
+        if (IsStorageBlocked || _disposed)
+        {
+            return;
+        }
+
+        SetSaveState(NoteSaveState.Saving, "Saving…");
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        _debounceCts = cts;
+        var debounceToken = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (_autosaveDebounceMs > 0)
+                {
+                    await Task.Delay(_autosaveDebounceMs, debounceToken).ConfigureAwait(false);
+                }
+
+                if (debounceToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                // Never pass debounceToken into FlushCoreAsync — a new keystroke must not kill an in-flight save.
+                await FlushCoreAsync(_disposeCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by a newer keystroke, explicit save, or disposal.
+            }
+        }, CancellationToken.None);
+    }
+
+    private void CancelDebounce()
+    {
+        var cts = Interlocked.Exchange(ref _debounceCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CancelDebounce();
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
+        _saveGate.Dispose();
+    }
+}

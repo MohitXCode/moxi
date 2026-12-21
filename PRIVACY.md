@@ -14,12 +14,13 @@ In its current Pre-Alpha foundation state, Moxi:
 - Reads active media metadata and artwork solely from Windows Global System Media Transport Controls (GSMTC) in memory — **no listening history is saved**, no metadata is uploaded, and no third-party artwork APIs are queried.
 - Provides an **opt-in, memory-only clipboard history** that is **disabled by default**. It does not read existing clipboard contents when enabled, listens only to future `WM_CLIPBOARDUPDATE` events after consent, respects Windows exclusion markers (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInHistory`), never writes clipboard entries to disk or logs, and clears all entries (including pinned ones) on erase or application exit.
 - Provides a **temporary, memory-only File Shelf** that stores up to 12 local path references solely in memory (cleared on exit). It never copies, moves, deletes, renames, modifies, reads contents of, uploads, or executes original files, never logs filenames or paths, rejects UNC/device/network paths before filesystem access, avoids hydrating cloud-only placeholders, and uses `DragDropEffects.Copy` exclusively for outgoing drags. Note that Moxi cannot guarantee how external applications handle a file once dropped into them.
+- Provides a **local-first Quick Notes widget** stored separately from settings at `%LOCALAPPDATA%\Moxi\notes\notes.dat`. Notes are encrypted at rest with Windows DPAPI (`CurrentUser` scope), protecting against casual inspection by other Windows accounts (not against malware running as the same signed-in user). Moxi never falls back to plaintext if encryption fails, never silently overwrites corrupted storage (a timestamped backup is preserved), never logs note contents, and makes no network requests. Notes persist locally until deleted.
 
 ## Intended Data Handling for Planned Features
 
 The following features are **not yet implemented** and will follow these principles when built:
 
-- **Local storage:** Settings, quick notes, and widget preferences will be stored locally under `%LOCALAPPDATA%\Moxi`.
+- **Local storage:** Settings and future widget preferences will be stored locally under `%LOCALAPPDATA%\Moxi`.
 - **Network requests & third-party services:** Weather integration and optional update checks will be **opt-in** and disabled by default.
 - **Diagnostics & crash reports:** No automatic crash uploads. If local diagnostic logging is added, users will be able to inspect and delete logs before sharing.
 - **Update checks:** Disabled by default (`CheckForUpdates = false`).

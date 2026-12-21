@@ -56,6 +56,8 @@ public partial class MainWindow : Window
     private double _currentRadius = CollapsedRadius;
     private bool _isPointerInside;
     private bool _isExiting;
+    private bool _isShutdownInProgress;
+    private bool _allowDiscardOnExit;
     private bool _animating;
     private DateTime _animStartUtc;
     private double _animFromWidth;
@@ -106,6 +108,8 @@ public partial class MainWindow : Window
         _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
         ClipboardPanel.CloseRequested += (_, _) => _viewModel.StateMachine.RequestCollapse();
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
+        NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
+        _viewModel.Notes.CopyHandler = text => _clipboardService.TrySetText(text);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
         _windowService.SystemResumed += OnSystemResumed;
@@ -148,6 +152,7 @@ public partial class MainWindow : Window
         SyncMenuLabels();
         ScheduleNextMinuteTick();
         SyncMediaPresentation();
+        await _viewModel.Notes.InitializeAsync();
         await _viewModel.Media.InitializeAsync();
     }
 
@@ -180,6 +185,7 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        _viewModel.Notes.Dispose();
         _viewModel.Clipboard.Dispose();
         _clipboardService.Dispose();
         _viewModel.Shelf.Dispose();
@@ -278,6 +284,8 @@ public partial class MainWindow : Window
             && !ShelfPanel.IsDraggingOut
             && !_dragSession.IsActive
             && !_viewModel.Shelf.IsConfirmingClear
+            && !NotesPanel.IsEditingNote
+            && !_viewModel.Notes.IsConfirmingDelete
             && !_viewModel.StateMachine.IsPinned)
         {
             _viewModel.StateMachine.RequestCollapse();
@@ -451,6 +459,7 @@ public partial class MainWindow : Window
         }
         else if (state == NotchState.Collapsing)
         {
+            _ = _viewModel.Notes.FlushPendingSaveAsync();
             AnimateSurface(CollapsedWidth, CollapsedHeight, CollapsedRadius, expanding: false);
             FadeContent(showExpanded: false);
         }
@@ -503,8 +512,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Never interrupt active Clipboard or Shelf usage with incoming media events.
-                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf))
+                // Never interrupt active Clipboard, Shelf, or Notes usage with incoming media events.
+                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes))
                 {
                     _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
                 }
@@ -515,33 +524,43 @@ public partial class MainWindow : Window
     }
 
     private double GetTargetExpandedHeight() =>
-        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf
+        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes
             ? ClipboardExpandedHeight
             : ExpandedHeight;
 
     private void OnNavHomeClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
         _viewModel.ActiveTab = NotchTab.Home;
     }
 
     private void OnNavMediaClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
         _viewModel.ActiveTab = NotchTab.Media;
     }
 
     private void OnNavClipboardClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
         _viewModel.ActiveTab = NotchTab.Clipboard;
     }
 
     private void OnNavShelfClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
         _viewModel.ActiveTab = NotchTab.Shelf;
         _ = _viewModel.Shelf.RefreshStatusesAsync();
+    }
+
+    private void OnNavNotesClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _viewModel.ActiveTab = NotchTab.Notes;
     }
 
     private void SyncMediaPresentation()
@@ -563,6 +582,7 @@ public partial class MainWindow : Window
 
         ClipboardPanel.Visibility = activeTab == NotchTab.Clipboard ? Visibility.Visible : Visibility.Collapsed;
         ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
+        NotesPanel.Visibility = activeTab == NotchTab.Notes ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
@@ -571,9 +591,16 @@ public partial class MainWindow : Window
         NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
         NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
         NavShelfButton.Style = activeTab == NotchTab.Shelf ? activeStyle : normalStyle;
+        NavNotesButton.Style = activeTab == NotchTab.Notes ? activeStyle : normalStyle;
         NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        if (activeTab == NotchTab.Shelf)
+        if (activeTab == NotchTab.Notes)
+        {
+            HeaderTitleText.Text = "Quick Notes";
+            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
+        else if (activeTab == NotchTab.Shelf)
         {
             HeaderTitleText.Text = "File Shelf";
             HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
@@ -1005,8 +1032,55 @@ public partial class MainWindow : Window
 
     private void ExitApplication()
     {
-        _isExiting = true;
-        Close();
-        Application.Current.Shutdown(0);
+        if (_isShutdownInProgress)
+        {
+            return;
+        }
+
+        _ = ExitApplicationAsync();
+    }
+
+    private async Task ExitApplicationAsync()
+    {
+        _isShutdownInProgress = true;
+        try
+        {
+            while (!_allowDiscardOnExit && _viewModel.Notes.HasUnsavedChanges)
+            {
+                var saved = await _viewModel.Notes.FlushPendingSaveAsync();
+                if (saved)
+                {
+                    break;
+                }
+
+                var choice = MessageBox.Show(
+                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved changes\nCancel: Keep Moxi open",
+                    "Unsaved Quick Notes",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (choice == MessageBoxResult.No)
+                {
+                    _allowDiscardOnExit = true;
+                    break;
+                }
+            }
+
+            _isExiting = true;
+            Close();
+            Application.Current.Shutdown(0);
+        }
+        finally
+        {
+            if (!_isExiting)
+            {
+                _isShutdownInProgress = false;
+            }
+        }
     }
 }
