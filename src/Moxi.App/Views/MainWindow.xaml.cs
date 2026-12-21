@@ -1050,7 +1050,8 @@ public partial class MainWindow : Window
                 var saved = await _viewModel.Notes.FlushPendingSaveAsync();
                 if (saved)
                 {
-                    break;
+                    // Recheck HasUnsavedChanges in case a newer edit occurred during the in-flight shutdown save.
+                    continue;
                 }
 
                 var choice = MessageBox.Show(
