@@ -623,7 +623,15 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                     return !IsOverCharacterLimit;
                 }
 
-                PostToUi(() => SetSaveState(NoteSaveState.Saving, "Saving…"));
+                PostToUi(() =>
+                {
+                    if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
+                    {
+                        return;
+                    }
+
+                    SetSaveState(NoteSaveState.Saving, "Saving…");
+                });
                 var snapshot = _collection.GetAllSorted();
                 await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 Volatile.Write(ref _savedRevision, targetRevision);
@@ -638,6 +646,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 {
                     PostToUi(() =>
                     {
+                        // Recheck freshness on the UI thread in case a newer edit or limit error arrived while queued.
+                        if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
+                        {
+                            return;
+                        }
+
                         ClearError();
                         SetSaveState(NoteSaveState.Saved, "Saved");
                     });
