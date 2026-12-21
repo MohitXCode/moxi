@@ -29,11 +29,11 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 - [x] Calendar and clock display in the notch shell (live minute-aligned clock & date)
 - [x] Media playback controls (Windows Global System Media Transport Controls)
+- [x] Opt-in clipboard history (memory-only, event-driven `WM_CLIPBOARDUPDATE`, search, pin, copy, delete, clear confirmation)
 - [ ] Focus timer widget
 - [ ] Quick notes (local-only storage)
 - [ ] System resource monitoring (event/low-frequency sampling)
 - [ ] File shelf and drag-and-drop
-- [ ] Opt-in clipboard history
 - [ ] Optional weather integration
 
 ## 4. Customization
@@ -46,7 +46,13 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 ## 5. Performance and Accessibility
 
-- [ ] Measure idle CPU, memory, and cold-start time on reference Windows 10/11 hardware
+- [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
+- [ ] Sustained Release-mode active playback benchmarks
+- [ ] Physical display power-off and wake testing
+- [ ] Sleep and resume testing
+- [ ] Mixed-DPI multi-monitor testing
+- [ ] Real Spotify, Chrome, Edge, and VLC integration testing
+- [ ] Extended memory stability testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast and reduced-motion verification

@@ -1,0 +1,97 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Moxi.App.ViewModels;
+
+namespace Moxi.App.Controls;
+
+public partial class ClipboardControl : UserControl
+{
+    public ClipboardControl()
+    {
+        InitializeComponent();
+    }
+
+    public event EventHandler? CloseRequested;
+
+    public event EventHandler? SearchFocusRequested;
+
+    public bool IsInteracting =>
+        SearchBox.IsKeyboardFocusWithin ||
+        (DataContext is ClipboardViewModel { IsConfirmingClear: true } or ClipboardViewModel { IsConfirmingDisable: true });
+
+    private void OnActionClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnNotNowClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnControlMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // Keep clicks inside the clipboard panel from collapsing the notch.
+        e.Handled = true;
+    }
+
+    private void OnEntryRowClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipboardEntryItem item }
+            && DataContext is ClipboardViewModel vm)
+        {
+            vm.SelectedEntry = item;
+            vm.CopyEntryCommand.Execute(item);
+        }
+    }
+
+    private void OnSearchGotFocus(object sender, RoutedEventArgs e)
+    {
+        SearchFocusRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not ClipboardViewModel vm)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            vm.MoveSelection(1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up)
+        {
+            vm.MoveSelection(-1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && vm.IsEnabled)
+        {
+            vm.CopyEntryCommand.Execute(vm.SelectedEntry);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            if (vm.IsConfirmingDisable)
+            {
+                vm.CancelDisableCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (vm.IsConfirmingClear)
+            {
+                vm.CancelClearCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (!string.IsNullOrEmpty(vm.SearchQuery))
+            {
+                vm.SearchQuery = string.Empty;
+                e.Handled = true;
+            }
+        }
+    }
+}

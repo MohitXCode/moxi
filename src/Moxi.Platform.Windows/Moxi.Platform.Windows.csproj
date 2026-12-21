@@ -10,4 +10,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Moxi.Core\Moxi.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Moxi.IntegrationTests" />
+  </ItemGroup>
 </Project>

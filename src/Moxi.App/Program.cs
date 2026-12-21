@@ -2,13 +2,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moxi.App.ViewModels;
 using Moxi.App.Views;
+using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
+using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Media;
+using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
 
@@ -22,6 +25,8 @@ public static class Program
 #if DEBUG
         var isPreview = args.Contains("--preview-media", StringComparer.OrdinalIgnoreCase);
         var previewScenario = GetArgValue(args, "--preview-scenario");
+        var previewTab = GetArgValue(args, "--preview-tab");
+        var previewClipboardScenario = GetArgValue(args, "--preview-clipboard-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -58,6 +63,25 @@ public static class Program
             if (isPreview)
             {
                 var vm = host.Services.GetRequiredService<NotchViewModel>();
+                if (!string.IsNullOrEmpty(previewClipboardScenario)
+                    && host.Services.GetRequiredService<IClipboardService>() is Preview.PreviewClipboardService previewClip)
+                {
+                    previewClip.SeedScenario(vm.Clipboard, previewClipboardScenario);
+                }
+
+                if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Clipboard;
+                }
+                else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Media;
+                }
+                else if (string.Equals(previewTab, "home", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Home;
+                }
+
                 if (previewPin)
                 {
                     vm.StateMachine.TogglePin();
@@ -91,15 +115,19 @@ public static class Program
         if (isPreview)
         {
             services.AddSingleton<IMediaSessionService>(_ => new Preview.PreviewMediaSessionService(previewScenario));
+            services.AddSingleton<IClipboardService, Preview.PreviewClipboardService>();
         }
         else
         {
             services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
+            services.AddSingleton<IClipboardService, WindowsClipboardService>();
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
+        services.AddSingleton<IClipboardService, WindowsClipboardService>();
 #endif
 
+        services.AddSingleton<ClipboardHistory>();
         services.AddSingleton<NotchStateMachine>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<GlobalHotkeyService>();
@@ -107,9 +135,11 @@ public static class Program
 
         services.AddSingleton<IMoxiWidget, MediaWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ClockWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, ClipboardWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();
+        services.AddSingleton<ClipboardViewModel>();
         services.AddSingleton<NotchViewModel>();
         services.AddSingleton<MainWindow>();
         services.AddSingleton<App>();
