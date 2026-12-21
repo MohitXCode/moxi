@@ -21,6 +21,8 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
 
     public event EventHandler? DisplaySettingsChanged;
 
+    public event EventHandler? SystemSuspended;
+
     public event EventHandler? SystemResumed;
 
     public IReadOnlyList<DisplayInfo> GetDisplays()
@@ -100,7 +102,11 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
 
     private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Resume)
+        if (e.Mode == PowerModes.Suspend)
+        {
+            SystemSuspended?.Invoke(this, EventArgs.Empty);
+        }
+        else if (e.Mode == PowerModes.Resume)
         {
             SystemResumed?.Invoke(this, EventArgs.Empty);
         }
