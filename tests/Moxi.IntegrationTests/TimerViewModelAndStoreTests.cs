@@ -137,6 +137,53 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
         Assert.Equal(countAtShutdown, store.SaveCount);
     }
 
+    [Fact]
+    public async Task TimerViewModel_FailedShutdownFlush_CancelRestoresTimerAndRetrySucceeds()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore { FailSave = false };
+        var notifications = new List<FocusCompletionEvent>();
+
+        using var vm = new TimerViewModel(engine, store, clock, (ev, _) => notifications.Add(ev));
+        await vm.InitializeAsync();
+        await vm.SelectPresetAsync("1");
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+
+        // Simulate write failure on shutdown.
+        store.FailSave = true;
+        Assert.False(await vm.FlushPendingSavesAsync());
+        Assert.True(vm.HasError);
+
+        // Cancel exit: timer resumes normal operation and completion scheduling without duplicates.
+        vm.CancelShutdown();
+        Assert.Equal(1, clock.ActiveTimerCount);
+
+        store.FailSave = false;
+        Assert.True(await vm.FlushPendingSavesAsync());
+        Assert.False(vm.HasError);
+        Assert.NotNull(store.Saved);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_PresetChangeWhileRunning_ShowsFeedbackAndKeepsSession()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore();
+
+        using var vm = new TimerViewModel(engine, store, clock);
+        await vm.InitializeAsync();
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        vm.RefreshVisualTick();
+
+        await vm.SelectPresetAsync("45");
+        Assert.True(vm.IsRunning);
+        Assert.Equal("22:00", vm.TimeRemainingText);
+        Assert.Equal("Next focus: 45m", vm.FeedbackText);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

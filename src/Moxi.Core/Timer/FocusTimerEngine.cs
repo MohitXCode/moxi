@@ -215,18 +215,35 @@ public sealed class FocusTimerEngine
         }
     }
 
-    public void SelectPresetMinutes(int minutes)
+    /// <summary>
+    /// Updates the configured focus duration. When idle or completed on Focus, applies immediately.
+    /// When running, paused, or on an active break, preserves the active session and applies on the next focus session.
+    /// Returns <c>true</c> if applied immediately, <c>false</c> if deferred to the next focus session.
+    /// </summary>
+    public bool SelectPresetMinutes(int minutes)
     {
         lock (_gate)
         {
             var clamped = Math.Clamp(minutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes);
             _options = _options with { FocusMinutes = clamped };
+
+            if (_state is FocusTimerState.Running or FocusTimerState.Paused)
+            {
+                return false;
+            }
+
+            if (_phase != FocusPhase.Focus && _state == FocusTimerState.Completed)
+            {
+                return false;
+            }
+
             _phase = FocusPhase.Focus;
             _state = FocusTimerState.Idle;
             _duration = TimeSpan.FromMinutes(clamped);
             _remaining = _duration;
             _endsAtUtc = null;
             _activeSessionId = null;
+            return true;
         }
     }
 

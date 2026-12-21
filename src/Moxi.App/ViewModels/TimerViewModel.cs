@@ -134,6 +134,12 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     private bool _hasCompletionBanner;
 
     [ObservableProperty]
+    private string _feedbackText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasFeedback;
+
+    [ObservableProperty]
     private Brush _accentBrush = FocusBrush;
 
     public TimerViewModel(
@@ -276,11 +282,21 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     {
         if (parameter is not null && int.TryParse(parameter.ToString(), out var minutes))
         {
-            HasCompletionBanner = false;
-            CancelCompletionCallback();
-            _engine.SelectPresetMinutes(minutes);
-            CustomMinutesInput = minutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var appliedNow = _engine.SelectPresetMinutes(minutes);
+            CustomMinutesInput = _engine.Options.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
             IsCustomDialogOpen = false;
+            if (appliedNow)
+            {
+                HasCompletionBanner = false;
+                CancelCompletionCallback();
+                ClearFeedback();
+            }
+            else
+            {
+                ShowFeedback($"Next focus: {_engine.Options.FocusMinutes}m");
+            }
+
+            Interlocked.Increment(ref _stateRevision);
             SyncFromEngine();
             await PersistStateAsync();
         }
@@ -305,10 +321,20 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         }
 
         ClearError();
-        HasCompletionBanner = false;
-        CancelCompletionCallback();
-        _engine.SelectPresetMinutes(minutes);
+        var appliedNow = _engine.SelectPresetMinutes(minutes);
         IsCustomDialogOpen = false;
+        if (appliedNow)
+        {
+            HasCompletionBanner = false;
+            CancelCompletionCallback();
+            ClearFeedback();
+        }
+        else
+        {
+            ShowFeedback($"Next focus: {_engine.Options.FocusMinutes}m");
+        }
+
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
@@ -485,17 +511,40 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Flushes any pending timer state changes during application shutdown and prevents further writes.
     /// Waits safely for any in-flight save to finish before returning.
+    /// Returns <c>false</c> when storage is blocked/corrupted or saving fails.
     /// </summary>
     public async Task<bool> FlushPendingSavesAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || _isStorageBlocked)
+        if (_disposed)
         {
             return true;
+        }
+
+        if (_isStorageBlocked)
+        {
+            return false;
         }
 
         _isShuttingDown = true;
         CancelCompletionCallback();
         return await PersistCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Restores normal timer operation and completion scheduling when the user cancels exit.
+    /// </summary>
+    public void CancelShutdown()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isShuttingDown = false;
+        if (_engine.State == FocusTimerState.Running)
+        {
+            ScheduleCompletionCallback();
+        }
     }
 
     private async Task<bool> PersistCoreAsync(CancellationToken cancellationToken)
@@ -639,6 +688,18 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     {
         ErrorMessage = string.Empty;
         HasError = false;
+    }
+
+    public void ShowFeedback(string message)
+    {
+        FeedbackText = message;
+        HasFeedback = !string.IsNullOrEmpty(message);
+    }
+
+    public void ClearFeedback()
+    {
+        FeedbackText = string.Empty;
+        HasFeedback = false;
     }
 
     private void PostToUi(Action action)

@@ -254,6 +254,7 @@
             </Style>
           </DockPanel.Style>
           <TextBlock DockPanel.Dock="Left" Text="{Binding StatsSummaryText}" Style="{StaticResource MoxiCaptionStyle}" VerticalAlignment="Center" />
+          <TextBlock DockPanel.Dock="Left" Text="{Binding FeedbackText}" Style="{StaticResource MoxiCaptionStyle}" Foreground="{DynamicResource MoxiAccentBrush}" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
           <Button DockPanel.Dock="Right"
                   Style="{StaticResource MoxiIconButtonStyle}"
                   Width="22" Height="22"

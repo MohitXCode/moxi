@@ -1136,7 +1136,33 @@ public partial class MainWindow : Window
                 }
             }
 
-            await _viewModel.Timer.FlushPendingSavesAsync();
+            while (!_allowDiscardOnExit)
+            {
+                var timerSaved = await _viewModel.Timer.FlushPendingSavesAsync();
+                if (timerSaved)
+                {
+                    break;
+                }
+
+                var timerChoice = MessageBox.Show(
+                    "Moxi could not save your Focus Timer state locally.\n\nYes: Retry saving\nNo: Exit without saving timer state\nCancel: Keep Moxi open",
+                    "Unsaved Focus Timer",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+
+                if (timerChoice == MessageBoxResult.Cancel)
+                {
+                    _viewModel.Timer.CancelShutdown();
+                    return;
+                }
+
+                if (timerChoice == MessageBoxResult.No)
+                {
+                    _allowDiscardOnExit = true;
+                    break;
+                }
+            }
+
             _isExiting = true;
             Close();
             Application.Current.Shutdown(0);

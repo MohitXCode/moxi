@@ -225,6 +225,42 @@ public sealed class FocusTimerEngineTests
         Assert.Equal(FocusTimerState.Running, engine.State);
     }
 
+    [Fact]
+    public void SelectPresetMinutes_PreservesActivePausedAndBreakSessions()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+
+        // Idle: applies immediately.
+        Assert.True(engine.SelectPresetMinutes(25));
+        Assert.Equal(TimeSpan.FromMinutes(25), engine.GetRemaining());
+
+        // Running: preserves remaining time, defers to next focus session.
+        engine.StartOrResume();
+        clock.AdvanceMonotonicOnly(TimeSpan.FromMinutes(5));
+        Assert.False(engine.SelectPresetMinutes(45));
+        Assert.Equal(FocusTimerState.Running, engine.State);
+        Assert.Equal(TimeSpan.FromMinutes(20), engine.GetRemaining());
+        Assert.Equal(45, engine.Options.FocusMinutes);
+
+        // Paused: still preserves remaining time.
+        engine.Pause();
+        Assert.False(engine.SelectPresetMinutes(15));
+        Assert.Equal(FocusTimerState.Paused, engine.State);
+        Assert.Equal(TimeSpan.FromMinutes(20), engine.GetRemaining());
+        Assert.Equal(15, engine.Options.FocusMinutes);
+
+        // Active break: never terminates the break.
+        engine.SkipPhase(); // -> ShortBreak (Idle)
+        engine.StartOrResume();
+        clock.AdvanceMonotonicOnly(TimeSpan.FromMinutes(1));
+        Assert.False(engine.SelectPresetMinutes(60));
+        Assert.Equal(FocusPhase.ShortBreak, engine.Phase);
+        Assert.Equal(FocusTimerState.Running, engine.State);
+        Assert.Equal(TimeSpan.FromMinutes(4), engine.GetRemaining());
+        Assert.Equal(60, engine.Options.FocusMinutes);
+    }
+
     private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _utcNow = start.ToUniversalTime();
