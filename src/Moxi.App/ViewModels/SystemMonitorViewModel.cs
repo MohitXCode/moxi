@@ -23,10 +23,9 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private readonly object _lifecycleSync = new();
 
     private CancellationTokenSource? _samplingCts;
-    private Task? _samplingTask;
+    private Task _samplingTask = Task.CompletedTask;
     private long _generation;
     private int _isActive;
-    private int _sampleInFlight;
     private int _disposed;
 
     [ObservableProperty]
@@ -117,32 +116,35 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
 
         lock (_lifecycleSync)
         {
-            if (active && Volatile.Read(ref _isActive) == 1)
+            if (_disposed != 0 || active == IsSamplingActive)
             {
                 return;
             }
 
-            if (!active && Volatile.Read(ref _isActive) == 0)
+            Volatile.Write(ref _isActive, active ? 1 : 0);
+            var generation = Interlocked.Increment(ref _generation);
+            if (!active)
             {
+                var stopping = _samplingCts!;
+                stopping.Cancel();
+                _ = _samplingTask.ContinueWith(_ => stopping.Dispose(), TaskScheduler.Default);
+                _samplingCts = null;
                 return;
             }
 
-            if (active)
+            ApplySnapshot(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow));
+            var previous = _samplingTask;
+            var cts = new CancellationTokenSource();
+            _samplingCts = cts;
+            // Only the worker touches native resources, even during rapid reactivation.
+            _samplingTask = Task.Run(async () =>
             {
-                Volatile.Write(ref _isActive, 1);
-                var gen = Interlocked.Increment(ref _generation);
-                _provider.ResetBaselines();
-                IsLoading = true;
-
-                var cts = new CancellationTokenSource();
-                _samplingCts = cts;
-                _samplingTask = RunSamplingLoopAsync(gen, cts.Token);
-            }
-            else
-            {
-                StopSamplingLocked();
-                _provider.ResetBaselines();
-            }
+                await previous.ConfigureAwait(false);
+                if (!cts.IsCancellationRequested)
+                {
+                    await RunSamplingLoopAsync(generation, cts.Token).ConfigureAwait(false);
+                }
+            });
         }
     }
 
@@ -165,7 +167,7 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             MetricStatus.Pending => "Sampling…",
             MetricStatus.Unavailable => "Unavailable",
             MetricStatus.Error => "Read failed",
-            _ => snapshot.Cpu.IsMultiGroupSystem ? "Group 0 only" : "System total",
+            _ => snapshot.Cpu.IsMultiGroupSystem ? "Single group" : "System total",
         };
         CpuAccentBrush = ResolveUsageBrush(snapshot.Cpu.UsagePercent, CpuNormalBrush);
 
@@ -248,104 +250,81 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     {
         try
         {
-            // Collect baseline immediately, then wait a brief interval for the first delta.
-            await SampleOnceAsync(generation, token).ConfigureAwait(false);
+            _provider.ResetBaselines();
             using var timer = new PeriodicTimer(_samplingInterval);
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            while (!token.IsCancellationRequested)
             {
-                await SampleOnceAsync(generation, token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected on deactivation/shutdown.
-        }
-    }
-
-    private async Task SampleOnceAsync(long generation, CancellationToken token)
-    {
-        if (token.IsCancellationRequested || Interlocked.CompareExchange(ref _sampleInFlight, 1, 0) != 0)
-        {
-            return;
-        }
-
-        try
-        {
-            var snapshot = await Task.Run(_provider.Sample, token).ConfigureAwait(false);
-            if (token.IsCancellationRequested || Volatile.Read(ref _generation) != generation)
-            {
-                return;
-            }
-
-            _uiDispatch(() =>
-            {
-                if (Volatile.Read(ref _disposed) == 0
-                    && Volatile.Read(ref _isActive) == 1
-                    && Volatile.Read(ref _generation) == generation)
+                SystemMetricsSnapshot snapshot;
+                try
                 {
-                    ApplySnapshot(snapshot);
+                    snapshot = _provider.Sample();
                 }
-            });
+                catch (Exception)
+                {
+                    snapshot = new(CpuMetric.Error, MemoryMetric.Error, NetworkMetric.Error,
+                        DiskMetric.Error, BatteryMetric.Error, DateTimeOffset.UtcNow);
+                }
+
+                if (token.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                _uiDispatch(() =>
+                {
+                    if (Volatile.Read(ref _disposed) == 0
+                        && Volatile.Read(ref _generation) == generation
+                        && IsSamplingActive)
+                    {
+                        ApplySnapshot(snapshot);
+                    }
+                });
+                await timer.WaitForNextTickAsync(token).ConfigureAwait(false);
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // Expected on cancellation.
+            // Expected on deactivation.
         }
         finally
         {
-            Interlocked.Exchange(ref _sampleInFlight, 0);
-        }
-    }
-
-    private void StopSamplingLocked()
-    {
-        Volatile.Write(ref _isActive, 0);
-        Interlocked.Increment(ref _generation);
-
-        var cts = _samplingCts;
-        _samplingCts = null;
-        _samplingTask = null;
-
-        if (cts is not null)
-        {
             try
             {
-                cts.Cancel();
+                _provider.ResetBaselines();
             }
-            finally
+            catch (Exception)
             {
-                cts.Dispose();
+                // Best-effort baseline reset; never mask loop exit with an unobserved fault.
             }
         }
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 1)
-        {
-            return;
-        }
-
-        Task? activeTask;
         lock (_lifecycleSync)
         {
-            activeTask = _samplingTask;
-            StopSamplingLocked();
-        }
-
-        if (activeTask is not null)
-        {
-            try
+            if (_disposed != 0)
             {
-                activeTask.Wait(TimeSpan.FromMilliseconds(500));
+                return;
             }
-            catch
-            {
-                // Best-effort bounded wait before releasing native PDH handles.
-            }
-        }
 
-        _provider.Dispose();
+            SetActive(false);
+            _disposed = 1;
+            // Never wait on a native read from the WPF dispatcher.
+            _ = _samplingTask.ContinueWith(
+                _ =>
+                {
+                    try
+                    {
+                        _provider.Dispose();
+                    }
+                    catch (Exception)
+                    {
+                        // Best-effort native cleanup on shutdown.
+                    }
+                },
+                TaskScheduler.Default);
+        }
     }
 
     private static Brush ResolveUsageBrush(double? percent, Brush normal)

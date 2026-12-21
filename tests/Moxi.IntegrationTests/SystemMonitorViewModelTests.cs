@@ -29,10 +29,8 @@ public sealed class SystemMonitorViewModelTests
         vm.SetActive(true);
         vm.SetActive(true); // Duplicate activate is a no-op
         Assert.True(vm.IsSamplingActive);
-        Assert.Equal(1, provider.ResetCount);
 
-        await Task.Delay(120);
-        Assert.True(provider.SampleCount >= 1);
+        await WaitForAsync(() => provider.SampleCount >= 1 && provider.ResetCount >= 1);
         Assert.Equal("32%", vm.CpuPercentText);
         Assert.Equal("50%", vm.MemoryPercentText);
         Assert.False(vm.HasBattery);
@@ -41,21 +39,22 @@ public sealed class SystemMonitorViewModelTests
         Assert.Equal("1.2 MB/s", vm.DiskReadText);
         Assert.Equal("350 KB/s", vm.DiskWriteText);
 
-        // Deactivate stops sampling and resets baseline immediately.
+        // Deactivate stops sampling and resets baseline asynchronously on the worker.
         vm.SetActive(false);
         Assert.False(vm.IsSamplingActive);
+        await WaitForAsync(() => provider.ResetCount >= 2);
         var samplesAfterStop = provider.SampleCount;
         await Task.Delay(100);
         Assert.Equal(samplesAfterStop, provider.SampleCount);
-        Assert.Equal(2, provider.ResetCount);
 
-        // Dispose releases provider cleanly.
+        // Dispose releases provider cleanly on the worker after active reads complete.
         vm.Dispose();
+        await WaitForAsync(() => provider.Disposed);
         Assert.True(provider.Disposed);
     }
 
     [Fact]
-    public void ApplySnapshot_HandlesPartialFailures_LaptopCharging_AndUnknownStates()
+    public void ApplySnapshot_HandlesPartialFailures_LaptopCharging_AndMultiGroupLabel()
     {
         using var vm = new SystemMonitorViewModel(new FakeMetricsProvider(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow)));
 
@@ -67,9 +66,9 @@ public sealed class SystemMonitorViewModelTests
         Assert.Equal("—", vm.DiskReadText);
         Assert.True(vm.IsLoading);
 
-        // Disk failure does not break CPU, RAM, Network, or Battery.
+        // Disk failure does not break CPU, RAM, Network, or Battery; multi-group CPU uses neutral label.
         vm.ApplySnapshot(new SystemMetricsSnapshot(
-            new CpuMetric(MetricStatus.Available, 88),
+            new CpuMetric(MetricStatus.Available, 88, IsMultiGroupSystem: true),
             new MemoryMetric(MetricStatus.Available, 8UL * 1024 * 1024 * 1024, 16UL * 1024 * 1024 * 1024, 50),
             new NetworkMetric(MetricStatus.Unavailable, null, null, 0),
             DiskMetric.Error,
@@ -77,6 +76,7 @@ public sealed class SystemMonitorViewModelTests
             DateTimeOffset.UtcNow));
 
         Assert.Equal("88%", vm.CpuPercentText);
+        Assert.Equal("Single group", vm.CpuSubtitleText);
         Assert.Equal("50%", vm.MemoryPercentText);
         Assert.Equal("Disconnected", vm.NetworkStatusText);
         Assert.Equal("Read failed", vm.DiskStatusText);
@@ -87,40 +87,142 @@ public sealed class SystemMonitorViewModelTests
     }
 
     [Fact]
-    public void RepeatedActivateDeactivateCycles_DoNotLeakState()
+    public async Task ProviderException_ReportsError_AndRecoversOnNextSample()
     {
-        var provider = new FakeMetricsProvider(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow));
+        var calls = 0;
+        var okSnapshot = new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 42),
+            MemoryMetric.Unavailable,
+            NetworkMetric.Unavailable,
+            DiskMetric.Unavailable,
+            BatteryMetric.Absent,
+            DateTimeOffset.UtcNow);
+
+        var provider = new DelegateMetricsProvider(() =>
+        {
+            var n = Interlocked.Increment(ref calls);
+            if (n == 1)
+            {
+                throw new InvalidOperationException("Transient provider failure.");
+            }
+
+            return okSnapshot;
+        });
+
         using var vm = new SystemMonitorViewModel(
             provider,
-            samplingInterval: TimeSpan.FromMilliseconds(500),
+            samplingInterval: TimeSpan.FromMilliseconds(25),
             uiDispatch: static a => a());
 
-        for (var i = 0; i < 20; i++)
+        vm.SetActive(true);
+        await WaitForAsync(() => Volatile.Read(ref calls) >= 2 && vm.CpuPercentText == "42%");
+        Assert.Equal("42%", vm.CpuPercentText);
+
+        vm.Dispose();
+        await WaitForAsync(() => provider.Disposed);
+    }
+
+    [Fact]
+    public async Task Stress_120ActivateDeactivateCycles_NeverOverlaps_AndDisposesOnce()
+    {
+        var provider = new DelegateMetricsProvider(() =>
+        {
+            Thread.Sleep(1);
+            return SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow);
+        });
+
+        var vm = new SystemMonitorViewModel(
+            provider,
+            samplingInterval: TimeSpan.FromMilliseconds(50),
+            uiDispatch: static a => a());
+
+        for (var i = 0; i < 120; i++)
         {
             vm.SetActive(true);
             vm.SetActive(false);
         }
 
         Assert.False(vm.IsSamplingActive);
-        Assert.Equal(40, provider.ResetCount);
+        Assert.Equal(0, provider.MaxConcurrentCalls);
+
+        vm.Dispose();
+        await WaitForAsync(() => provider.DisposeCount == 1);
+        Assert.Equal(1, provider.DisposeCount);
+        Assert.Equal(0, provider.MaxConcurrentCalls);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, int timeoutMs = 3000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!condition())
+        {
+            if (Environment.TickCount64 >= deadline)
+            {
+                throw new TimeoutException("Timed out waiting for async monitoring condition.");
+            }
+
+            await Task.Delay(10);
+        }
     }
 
     private sealed class FakeMetricsProvider(SystemMetricsSnapshot snapshot) : ISystemMetricsProvider
     {
-        public int SampleCount { get; private set; }
+        private int _sampleCount;
+        private int _resetCount;
+        private int _disposed;
 
-        public int ResetCount { get; private set; }
+        public int SampleCount => Volatile.Read(ref _sampleCount);
 
-        public bool Disposed { get; private set; }
+        public int ResetCount => Volatile.Read(ref _resetCount);
 
-        public void ResetBaselines() => ResetCount++;
+        public bool Disposed => Volatile.Read(ref _disposed) == 1;
+
+        public void ResetBaselines() => Interlocked.Increment(ref _resetCount);
 
         public SystemMetricsSnapshot Sample()
         {
-            SampleCount++;
+            Interlocked.Increment(ref _sampleCount);
             return snapshot;
         }
 
-        public void Dispose() => Disposed = true;
+        public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    }
+
+    private sealed class DelegateMetricsProvider(Func<SystemMetricsSnapshot> onSample) : ISystemMetricsProvider
+    {
+        private int _active;
+        private int _maxActive;
+        private int _disposeCount;
+
+        public bool Disposed => Volatile.Read(ref _disposeCount) > 0;
+
+        public int DisposeCount => Volatile.Read(ref _disposeCount);
+
+        public int MaxConcurrentCalls => Volatile.Read(ref _maxActive);
+
+        public void ResetBaselines()
+        {
+        }
+
+        public SystemMetricsSnapshot Sample()
+        {
+            var current = Interlocked.Increment(ref _active);
+            int observed;
+            while (current > (observed = Volatile.Read(ref _maxActive)))
+            {
+                Interlocked.CompareExchange(ref _maxActive, current, observed);
+            }
+
+            try
+            {
+                return onSample();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _active);
+            }
+        }
+
+        public void Dispose() => Interlocked.Increment(ref _disposeCount);
     }
 }

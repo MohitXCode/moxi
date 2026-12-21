@@ -11,4 +11,7 @@ public static class SystemMonitorOptions
     public const double WarningThresholdPercent = 75.0;
     public const double CriticalThresholdPercent = 90.0;
     public const int LowBatteryThresholdPercent = 20;
+
+    public static bool ShouldSample(bool selected, bool expanded, bool visible, bool displayOn, bool suspended) =>
+        selected && expanded && visible && displayOn && !suspended;
 }

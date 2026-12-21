@@ -41,7 +41,7 @@ Core priorities:
 - **Offline monthly Calendar & scalable `More` navigation:** 6×7 monthly grid with today/selected highlights, relative date distance, localized headers, configurable first day of week (`System`/`Monday`/`Sunday`), optional ISO-8601 week numbers, midnight rollover, and keyboard navigation (`Arrows`, `PageUp`/`PageDown`, `Home`, `Esc`). Accessed via the compact `More` (`⋯`) overflow menu alongside `Clipboard`, `File Shelf`, and `System Monitor`.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`) with serialized `MoxiSettingsService`, widget registry, unit & integration test suites (175 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`) with serialized `MoxiSettingsService`, widget registry, unit & integration test suites (180 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 

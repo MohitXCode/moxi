@@ -5,7 +5,6 @@ using Moxi.App.Views;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
-using Moxi.Core.Monitoring;
 using Moxi.Core.Notch;
 using Moxi.Core.Notes;
 using Moxi.Core.Platform;
@@ -191,7 +190,7 @@ public static class Program
             services.AddSingleton<IShellFileService, Preview.PreviewShellFileService>();
             services.AddSingleton<INoteStore, Preview.PreviewNoteStore>();
             services.AddSingleton<IFocusTimerStore, Preview.PreviewFocusTimerStore>();
-            services.AddSingleton<ISystemMetricsProvider>(_ => new Preview.PreviewSystemMetricsProvider(previewMonitorScenario));
+            services.AddSingleton(_ => new SystemMonitorViewModel(new Preview.PreviewSystemMetricsProvider(previewMonitorScenario)));
         }
         else
         {
@@ -208,7 +207,7 @@ public static class Program
                 var paths = provider.GetRequiredService<IAppPaths>();
                 return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
             });
-            services.AddSingleton<ISystemMetricsProvider, WindowsSystemMetricsProvider>();
+            services.AddSingleton(_ => new SystemMonitorViewModel(new WindowsSystemMetricsProvider()));
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
@@ -224,7 +223,7 @@ public static class Program
             var paths = provider.GetRequiredService<IAppPaths>();
             return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
         });
-        services.AddSingleton<ISystemMetricsProvider, WindowsSystemMetricsProvider>();
+        services.AddSingleton(_ => new SystemMonitorViewModel(new WindowsSystemMetricsProvider()));
 #endif
 
         services.AddSingleton<ClipboardHistory>();
@@ -259,7 +258,6 @@ public static class Program
         services.AddSingleton(provider => new CalendarViewModel(
             provider.GetRequiredService<MoxiSettingsService>(),
             TimeProvider.System));
-        services.AddSingleton<SystemMonitorViewModel>();
         services.AddSingleton(provider => new ShelfViewModel(
             provider.GetRequiredService<FileShelf>(),
             provider.GetRequiredService<IShellFileService>(),

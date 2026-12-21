@@ -145,9 +145,7 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
             var timestamp = Stopwatch.GetTimestamp();
             var interfaces = NetworkInterface.GetAllNetworkInterfaces();
             var current = new Dictionary<string, (ulong Received, ulong Sent)>(StringComparer.Ordinal);
-            double downRate = 0;
-            double upRate = 0;
-            var hasAnyDelta = false;
+            var failed = false;
             var elapsed = _prevNetTimestamp > 0
                 ? Stopwatch.GetElapsedTime(_prevNetTimestamp, timestamp)
                 : TimeSpan.Zero;
@@ -159,53 +157,37 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
                     continue;
                 }
 
-                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp)
                 {
                     continue;
                 }
 
-                IPv4InterfaceStatistics stats;
+                IPInterfaceStatistics stats;
                 try
                 {
-                    stats = nic.GetIPv4Statistics();
+                    stats = nic.GetIPStatistics();
                 }
                 catch
                 {
+                    failed = true;
                     continue;
                 }
 
-                var rx = stats.BytesReceived >= 0 ? (ulong)stats.BytesReceived : 0UL;
-                var tx = stats.BytesSent >= 0 ? (ulong)stats.BytesSent : 0UL;
-                current[nic.Id] = (rx, tx);
-
-                if (elapsed > TimeSpan.Zero && _prevNetCounters.TryGetValue(nic.Id, out var prev))
+                if (stats.BytesReceived < 0 || stats.BytesSent < 0)
                 {
-                    var rxRate = MetricsCalculator.CalculateRateBytesPerSec(prev.Received, rx, elapsed);
-                    var txRate = MetricsCalculator.CalculateRateBytesPerSec(prev.Sent, tx, elapsed);
-                    if (rxRate is not null && txRate is not null)
-                    {
-                        downRate += rxRate.Value;
-                        upRate += txRate.Value;
-                        hasAnyDelta = true;
-                    }
+                    failed = true;
+                    continue;
                 }
+
+                var rx = (ulong)stats.BytesReceived;
+                var tx = (ulong)stats.BytesSent;
+                current[nic.Id] = (rx, tx);
             }
 
-            var hadBaseline = _prevNetTimestamp > 0;
+            var metric = MetricsCalculator.AggregateNetwork(_prevNetCounters, current, elapsed);
             _prevNetTimestamp = timestamp;
             _prevNetCounters = current;
-
-            if (current.Count == 0)
-            {
-                return new NetworkMetric(MetricStatus.Unavailable, null, null, 0);
-            }
-
-            if (!hadBaseline || !hasAnyDelta)
-            {
-                return new NetworkMetric(MetricStatus.Pending, null, null, current.Count);
-            }
-
-            return new NetworkMetric(MetricStatus.Available, downRate, upRate, current.Count);
+            return failed && current.Count == 0 ? NetworkMetric.Error : metric;
         }
         catch
         {
@@ -230,17 +212,17 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
                     return DiskMetric.Unavailable;
                 }
 
+                _pdhQuery = query;
                 var readStatus = PdhAddEnglishCounterW(query, @"\PhysicalDisk(_Total)\Disk Read Bytes/sec", IntPtr.Zero, out var readCounter);
                 var writeStatus = PdhAddEnglishCounterW(query, @"\PhysicalDisk(_Total)\Disk Write Bytes/sec", IntPtr.Zero, out var writeCounter);
 
                 if (readStatus != 0 || writeStatus != 0)
                 {
-                    _ = PdhCloseQuery(query);
+                    ClosePdhQueryLocked();
                     _pdhUnavailable = true;
                     return DiskMetric.Unavailable;
                 }
 
-                _pdhQuery = query;
                 _pdhReadCounter = readCounter;
                 _pdhWriteCounter = writeCounter;
                 _pdhHasBaseline = false;
@@ -248,12 +230,12 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
 
             if (PdhCollectQueryData(_pdhQuery) != 0)
             {
+                _pdhHasBaseline = false;
                 return DiskMetric.Error;
             }
 
-            if (!_pdhHasBaseline)
+            if (!MetricsCalculator.AdvanceDiskBaseline(ref _pdhHasBaseline))
             {
-                _pdhHasBaseline = true;
                 return DiskMetric.Pending;
             }
 

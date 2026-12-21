@@ -90,6 +90,14 @@ public sealed class PreviewSystemMetricsProvider : ISystemMetricsProvider
                 new DiskMetric(MetricStatus.Available, 800 * 1_000, 150 * 1_000),
                 new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.PluggedIn, null),
                 now),
+            "active-network" => CreateScenario("desktop") with
+            {
+                Network = new NetworkMetric(MetricStatus.Available, 125_600_000, 25_500_000, 2),
+            },
+            "high-disk" => CreateScenario("desktop") with
+            {
+                Disk = new DiskMetric(MetricStatus.Available, 2_400_000_000, 1_200_000_000),
+            },
             "loading" => SystemMetricsSnapshot.CreatePending(now),
             _ => new(
                 new CpuMetric(MetricStatus.Available, 24),

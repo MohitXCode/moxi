@@ -549,11 +549,12 @@ public partial class MainWindow : Window
 
     private void UpdateMonitorSampling()
     {
-        var shouldSample = IsVisible
-            && !_isSystemSuspended
-            && _displayPowerMonitor.IsDisplayOn
-            && _viewModel.StateMachine.IsExpandedOrExpanding
-            && _viewModel.ActiveTab == NotchTab.Monitor;
+        var shouldSample = Moxi.Core.Monitoring.SystemMonitorOptions.ShouldSample(
+            _viewModel.ActiveTab == NotchTab.Monitor,
+            _viewModel.StateMachine.IsExpandedOrExpanding,
+            IsVisible,
+            _displayPowerMonitor.IsDisplayOn,
+            _isSystemSuspended);
 
         _viewModel.Monitor.SetActive(shouldSample);
     }

@@ -36,6 +36,11 @@ public static class MetricsCalculator
         var idleDelta = currIdle - prevIdle;
         var kernelDelta = currKernel - prevKernel;
         var userDelta = currUser - prevUser;
+        if (kernelDelta > ulong.MaxValue - userDelta || idleDelta > kernelDelta)
+        {
+            return null;
+        }
+
         var totalDelta = kernelDelta + userDelta;
 
         if (totalDelta == 0 || idleDelta > totalDelta)
@@ -75,6 +80,43 @@ public static class MetricsCalculator
         return delta / elapsed.TotalSeconds;
     }
 
+    public static NetworkMetric AggregateNetwork(
+        IReadOnlyDictionary<string, (ulong Received, ulong Sent)> previous,
+        Dictionary<string, (ulong Received, ulong Sent)> current,
+        TimeSpan elapsed)
+    {
+        if (current.Count == 0)
+        {
+            return NetworkMetric.Unavailable;
+        }
+
+        double down = 0;
+        double up = 0;
+        var measured = false;
+        foreach (var (id, counters) in current)
+        {
+            if (previous.TryGetValue(id, out var last)
+                && CalculateRateBytesPerSec(last.Received, counters.Received, elapsed) is double rx
+                && CalculateRateBytesPerSec(last.Sent, counters.Sent, elapsed) is double tx)
+            {
+                measured = true;
+                down += rx;
+                up += tx;
+            }
+        }
+
+        return measured
+            ? new NetworkMetric(MetricStatus.Available, down, up, current.Count)
+            : new NetworkMetric(MetricStatus.Pending, null, null, current.Count);
+    }
+
+    public static bool AdvanceDiskBaseline(ref bool hasBaseline)
+    {
+        var ready = hasBaseline;
+        hasBaseline = true;
+        return ready;
+    }
+
     /// <summary>
     /// Interprets Win32 <c>SYSTEM_POWER_STATUS</c> fields conservatively.
     /// <c>batteryLifePercent == 255</c> denotes unknown percentage rather than absent battery.
@@ -82,7 +124,7 @@ public static class MetricsCalculator
     public static BatteryMetric InterpretPowerStatus(byte acLineStatus, byte batteryFlag, byte batteryLifePercent)
     {
         // 255 = unknown status; 128 = no system battery.
-        if (batteryFlag == 128)
+        if (batteryFlag != 255 && (batteryFlag & 128) != 0)
         {
             return BatteryMetric.Absent;
         }

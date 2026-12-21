@@ -90,4 +90,76 @@ public sealed class MetricsCalculatorTests
         Assert.Equal("—", MetricsCalculator.FormatPercent(null));
         Assert.Equal("24%", MetricsCalculator.FormatPercent(24.2));
     }
+
+    [Fact]
+    public void AggregateNetwork_HandlesBaselineMultipleAdaptersResetsRemovalAndAddition()
+    {
+        var elapsed = TimeSpan.FromSeconds(1.5);
+        var empty = new Dictionary<string, (ulong, ulong)>();
+
+        // Disconnected
+        Assert.Equal(MetricStatus.Unavailable, MetricsCalculator.AggregateNetwork(empty, empty, elapsed).Status);
+
+        // First sample (no baseline)
+        var t0 = new Dictionary<string, (ulong, ulong)>
+        {
+            ["eth0"] = (1000, 500),
+            ["wlan0"] = (2000, 1000),
+        };
+        var first = MetricsCalculator.AggregateNetwork(empty, t0, TimeSpan.Zero);
+        Assert.Equal(MetricStatus.Pending, first.Status);
+        Assert.Equal(2, first.ActiveAdapterCount);
+
+        // Second sample: both adapters active -> sums deltas
+        var t1 = new Dictionary<string, (ulong, ulong)>
+        {
+            ["eth0"] = (2500, 1250),  // +1500 rx, +750 tx -> 1000, 500 B/s
+            ["wlan0"] = (5000, 2500), // +3000 rx, +1500 tx -> 2000, 1000 B/s
+        };
+        var second = MetricsCalculator.AggregateNetwork(t0, t1, elapsed);
+        Assert.Equal(MetricStatus.Available, second.Status);
+        Assert.Equal(3000.0, second.DownloadBytesPerSec!.Value, precision: 2);
+        Assert.Equal(1500.0, second.UploadBytesPerSec!.Value, precision: 2);
+
+        // Adapter removal + counter reset on remaining adapter + brand new adapter -> pending (no spike!)
+        var t2 = new Dictionary<string, (ulong, ulong)>
+        {
+            ["eth0"] = (100, 50), // reset
+            ["usb0"] = (9000, 4000), // newly added
+        };
+        var third = MetricsCalculator.AggregateNetwork(t1, t2, elapsed);
+        Assert.Equal(MetricStatus.Pending, third.Status);
+    }
+
+    [Fact]
+    public void AdvanceDiskBaseline_And_ShouldSample_BehaveDeterministically()
+    {
+        var hasBaseline = false;
+        Assert.False(MetricsCalculator.AdvanceDiskBaseline(ref hasBaseline));
+        Assert.True(hasBaseline);
+        Assert.True(MetricsCalculator.AdvanceDiskBaseline(ref hasBaseline));
+
+        Assert.True(SystemMonitorOptions.ShouldSample(true, true, true, true, false));
+        Assert.False(SystemMonitorOptions.ShouldSample(false, true, true, true, false));
+        Assert.False(SystemMonitorOptions.ShouldSample(true, false, true, true, false));
+        Assert.False(SystemMonitorOptions.ShouldSample(true, true, false, true, false));
+        Assert.False(SystemMonitorOptions.ShouldSample(true, true, true, false, false));
+        Assert.False(SystemMonitorOptions.ShouldSample(true, true, true, true, true));
+    }
+
+    [Fact]
+    public void InterpretPowerStatus_HandlesCombinedNoBatteryFlag()
+    {
+        // BatteryFlag with bit 128 set alongside another flag still indicates no system battery.
+        var absent = MetricsCalculator.InterpretPowerStatus(1, 128 | 1, 255);
+        Assert.False(absent.IsPresent);
+        Assert.Equal(BatteryChargeState.NoBattery, absent.ChargeState);
+    }
+
+    [Fact]
+    public void CalculateCpuPercent_RejectsKernelUserOverflowAndIdleAboveKernel()
+    {
+        Assert.Null(MetricsCalculator.CalculateCpuPercent(0, 0, 0, 0, ulong.MaxValue, 1));
+        Assert.Null(MetricsCalculator.CalculateCpuPercent(0, 0, 0, 100, 50, 100));
+    }
 }
