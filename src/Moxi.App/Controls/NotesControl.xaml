@@ -95,6 +95,7 @@
         <Button DockPanel.Dock="Right"
                 Style="{StaticResource MoxiNotesPrimaryBtn}"
                 Command="{Binding CreateNoteCommand}"
+                IsEnabled="{Binding CanCreateOrEdit}"
                 Click="OnActionClick"
                 Margin="6,0,0,0"
                 Padding="8,4"
@@ -199,6 +200,7 @@
         <Button Content="New note"
                 Style="{StaticResource MoxiNotesSecondaryBtn}"
                 Command="{Binding CreateNoteCommand}"
+                IsEnabled="{Binding CanCreateOrEdit}"
                 Click="OnActionClick"
                 HorizontalAlignment="Center"
                 AutomationProperties.Name="Create your first note" />

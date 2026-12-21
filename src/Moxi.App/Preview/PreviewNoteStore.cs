@@ -104,6 +104,11 @@ public sealed class PreviewNoteStore : INoteStore
                 vm.SearchQuery = "project";
                 break;
 
+            case "char-limit":
+                await vm.CreateNoteCommand.ExecuteAsync(null);
+                vm.EditorText = new string('A', NoteOptions.DefaultMaxCharactersPerNote + 12);
+                break;
+
             case "corrupted":
                 if (store is not null)
                 {

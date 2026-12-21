@@ -52,6 +52,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     private long _editRevision;
     private long _savedRevision;
     private bool _isLoaded;
+    private bool _isLoadInFlight;
     private bool _suppressContentCallback;
     private bool _disposed;
     private Note? _lastDeletedNote;
@@ -75,7 +76,15 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     private bool _canUndoDelete;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
     private bool _isStorageBlocked;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    private bool _isLoading;
+
+    [ObservableProperty]
+    private bool _isOverCharacterLimit;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
@@ -135,7 +144,9 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public bool IsDirty => Volatile.Read(ref _editRevision) != Volatile.Read(ref _savedRevision);
 
-    public bool HasUnsavedChanges => IsDirty;
+    public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
+
+    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked;
 
     /// <summary>
     /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
@@ -157,6 +168,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (IsLoading)
+        {
+            return;
+        }
+
         if (IsStorageBlocked)
         {
             SetError("Storage is locked for recovery. Retry loading before editing.");
@@ -166,9 +182,17 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
         if (value.Length > _collection.MaxCharactersPerNote)
         {
-            SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Changes not saved.");
+            IsOverCharacterLimit = true;
+            CancelDebounce();
+            SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
             SetSaveState(NoteSaveState.Error, "Limit exceeded");
             return;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            IsOverCharacterLimit = false;
+            ClearError();
         }
 
         var (updated, error) = _collection.TryUpdate(id, value, DateTimeOffset.UtcNow);
@@ -186,7 +210,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        if (_isLoaded || _disposed)
+        if (_isLoaded || _isLoadInFlight || _disposed)
         {
             return;
         }
@@ -197,8 +221,14 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RetryLoadAsync()
     {
-        if (_disposed)
+        if (_disposed || _isLoadInFlight)
         {
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            SetError("Cannot reload while unsaved changes exist.");
             return;
         }
 
@@ -207,27 +237,45 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     private async Task LoadFromStoreAsync(CancellationToken cancellationToken)
     {
-        var result = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
-        _isLoaded = true;
-
-        if (result.WasCorrupted)
+        if (_isLoadInFlight)
         {
-            IsStorageBlocked = true;
-            SetError(result.ErrorMessage ?? "Notes storage is corrupted. Original file preserved.");
-            SetSaveState(NoteSaveState.Error, "Storage error");
+            return;
         }
-        else
+
+        _isLoadInFlight = true;
+        IsLoading = true;
+        try
         {
-            IsStorageBlocked = false;
-            _collection.LoadFrom(result.Notes);
-            if (SaveState == NoteSaveState.Error && !IsDirty)
+            var result = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
+            _isLoaded = true;
+
+            if (result.WasCorrupted)
             {
-                ClearError();
-                SetSaveState(NoteSaveState.Idle, string.Empty);
+                IsStorageBlocked = true;
+                SetError(result.ErrorMessage ?? "Notes storage is corrupted. Original file preserved.");
+                SetSaveState(NoteSaveState.Error, "Storage error");
             }
-        }
+            else
+            {
+                IsStorageBlocked = false;
+                if (!HasUnsavedChanges)
+                {
+                    _collection.LoadFrom(result.Notes);
+                    if (SaveState == NoteSaveState.Error)
+                    {
+                        ClearError();
+                        SetSaveState(NoteSaveState.Idle, string.Empty);
+                    }
+                }
+            }
 
-        RefreshList();
+            RefreshList();
+        }
+        finally
+        {
+            _isLoadInFlight = false;
+            IsLoading = false;
+        }
     }
 
     public void RefreshList()
@@ -303,9 +351,21 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CreateNoteAsync()
     {
+        if (IsLoading)
+        {
+            return;
+        }
+
         if (IsStorageBlocked)
         {
             SetError("Storage is locked for recovery. Retry loading before creating notes.");
+            return;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
+            SetSaveState(NoteSaveState.Error, "Limit exceeded");
             return;
         }
 
@@ -527,8 +587,18 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return !IsDirty;
         }
 
-        if (IsStorageBlocked)
+        if (IsStorageBlocked || IsLoading)
         {
+            return false;
+        }
+
+        if (IsOverCharacterLimit)
+        {
+            PostToUi(() =>
+            {
+                SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Trim text to save.");
+                SetSaveState(NoteSaveState.Error, "Limit exceeded");
+            });
             return false;
         }
 
@@ -542,16 +612,27 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         {
             while (!_disposed && !IsStorageBlocked)
             {
+                if (IsOverCharacterLimit)
+                {
+                    return false;
+                }
+
                 var targetRevision = Volatile.Read(ref _editRevision);
                 if (targetRevision == Volatile.Read(ref _savedRevision))
                 {
-                    return true;
+                    return !IsOverCharacterLimit;
                 }
 
                 PostToUi(() => SetSaveState(NoteSaveState.Saving, "Saving…"));
                 var snapshot = _collection.GetAllSorted();
                 await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 Volatile.Write(ref _savedRevision, targetRevision);
+
+                if (IsOverCharacterLimit)
+                {
+                    // An older in-flight save must never clear a newer validation error.
+                    return false;
+                }
 
                 if (Volatile.Read(ref _editRevision) == targetRevision)
                 {
@@ -564,7 +645,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 }
             }
 
-            return !IsDirty;
+            return !HasUnsavedChanges;
         }
         catch (OperationCanceledException)
         {

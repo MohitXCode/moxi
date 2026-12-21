@@ -270,6 +270,119 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
         Assert.Equal(0, vm.SelectedIndex);
     }
 
+    [Fact]
+    public async Task NotesViewModel_CharacterLimit_ExactSaves_OversizedBlocksNavAndRecovers()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+
+        // Exactly 20,000 characters must save cleanly.
+        var exact = new string('a', NoteOptions.DefaultMaxCharactersPerNote);
+        vm.EditorText = exact;
+        Assert.False(vm.IsOverCharacterLimit);
+        Assert.True(await vm.SaveNowAsync());
+        Assert.Equal(exact, store.SavedNotes[0].Content);
+
+        // Oversized content (>20,000) keeps draft, flags unsaved, blocks navigation, and preserves last valid persisted note.
+        var oversized = new string('b', NoteOptions.DefaultMaxCharactersPerNote + 25);
+        vm.EditorText = oversized;
+        Assert.True(vm.IsOverCharacterLimit);
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.Equal(NoteSaveState.Error, vm.SaveState);
+        Assert.Equal(oversized, vm.EditorText); // Never silently truncated
+        Assert.False(await vm.SaveNowAsync());
+        Assert.Equal(exact, store.SavedNotes[0].Content);
+
+        await vm.BackToListCommand.ExecuteAsync(null);
+        Assert.True(vm.IsEditing);
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.Single(vm.VisibleNotes);
+
+        // Trimming back to valid content recovers and saves cleanly.
+        var trimmed = "Recovered valid note";
+        vm.EditorText = trimmed;
+        Assert.False(vm.IsOverCharacterLimit);
+        Assert.True(await vm.SaveNowAsync());
+        Assert.Equal(NoteSaveState.Saved, vm.SaveState);
+        Assert.Equal(trimmed, store.SavedNotes[0].Content);
+        Assert.False(vm.HasError);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_OversizedEditDuringInFlightSave_DoesNotClearValidationError()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var store = new BlockingNoteStore(entered, release);
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Valid initial draft";
+
+        var inFlight = vm.SaveNowAsync();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+
+        vm.EditorText = new string('x', NoteOptions.DefaultMaxCharactersPerNote + 10);
+        Assert.True(vm.IsOverCharacterLimit);
+
+        release.Set();
+        Assert.False(await inFlight);
+        Assert.True(vm.IsOverCharacterLimit);
+        Assert.Equal(NoteSaveState.Error, vm.SaveState);
+        Assert.True(vm.HasError);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_DelayedInitialLoad_BlocksCreateAndOverlappingInit_AndRetryRefusesDirtyOverwrite()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var loadCalls = 0;
+        var store = new DelayedLoadNoteStore(() =>
+        {
+            Interlocked.Increment(ref loadCalls);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(2));
+            return new NoteLoadResult([]);
+        });
+
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        var init1 = vm.InitializeAsync();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+        Assert.True(vm.IsLoading);
+        Assert.False(vm.CanCreateOrEdit);
+
+        // Overlapping init and create must be ignored while loading.
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.False(vm.IsEditing);
+
+        release.Set();
+        await init1;
+        Assert.False(vm.IsLoading);
+        Assert.True(vm.CanCreateOrEdit);
+        Assert.Equal(1, loadCalls);
+
+        // RetryLoadAsync must refuse to overwrite unsaved changes.
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Unsaved local edit";
+        await vm.RetryLoadAsync();
+        Assert.Equal(1, loadCalls);
+        Assert.True(vm.HasError);
+        Assert.Equal("Unsaved local edit", vm.EditorText);
+    }
+
+    private sealed class DelayedLoadNoteStore(Func<NoteLoadResult> load) : INoteStore
+    {
+        public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.Run(load, cancellationToken);
+
+        public Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
     private sealed class NotifyingNoteStore(INoteStore inner, Action onSaved) : INoteStore
     {
         public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
