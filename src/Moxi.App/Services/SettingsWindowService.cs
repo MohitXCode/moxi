@@ -51,14 +51,14 @@ public sealed class SettingsWindowService : IDisposable
         return window;
     }
 
-    public Task FlushPendingAsync() =>
-        _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.CompletedTask;
+    public Task<bool> FlushPendingAsync() =>
+        _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.FromResult(true);
 
     public void CloseIfOpen()
     {
         if (_currentWindow is { } window)
         {
-            window.Close();
+            window.ForceCloseWithoutPrompt();
         }
     }
 

@@ -1199,7 +1199,11 @@ public partial class MainWindow : Window
                 promptTimerFailure: () => PromptShutdownChoice(
                     "Moxi could not save your Focus Timer state locally.\n\nYes: Retry saving\nNo: Exit without saving timer state\nCancel: Keep Moxi open",
                     "Unsaved Focus Timer"),
-                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown());
+                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown(),
+                flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
+                promptSettingsFailure: () => PromptShutdownChoice(
+                    "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
+                    "Unsaved Settings"));
 
             if (!canExit)
             {

@@ -67,4 +67,13 @@ public sealed class SettingsMigrationTests
     {
         Assert.Throws<JsonException>(() => SettingsMigration.DeserializeAndMigrate("[]"));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   \r\n\t  ")]
+    [InlineData("""{ "schemaVersion": "invalid" }""")]
+    public void DeserializeAndMigrate_RejectsEmptyWhitespaceAndInvalidSchemaVersion(string input)
+    {
+        Assert.Throws<JsonException>(() => SettingsMigration.DeserializeAndMigrate(input));
+    }
 }

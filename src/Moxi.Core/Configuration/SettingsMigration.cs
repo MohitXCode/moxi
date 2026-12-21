@@ -15,6 +15,37 @@ public sealed class UnsupportedSettingsSchemaException(int foundVersion, int sup
 }
 
 /// <summary>
+/// Thrown when attempting to persist settings while the store is in read-only recovery mode
+/// (for example, unsupported future schema or failed corrupt-file backup).
+/// </summary>
+public sealed class SettingsReadOnlyException(string message) : InvalidOperationException(message);
+
+/// <summary>
+/// Describes the outcome of loading local settings storage.
+/// </summary>
+public enum SettingsLoadStatus
+{
+    Loaded,
+    CreatedDefault,
+    RecoveredFromCorruption,
+    ReadOnlyUnsupportedSchema,
+    ReadOnlyBackupFailed,
+    ReadOnlyAccessError,
+}
+
+/// <summary>
+/// Captures the non-sensitive load state of the settings store for UI feedback and write protection.
+/// </summary>
+public sealed record SettingsLoadState(SettingsLoadStatus Status, string? Message = null)
+{
+    public static readonly SettingsLoadState DefaultLoaded = new(SettingsLoadStatus.Loaded);
+
+    public bool IsReadOnly => Status is SettingsLoadStatus.ReadOnlyUnsupportedSchema
+        or SettingsLoadStatus.ReadOnlyBackupFailed
+        or SettingsLoadStatus.ReadOnlyAccessError;
+}
+
+/// <summary>
 /// Parses, migrates, and validates raw JSON settings payloads across schema versions.
 /// </summary>
 public static class SettingsMigration
@@ -26,7 +57,10 @@ public static class SettingsMigration
 
     public static MoxiSettings DeserializeAndMigrate(string json)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new JsonException("Settings JSON content is empty or whitespace.");
+        }
 
         using var document = JsonDocument.Parse(json);
         if (document.RootElement.ValueKind != JsonValueKind.Object)
@@ -35,11 +69,16 @@ public static class SettingsMigration
         }
 
         var schemaVersion = 0;
-        if (TryGetPropertyCaseInsensitive(document.RootElement, "schemaVersion", out var versionElement)
-            && versionElement.ValueKind == JsonValueKind.Number
-            && versionElement.TryGetInt32(out var parsedVersion))
+        if (TryGetPropertyCaseInsensitive(document.RootElement, "schemaVersion", out var versionElement))
         {
-            schemaVersion = parsedVersion;
+            if (versionElement.ValueKind == JsonValueKind.Number && versionElement.TryGetInt32(out var parsedVersion))
+            {
+                schemaVersion = parsedVersion;
+            }
+            else if (versionElement.ValueKind != JsonValueKind.Null)
+            {
+                throw new JsonException("Settings schemaVersion must be a valid integer.");
+            }
         }
 
         if (schemaVersion > MoxiSettings.CurrentSchemaVersion)

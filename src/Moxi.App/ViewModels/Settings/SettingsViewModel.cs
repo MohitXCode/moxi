@@ -108,7 +108,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public Task FlushPendingAsync() => General.FlushPendingAsync();
+    public Task<bool> FlushPendingAsync() => General.FlushPendingAsync();
 
     public void Dispose() => General.Dispose();
 }
