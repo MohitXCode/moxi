@@ -103,6 +103,7 @@ public static class Program
         services.AddSingleton<NotchStateMachine>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<GlobalHotkeyService>();
+        services.AddSingleton<DisplayPowerMonitor>();
 
         services.AddSingleton<IMoxiWidget, MediaWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ClockWidgetDescriptor>();

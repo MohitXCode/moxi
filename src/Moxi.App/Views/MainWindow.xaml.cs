@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Moxi.App.ViewModels;
+using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Platform.Windows;
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
     private readonly IPlatformWindowService _windowService;
     private readonly TrayIconService _trayIconService;
     private readonly GlobalHotkeyService _hotkeyService;
+    private readonly DisplayPowerMonitor _displayPowerMonitor;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -63,12 +65,14 @@ public partial class MainWindow : Window
         NotchViewModel viewModel,
         IPlatformWindowService windowService,
         TrayIconService trayIconService,
-        GlobalHotkeyService hotkeyService)
+        GlobalHotkeyService hotkeyService,
+        DisplayPowerMonitor displayPowerMonitor)
     {
         _viewModel = viewModel;
         _windowService = windowService;
         _trayIconService = trayIconService;
         _hotkeyService = hotkeyService;
+        _displayPowerMonitor = displayPowerMonitor;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -110,6 +114,9 @@ public partial class MainWindow : Window
         OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
         RepositionOnSelectedMonitor();
 
+        _displayPowerMonitor.Attach(this);
+        _displayPowerMonitor.DisplayStateChanged += OnDisplayPowerChanged;
+
         var registered = _hotkeyService.Register(this);
         _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
 
@@ -149,6 +156,8 @@ public partial class MainWindow : Window
         _windowService.SystemResumed -= OnSystemResumed;
         IsVisibleChanged -= OnWindowIsVisibleChanged;
 
+        _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
+        _displayPowerMonitor.Dispose();
         _viewModel.Media.Dispose();
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
@@ -329,11 +338,13 @@ public partial class MainWindow : Window
 
     private void UpdateMediaProgressTimer()
     {
-        var shouldRun = IsVisible
-            && !_isSystemSuspended
-            && _viewModel.Media.HasActiveMedia
-            && _viewModel.Media.IsPlaying
-            && _viewModel.StateMachine.IsExpandedOrExpanding;
+        var shouldRun = MediaActivityPolicy.ShouldRunProgressTimer(
+            isVisible: IsVisible,
+            isSystemSuspended: _isSystemSuspended,
+            isDisplayOn: _displayPowerMonitor.IsDisplayOn,
+            hasActiveMedia: _viewModel.Media.HasActiveMedia,
+            isPlaying: _viewModel.Media.IsPlaying,
+            isExpandedOrExpanding: _viewModel.StateMachine.IsExpandedOrExpanding);
 
         if (shouldRun)
         {
@@ -351,12 +362,14 @@ public partial class MainWindow : Window
 
     private void UpdatePlaybackBarsAnimation()
     {
-        var shouldAnimate = IsVisible
-            && !_isSystemSuspended
-            && _viewModel.Media.HasActiveMedia
-            && _viewModel.Media.IsPlaying
-            && !_viewModel.StateMachine.IsExpandedOrExpanding
-            && !_viewModel.ReduceMotion;
+        var shouldAnimate = MediaActivityPolicy.ShouldAnimatePlaybackBars(
+            isVisible: IsVisible,
+            isSystemSuspended: _isSystemSuspended,
+            isDisplayOn: _displayPowerMonitor.IsDisplayOn,
+            hasActiveMedia: _viewModel.Media.HasActiveMedia,
+            isPlaying: _viewModel.Media.IsPlaying,
+            isExpandedOrExpanding: _viewModel.StateMachine.IsExpandedOrExpanding,
+            reduceMotion: _viewModel.ReduceMotion);
 
         PlaybackBars.Opacity = _viewModel.Media.IsPlaying ? 1.0 : 0.42;
 
@@ -401,6 +414,15 @@ public partial class MainWindow : Window
         Bar1Scale.ScaleY = 0.55;
         Bar2Scale.ScaleY = 0.78;
         Bar3Scale.ScaleY = 0.58;
+    }
+
+    private void OnDisplayPowerChanged(object? sender, bool isDisplayOn)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            UpdateMediaProgressTimer();
+            UpdatePlaybackBarsAnimation();
+        });
     }
 
     private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
