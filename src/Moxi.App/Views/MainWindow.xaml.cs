@@ -289,6 +289,7 @@ public partial class MainWindow : Window
         if (!_isPointerInside
             && !NotchContextMenu.IsOpen
             && !SessionMenu.IsOpen
+            && !MoreWidgetsMenu.IsOpen
             && !MediaPlayer.IsSeeking
             && !ClipboardPanel.IsInteracting
             && !ShelfPanel.IsDraggingOut
@@ -523,8 +524,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Never interrupt active Clipboard, Shelf, Notes, or Timer usage with incoming media events.
-                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer))
+                // Never interrupt active secondary/productivity widgets with incoming media events.
+                if (!NotchNavigationCatalog.SuppressesAutoMediaSwitch(_viewModel.ActiveTab))
                 {
                     _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
                 }
@@ -566,50 +567,95 @@ public partial class MainWindow : Window
     }
 
     private double GetTargetExpandedHeight() =>
-        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer
+        NotchNavigationCatalog.UsesTallHeight(_viewModel.ActiveTab)
             ? ClipboardExpandedHeight
             : ExpandedHeight;
+
+    private void ActivateTab(NotchTab tab)
+    {
+        if (tab != NotchTab.Notes)
+        {
+            _ = _viewModel.Notes.FlushPendingSaveAsync();
+        }
+
+        if (tab == NotchTab.Calendar)
+        {
+            _viewModel.Calendar.SyncToday();
+        }
+
+        _viewModel.ActiveTab = tab;
+
+        if (tab == NotchTab.Shelf)
+        {
+            _ = _viewModel.Shelf.RefreshStatusesAsync();
+        }
+    }
 
     private void OnNavHomeClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _ = _viewModel.Notes.FlushPendingSaveAsync();
-        _viewModel.ActiveTab = NotchTab.Home;
+        ActivateTab(NotchTab.Home);
     }
 
     private void OnNavMediaClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _ = _viewModel.Notes.FlushPendingSaveAsync();
-        _viewModel.ActiveTab = NotchTab.Media;
+        ActivateTab(NotchTab.Media);
     }
 
     private void OnNavClipboardClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _ = _viewModel.Notes.FlushPendingSaveAsync();
-        _viewModel.ActiveTab = NotchTab.Clipboard;
+        ActivateTab(NotchTab.Clipboard);
     }
 
     private void OnNavShelfClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _ = _viewModel.Notes.FlushPendingSaveAsync();
-        _viewModel.ActiveTab = NotchTab.Shelf;
-        _ = _viewModel.Shelf.RefreshStatusesAsync();
+        ActivateTab(NotchTab.Shelf);
     }
 
     private void OnNavNotesClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _viewModel.ActiveTab = NotchTab.Notes;
+        ActivateTab(NotchTab.Notes);
     }
 
     private void OnNavTimerClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _ = _viewModel.Notes.FlushPendingSaveAsync();
-        _viewModel.ActiveTab = NotchTab.Timer;
+        ActivateTab(NotchTab.Timer);
+    }
+
+    private void OnNavCalendarClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ActivateTab(NotchTab.Calendar);
+    }
+
+    private void OnNavMoreClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var active = _viewModel.ActiveTab;
+        foreach (var item in NotchNavigationCatalog.GetOverflowItems())
+        {
+            var menuItem = item.Tab switch
+            {
+                NotchTab.Clipboard => MenuClipboardWidget,
+                NotchTab.Shelf => MenuShelfWidget,
+                NotchTab.Calendar => MenuCalendarWidget,
+                _ => null,
+            };
+            if (menuItem is not null)
+            {
+                menuItem.Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName;
+                System.Windows.Automation.AutomationProperties.SetName(menuItem, item.AccessibleName);
+            }
+        }
+
+        MoreWidgetsMenu.PlacementTarget = NavMoreButton;
+        MoreWidgetsMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        MoreWidgetsMenu.IsOpen = true;
     }
 
     private void SyncMediaPresentation()
@@ -636,43 +682,20 @@ public partial class MainWindow : Window
         ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
         NotesPanel.Visibility = activeTab == NotchTab.Notes ? Visibility.Visible : Visibility.Collapsed;
         TimerPanel.Visibility = activeTab == NotchTab.Timer ? Visibility.Visible : Visibility.Collapsed;
+        CalendarPanel.Visibility = activeTab == NotchTab.Calendar ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
+        var isSecondaryActive = NotchNavigationCatalog.IsOverflow(activeTab);
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
         var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
         NavHomeButton.Style = activeTab == NotchTab.Home ? activeStyle : normalStyle;
         NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
-        NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
-        NavShelfButton.Style = activeTab == NotchTab.Shelf ? activeStyle : normalStyle;
         NavNotesButton.Style = activeTab == NotchTab.Notes ? activeStyle : normalStyle;
         NavTimerButton.Style = activeTab == NotchTab.Timer ? activeStyle : normalStyle;
+        NavMoreButton.Style = isSecondaryActive ? activeStyle : normalStyle;
         NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        if (activeTab == NotchTab.Timer)
-        {
-            HeaderTitleText.Text = "Focus";
-            HeaderAccentDot.Fill = _viewModel.Timer.AccentBrush;
-            SessionSwitcherButton.Visibility = Visibility.Collapsed;
-        }
-        else if (activeTab == NotchTab.Notes)
-        {
-            HeaderTitleText.Text = "Quick Notes";
-            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
-            SessionSwitcherButton.Visibility = Visibility.Collapsed;
-        }
-        else if (activeTab == NotchTab.Shelf)
-        {
-            HeaderTitleText.Text = "File Shelf";
-            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
-            SessionSwitcherButton.Visibility = Visibility.Collapsed;
-        }
-        else if (activeTab == NotchTab.Clipboard)
-        {
-            HeaderTitleText.Text = "Clipboard";
-            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
-            SessionSwitcherButton.Visibility = Visibility.Collapsed;
-        }
-        else if (activeTab == NotchTab.Media && hasMedia)
+        if (activeTab == NotchTab.Media && hasMedia)
         {
             HeaderTitleText.Text = _viewModel.Media.SourceName;
             HeaderAccentDot.Fill = _viewModel.Media.AccentBrush;
@@ -680,9 +703,15 @@ public partial class MainWindow : Window
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
+        else if (activeTab == NotchTab.Timer)
+        {
+            HeaderTitleText.Text = NotchNavigationCatalog.Get(activeTab).DisplayName;
+            HeaderAccentDot.Fill = _viewModel.Timer.AccentBrush;
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
         else
         {
-            HeaderTitleText.Text = "Moxi";
+            HeaderTitleText.Text = NotchNavigationCatalog.Get(activeTab).DisplayName;
             HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
             SessionSwitcherButton.Visibility = Visibility.Collapsed;
         }
@@ -783,6 +812,11 @@ public partial class MainWindow : Window
 
     private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (IsVisible)
+        {
+            _viewModel.Calendar.SyncToday();
+        }
+
         UpdateMediaProgressTimer();
         UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
@@ -804,6 +838,7 @@ public partial class MainWindow : Window
         {
             _isSystemSuspended = false;
             RepositionOnSelectedMonitor();
+            _viewModel.Calendar.SyncToday();
             _viewModel.Timer.HandleSystemResumed();
             UpdateFocusVisualTimer();
             UpdateMediaProgressTimer();

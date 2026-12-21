@@ -1,3 +1,4 @@
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Configuration;
@@ -17,6 +18,7 @@ public enum NotchTab
     Shelf,
     Notes,
     Timer,
+    Calendar,
 }
 
 /// <summary>
@@ -25,7 +27,7 @@ public enum NotchTab
 public sealed partial class NotchViewModel : ObservableObject
 {
     private readonly IPlatformWindowService _windowService;
-    private readonly ISettingsStore _settingsStore;
+    private readonly MoxiSettingsService _settingsService;
 
     [ObservableProperty]
     private NotchState _currentState = NotchState.Collapsed;
@@ -54,21 +56,28 @@ public sealed partial class NotchViewModel : ObservableObject
     public NotchViewModel(
         NotchStateMachine stateMachine,
         IPlatformWindowService windowService,
-        ISettingsStore settingsStore,
+        MoxiSettingsService settingsService,
         MediaViewModel mediaViewModel,
         ClipboardViewModel clipboardViewModel,
         ShelfViewModel shelfViewModel,
         NotesViewModel notesViewModel,
-        TimerViewModel timerViewModel)
+        TimerViewModel timerViewModel,
+        CalendarViewModel calendarViewModel)
     {
         StateMachine = stateMachine;
         _windowService = windowService;
-        _settingsStore = settingsStore;
+        _settingsService = settingsService;
         Media = mediaViewModel;
         Clipboard = clipboardViewModel;
         Shelf = shelfViewModel;
         Notes = notesViewModel;
         Timer = timerViewModel;
+        Calendar = calendarViewModel;
+
+        _settingsService.SettingsChanged += (_, settings) =>
+        {
+            HoverToExpand = settings.HoverToExpand;
+        };
 
         StateMachine.StateChanged += (_, state) =>
         {
@@ -91,21 +100,34 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public TimerViewModel Timer { get; }
 
+    public CalendarViewModel Calendar { get; }
+
     public bool ReduceMotion => _windowService.ShouldReduceMotion();
 
-    public MoxiSettings CurrentSettings { get; private set; } = new();
+    public MoxiSettings CurrentSettings => _settingsService.Current;
 
     public async Task LoadSettingsAsync(CancellationToken cancellationToken = default)
     {
-        CurrentSettings = await _settingsStore.LoadAsync(cancellationToken);
-        HoverToExpand = CurrentSettings.HoverToExpand;
+        var loaded = await _settingsService.LoadAsync(cancellationToken);
+        HoverToExpand = loaded.HoverToExpand;
+        Calendar.ApplySettings(loaded);
     }
 
     public async Task SetHoverToExpandAsync(bool enabled, CancellationToken cancellationToken = default)
     {
+        var previous = HoverToExpand;
         HoverToExpand = enabled;
-        CurrentSettings = CurrentSettings with { HoverToExpand = enabled };
-        await _settingsStore.SaveAsync(CurrentSettings, cancellationToken);
+        try
+        {
+            await _settingsService.UpdateAsync(
+                s => s with { HoverToExpand = enabled },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            HoverToExpand = previous;
+            throw;
+        }
     }
 
     public void UpdateClock(DateTime now)
@@ -113,6 +135,7 @@ public sealed partial class NotchViewModel : ObservableObject
         CompactTimeText = now.ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture);
         HeroTimeText = now.ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture);
         DateText = now.ToString("dddd, MMMM d", System.Globalization.CultureInfo.CurrentCulture);
+        Calendar.SyncToday();
     }
 
     [RelayCommand]

@@ -493,7 +493,9 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         };
 
         var sessionWord = stats.TodaySessions == 1 ? "session" : "sessions";
-        StatsSummaryText = $"Today: {stats.TodaySessions} {sessionWord} · {stats.TodayMinutes} min";
+        StatsSummaryText = HasFeedback
+            ? $"Today: {stats.TodaySessions} · {stats.TodayMinutes}m"
+            : $"Today: {stats.TodaySessions} {sessionWord} · {stats.TodayMinutes} min";
 
         RebuildCycleDots();
     }
@@ -694,12 +696,14 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     {
         FeedbackText = message;
         HasFeedback = !string.IsNullOrEmpty(message);
+        SyncFromEngine();
     }
 
     public void ClearFeedback()
     {
         FeedbackText = string.Empty;
         HasFeedback = false;
+        SyncFromEngine();
     }
 
     private void PostToUi(Action action)
