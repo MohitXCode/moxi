@@ -166,6 +166,7 @@ public static class Program
             var paths = provider.GetRequiredService<IAppPaths>();
             return new JsonSettingsStore(paths.SettingsFilePath);
         });
+        services.AddSingleton<MoxiSettingsService>();
 
 #if DEBUG
         if (isPreview)
@@ -237,7 +238,7 @@ public static class Program
             TimeProvider.System,
             provider.GetRequiredService<TimerNotificationService>().NotifyPhaseCompleted));
         services.AddSingleton(provider => new CalendarViewModel(
-            provider.GetRequiredService<ISettingsStore>(),
+            provider.GetRequiredService<MoxiSettingsService>(),
             TimeProvider.System));
         services.AddSingleton(provider => new ShelfViewModel(
             provider.GetRequiredService<FileShelf>(),
@@ -281,7 +282,7 @@ public static class Program
                 vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Sunday" });
                 break;
             case "preferences":
-                vm.TogglePreferencesCommand.Execute(null);
+                vm.IsPreferencesOpen = true;
                 break;
             default:
                 vm.ApplySettings(new MoxiSettings { CalendarFirstDayOfWeek = "Monday" });

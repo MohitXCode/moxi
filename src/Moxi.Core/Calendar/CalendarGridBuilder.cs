@@ -21,7 +21,7 @@ public static class CalendarGridBuilder
         CalendarOptions? options = null,
         CultureInfo? culture = null)
     {
-        var effectiveCulture = culture ?? CultureInfo.CurrentCulture;
+        var effectiveCulture = CalendarCultureHelper.CreateGregorianCulture(culture ?? CultureInfo.CurrentCulture);
         var effectiveOptions = options ?? new CalendarOptions();
 
         var clampedYear = Math.Clamp(year, DateOnly.MinValue.Year, DateOnly.MaxValue.Year);
@@ -37,13 +37,7 @@ public static class CalendarGridBuilder
         var minDayNumber = DateOnly.MinValue.DayNumber;
         var maxDayNumber = DateOnly.MaxValue.DayNumber;
 
-        var headers = new string[DaysPerWeek];
-        for (var i = 0; i < DaysPerWeek; i++)
-        {
-            var dow = (DayOfWeek)(((int)firstDayOfWeek + i) % DaysPerWeek);
-            var abbrev = effectiveCulture.DateTimeFormat.GetAbbreviatedDayName(dow);
-            headers[i] = abbrev.Length <= 2 ? abbrev : abbrev[..2];
-        }
+        var headers = BuildWeekdayHeaders(effectiveCulture, firstDayOfWeek);
 
         var weeks = new CalendarWeekRow[WeeksPerGrid];
         for (var w = 0; w < WeeksPerGrid; w++)
@@ -77,5 +71,57 @@ public static class CalendarGridBuilder
 
         var monthTitle = firstOfMonth.ToString("MMMM yyyy", effectiveCulture);
         return new CalendarMonthGrid(clampedYear, clampedMonth, monthTitle, headers, weeks, canPrev, canNext);
+    }
+
+    private static string[] BuildWeekdayHeaders(CultureInfo culture, DayOfWeek firstDayOfWeek)
+    {
+        var shortest = new string[DaysPerWeek];
+        var dtf = culture.DateTimeFormat;
+        for (var i = 0; i < DaysPerWeek; i++)
+        {
+            var dow = (DayOfWeek)(((int)firstDayOfWeek + i) % DaysPerWeek);
+            shortest[i] = dtf.GetShortestDayName(dow);
+        }
+
+        if (shortest.Distinct(StringComparer.Ordinal).Count() == DaysPerWeek)
+        {
+            return shortest;
+        }
+
+        // Some locales (e.g. en-US, de-DE, fr-FR) return colliding 1-letter shortest names under ICU.
+        // Fall back to grapheme-safe 2-element prefixes of the abbreviated weekday names.
+        var compact = new string[DaysPerWeek];
+        for (var i = 0; i < DaysPerWeek; i++)
+        {
+            var dow = (DayOfWeek)(((int)firstDayOfWeek + i) % DaysPerWeek);
+            compact[i] = TakeTextElements(dtf.GetAbbreviatedDayName(dow), 2);
+        }
+
+        if (compact.Distinct(StringComparer.Ordinal).Count() == DaysPerWeek)
+        {
+            return compact;
+        }
+
+        var fullAbbrev = new string[DaysPerWeek];
+        for (var i = 0; i < DaysPerWeek; i++)
+        {
+            var dow = (DayOfWeek)(((int)firstDayOfWeek + i) % DaysPerWeek);
+            fullAbbrev[i] = dtf.GetAbbreviatedDayName(dow);
+        }
+
+        return fullAbbrev;
+    }
+
+    private static string TakeTextElements(string value, int maxElements)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        var info = new StringInfo(value);
+        return info.LengthInTextElements <= maxElements
+            ? value
+            : info.SubstringByTextElements(0, maxElements);
     }
 }

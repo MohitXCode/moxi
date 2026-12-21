@@ -91,5 +91,27 @@ public static class CalendarRelativeDateFormatter
     }
 
     public static string FormatFullDate(DateOnly date, CultureInfo? culture = null) =>
-        date.ToString("D", culture ?? CultureInfo.CurrentCulture);
+        date.ToString("D", CalendarCultureHelper.CreateGregorianCulture(culture ?? CultureInfo.CurrentCulture));
+}
+
+/// <summary>
+/// Normalizes cultures whose default calendar is non-Gregorian (e.g., UmAlQura or Japanese)
+/// so Gregorian grid cells, month titles, and full dates stay consistent across all date ranges.
+/// </summary>
+public static class CalendarCultureHelper
+{
+    public static CultureInfo CreateGregorianCulture(CultureInfo culture)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        if (culture.Calendar is GregorianCalendar)
+        {
+            return culture;
+        }
+
+        var clone = (CultureInfo)culture.Clone();
+        var gregorian = clone.OptionalCalendars.OfType<GregorianCalendar>().FirstOrDefault()
+            ?? new GregorianCalendar();
+        clone.DateTimeFormat.Calendar = gregorian;
+        return clone;
+    }
 }

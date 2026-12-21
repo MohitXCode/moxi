@@ -74,4 +74,31 @@ public sealed class CalendarGridBuilderTests
         var today = new DateOnly(2026, 12, 21);
         Assert.Equal(expected, CalendarRelativeDateFormatter.Format(today.AddDays(offsetDays), today));
     }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("en-GB")]
+    [InlineData("en-IN")]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    [InlineData("ja-JP")]
+    [InlineData("zh-CN")]
+    [InlineData("ar-SA")]
+    public void BuildMonth_HandlesRegionalCulturesAndGregorianConsistency(string cultureName)
+    {
+        var culture = CultureInfo.GetCultureInfo(cultureName);
+        var today = new DateOnly(2026, 12, 21);
+        var grid = CalendarGridBuilder.BuildMonth(2026, 12, today, today, null, culture);
+
+        Assert.Equal(7, grid.WeekdayHeaders.Count);
+        Assert.All(grid.WeekdayHeaders, h => Assert.False(string.IsNullOrWhiteSpace(h)));
+        Assert.Equal(7, grid.WeekdayHeaders.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains("2026", grid.MonthTitle, StringComparison.Ordinal);
+
+        // Ensure min/max dates never throw even for cultures whose default calendar is UmAlQura or Japanese.
+        var minGrid = CalendarGridBuilder.BuildMonth(1, 1, DateOnly.MinValue, DateOnly.MinValue, null, culture);
+        Assert.Equal(42, minGrid.Weeks.Sum(w => w.Days.Count));
+        var formatted = CalendarRelativeDateFormatter.FormatFullDate(today, culture);
+        Assert.Contains("2026", formatted, StringComparison.Ordinal);
+    }
 }

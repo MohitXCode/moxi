@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Calendar;
@@ -13,7 +14,7 @@ namespace Moxi.App.ViewModels;
 public sealed partial class CalendarViewModel : ObservableObject
 {
     private readonly TimeProvider _timeProvider;
-    private readonly ISettingsStore _settingsStore;
+    private readonly MoxiSettingsService _settingsService;
     private readonly CultureInfo _culture;
 
     private DateOnly _today;
@@ -21,7 +22,6 @@ public sealed partial class CalendarViewModel : ObservableObject
     private int _displayMonth;
     private DateOnly _selectedDate;
     private CalendarOptions _options = new();
-    private MoxiSettings _settings = new();
 
     [ObservableProperty]
     private string _monthTitle = string.Empty;
@@ -53,14 +53,17 @@ public sealed partial class CalendarViewModel : ObservableObject
     [ObservableProperty]
     private bool _isPreferencesOpen;
 
+    [ObservableProperty]
+    private string? _preferencesError;
+
     public CalendarViewModel(
-        ISettingsStore settingsStore,
+        MoxiSettingsService settingsService,
         TimeProvider? timeProvider = null,
         CultureInfo? culture = null)
     {
-        _settingsStore = settingsStore;
+        _settingsService = settingsService;
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _culture = culture ?? CultureInfo.CurrentCulture;
+        _culture = CalendarCultureHelper.CreateGregorianCulture(culture ?? CultureInfo.CurrentCulture);
 
         _today = GetLocalToday();
         _selectedDate = _today;
@@ -77,12 +80,17 @@ public sealed partial class CalendarViewModel : ObservableObject
 
     public int DisplayMonth => _displayMonth;
 
+    public bool IsRightToLeft => _culture.TextInfo.IsRightToLeft;
+
+    public bool HasPreferencesError => !string.IsNullOrEmpty(PreferencesError);
+
     public bool IsViewingToday => _selectedDate == _today && _displayYear == _today.Year && _displayMonth == _today.Month;
+
+    partial void OnPreferencesErrorChanged(string? value) => OnPropertyChanged(nameof(HasPreferencesError));
 
     public void ApplySettings(MoxiSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        _settings = settings;
         _options = new CalendarOptions
         {
             FirstDayPreference = CalendarOptions.ParsePreference(settings.CalendarFirstDayOfWeek),
@@ -125,17 +133,9 @@ public sealed partial class CalendarViewModel : ObservableObject
             return;
         }
 
-        if (_displayMonth == 1)
-        {
-            _displayYear--;
-            _displayMonth = 12;
-        }
-        else
-        {
-            _displayMonth--;
-        }
-
-        RebuildGrid();
+        var year = _displayMonth == 1 ? _displayYear - 1 : _displayYear;
+        var month = _displayMonth == 1 ? 12 : _displayMonth - 1;
+        NavigateToMonth(year, month);
     }
 
     [RelayCommand]
@@ -146,16 +146,21 @@ public sealed partial class CalendarViewModel : ObservableObject
             return;
         }
 
-        if (_displayMonth == 12)
-        {
-            _displayYear++;
-            _displayMonth = 1;
-        }
-        else
-        {
-            _displayMonth++;
-        }
+        var year = _displayMonth == 12 ? _displayYear + 1 : _displayYear;
+        var month = _displayMonth == 12 ? 1 : _displayMonth + 1;
+        NavigateToMonth(year, month);
+    }
 
+    private void NavigateToMonth(int year, int month)
+    {
+        var clampedYear = Math.Clamp(year, DateOnly.MinValue.Year, DateOnly.MaxValue.Year);
+        var clampedMonth = Math.Clamp(month, 1, 12);
+        var maxDay = DateTime.DaysInMonth(clampedYear, clampedMonth);
+        var clampedDay = Math.Min(_selectedDate.Day, maxDay);
+
+        _displayYear = clampedYear;
+        _displayMonth = clampedMonth;
+        _selectedDate = new DateOnly(clampedYear, clampedMonth, clampedDay);
         RebuildGrid();
     }
 
@@ -209,32 +214,63 @@ public sealed partial class CalendarViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void TogglePreferences() => IsPreferencesOpen = !IsPreferencesOpen;
+    private void TogglePreferences()
+    {
+        IsPreferencesOpen = !IsPreferencesOpen;
+        if (!IsPreferencesOpen)
+        {
+            PreferencesError = null;
+        }
+    }
 
     [RelayCommand]
     public async Task SetFirstDayPreferenceAsync(string? value)
     {
         var pref = CalendarOptions.ParsePreference(value);
-        FirstDayPreference = pref;
-        _options = _options with { FirstDayPreference = pref };
-        RebuildGrid();
+        var previous = _options;
+        ApplyLocalOptions(_options with { FirstDayPreference = pref });
+        PreferencesError = null;
 
-        var latest = await _settingsStore.LoadAsync();
-        _settings = latest with { CalendarFirstDayOfWeek = pref.ToString() };
-        await _settingsStore.SaveAsync(_settings);
+        try
+        {
+            var saved = await _settingsService.UpdateAsync(
+                s => s with { CalendarFirstDayOfWeek = pref.ToString() });
+            ApplySettings(saved);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ApplyLocalOptions(previous);
+            PreferencesError = "Could not save preferences. Try again.";
+        }
     }
 
     [RelayCommand]
     public async Task ToggleWeekNumbersAsync()
     {
         var next = !ShowWeekNumbers;
-        ShowWeekNumbers = next;
-        _options = _options with { ShowWeekNumbers = next };
-        RebuildGrid();
+        var previous = _options;
+        ApplyLocalOptions(_options with { ShowWeekNumbers = next });
+        PreferencesError = null;
 
-        var latest = await _settingsStore.LoadAsync();
-        _settings = latest with { CalendarShowWeekNumbers = next };
-        await _settingsStore.SaveAsync(_settings);
+        try
+        {
+            var saved = await _settingsService.UpdateAsync(
+                s => s with { CalendarShowWeekNumbers = next });
+            ApplySettings(saved);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ApplyLocalOptions(previous);
+            PreferencesError = "Could not save preferences. Try again.";
+        }
+    }
+
+    private void ApplyLocalOptions(CalendarOptions options)
+    {
+        _options = options;
+        FirstDayPreference = options.FirstDayPreference;
+        ShowWeekNumbers = options.ShowWeekNumbers;
+        RebuildGrid();
     }
 
     private DateOnly GetLocalToday() => DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);

@@ -237,6 +237,10 @@
                             <Trigger Property="IsMouseOver" Value="True">
                               <Setter TargetName="CellBorder" Property="BorderBrush" Value="{DynamicResource MoxiSubtleBorderBrush}" />
                             </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                              <Setter TargetName="CellBorder" Property="BorderBrush" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+                              <Setter TargetName="CellBorder" Property="BorderThickness" Value="1.5" />
+                            </Trigger>
                           </ControlTemplate.Triggers>
                         </ControlTemplate>
                       </Button.Template>
@@ -305,6 +309,13 @@
         <TextBlock Text="Preferences are saved locally on this device. No cloud sync."
                    Style="{StaticResource MoxiCaptionStyle}"
                    Margin="0,12,0,0" />
+        <TextBlock Text="{Binding PreferencesError}"
+                   Visibility="{Binding HasPreferencesError, Converter={StaticResource BoolToVis}}"
+                   Foreground="#F87171"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="11"
+                   Margin="0,6,0,0"
+                   TextWrapping="Wrap" />
       </StackPanel>
 
       <Border Grid.Row="1" BorderBrush="{DynamicResource MoxiSubtleBorderBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0">

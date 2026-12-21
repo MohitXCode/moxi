@@ -69,6 +69,16 @@ public partial class CalendarControl : UserControl
                 vm.JumpToTodayCommand.Execute(null);
                 e.Handled = true;
                 break;
+            case Key.Enter:
+                vm.SelectDayCommand.Execute(new Moxi.Core.Calendar.CalendarDayCell(
+                    vm.SelectedDate,
+                    IsCurrentMonth: vm.SelectedDate.Year == vm.DisplayYear && vm.SelectedDate.Month == vm.DisplayMonth,
+                    IsToday: vm.SelectedDate == vm.Today,
+                    IsSelected: true,
+                    IsWeekend: vm.SelectedDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday,
+                    IsSupported: true));
+                e.Handled = true;
+                break;
         }
     }
 }
