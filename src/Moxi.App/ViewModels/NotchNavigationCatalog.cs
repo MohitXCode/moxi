@@ -33,6 +33,7 @@ public static class NotchNavigationCatalog
         new(NotchTab.Clipboard, "moxi.clipboard", "Clipboard", "Clipboard widget", WidgetPlacement.Overflow, 40, UsesTallHeight: true, SuppressesAutoMediaSwitch: true),
         new(NotchTab.Shelf, "moxi.shelf", "File Shelf", "File Shelf widget", WidgetPlacement.Overflow, 50, UsesTallHeight: true, SuppressesAutoMediaSwitch: true),
         new(NotchTab.Calendar, "moxi.calendar", "Calendar", "Calendar widget", WidgetPlacement.Overflow, 60, UsesTallHeight: true, SuppressesAutoMediaSwitch: true),
+        new(NotchTab.Monitor, "moxi.monitor", "System Monitor", "System Monitor widget", WidgetPlacement.Overflow, 70, UsesTallHeight: true, SuppressesAutoMediaSwitch: true),
     ];
 
     public static NotchNavigationItem Get(NotchTab tab) =>

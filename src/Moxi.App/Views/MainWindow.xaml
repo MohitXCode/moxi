@@ -322,6 +322,18 @@
                     <MenuItem x:Name="MenuClipboardWidget" Header="Clipboard" Style="{StaticResource MoxiMenuItemStyle}" Click="OnNavClipboardClick" />
                     <MenuItem x:Name="MenuShelfWidget" Header="File Shelf" Style="{StaticResource MoxiMenuItemStyle}" Click="OnNavShelfClick" />
                     <MenuItem x:Name="MenuCalendarWidget" Header="Calendar" Style="{StaticResource MoxiMenuItemStyle}" Click="OnNavCalendarClick" />
+                    <MenuItem x:Name="MenuMonitorWidget" Header="System Monitor" Style="{StaticResource MoxiMenuItemStyle}" Click="OnNavMonitorClick">
+                      <MenuItem.HeaderTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding}" />
+                            <Path Margin="8,0,0,0" Width="16" Height="14" VerticalAlignment="Center"
+                                  Stroke="{DynamicResource MoxiAccentBrush}" StrokeThickness="1.5"
+                                  StrokeLineJoin="Round" Data="M0,7 H4 L6,2 9,12 11,7 H16" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </MenuItem.HeaderTemplate>
+                    </MenuItem>
                   </ContextMenu>
                 </Button.ContextMenu>
               </Button>
@@ -422,6 +434,13 @@
                                     Margin="0,4,0,0"
                                     Visibility="Collapsed"
                                     DataContext="{Binding Calendar}" />
+
+          <!-- Lightweight native System Monitor content (Monitor tab) -->
+          <controls:SystemMonitorControl x:Name="MonitorPanel"
+                                         Grid.Row="1"
+                                         Margin="0,4,0,0"
+                                         Visibility="Collapsed"
+                                         DataContext="{Binding Monitor}" />
         </Grid>
       </Grid>
     </Grid>

@@ -14,6 +14,7 @@ using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Media;
+using Moxi.Platform.Windows.Monitoring;
 using Moxi.Platform.Windows.Notes;
 using Moxi.Platform.Windows.Shelf;
 using Moxi.Platform.Windows.Timer;
@@ -21,6 +22,7 @@ using Moxi.Widgets.Calendar;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
+using Moxi.Widgets.Monitoring;
 using Moxi.Widgets.Notes;
 using Moxi.Widgets.Shelf;
 using Moxi.Widgets.Timer;
@@ -41,6 +43,7 @@ public static class Program
         var previewNotesScenario = GetArgValue(args, "--preview-notes-scenario");
         var previewTimerScenario = GetArgValue(args, "--preview-timer-scenario");
         var previewCalendarScenario = GetArgValue(args, "--preview-calendar-scenario");
+        var previewMonitorScenario = GetArgValue(args, "--preview-monitor-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -56,8 +59,10 @@ public static class Program
         using var host = Host.CreateDefaultBuilder(args)
             .ConfigureServices(services => ConfigureServices(services, isPreview,
 #if DEBUG
-                previewScenario
+                previewScenario,
+                previewMonitorScenario
 #else
+                null,
                 null
 #endif
             ))
@@ -109,6 +114,11 @@ public static class Program
                         () => ApplyPreviewCalendarScenario(vm.Calendar, previewCalendarScenario));
                 }
 
+                if (!string.IsNullOrEmpty(previewMonitorScenario))
+                {
+                    vm.Monitor.ApplySnapshot(Preview.PreviewSystemMetricsProvider.CreateScenario(previewMonitorScenario));
+                }
+
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Clipboard;
@@ -128,6 +138,10 @@ public static class Program
                 else if (string.Equals(previewTab, "calendar", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Calendar;
+                }
+                else if (string.Equals(previewTab, "monitor", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Monitor;
                 }
                 else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
                 {
@@ -157,7 +171,7 @@ public static class Program
         }
     }
 
-    private static void ConfigureServices(IServiceCollection services, bool isPreview, string? previewScenario)
+    private static void ConfigureServices(IServiceCollection services, bool isPreview, string? previewScenario, string? previewMonitorScenario)
     {
         services.AddSingleton<IAppPaths, WindowsAppPaths>();
         services.AddSingleton<IPlatformWindowService, WindowsPlatformWindowService>();
@@ -176,6 +190,7 @@ public static class Program
             services.AddSingleton<IShellFileService, Preview.PreviewShellFileService>();
             services.AddSingleton<INoteStore, Preview.PreviewNoteStore>();
             services.AddSingleton<IFocusTimerStore, Preview.PreviewFocusTimerStore>();
+            services.AddSingleton(_ => new SystemMonitorViewModel(new Preview.PreviewSystemMetricsProvider(previewMonitorScenario)));
         }
         else
         {
@@ -192,6 +207,7 @@ public static class Program
                 var paths = provider.GetRequiredService<IAppPaths>();
                 return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
             });
+            services.AddSingleton(_ => new SystemMonitorViewModel(new WindowsSystemMetricsProvider()));
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
@@ -207,6 +223,7 @@ public static class Program
             var paths = provider.GetRequiredService<IAppPaths>();
             return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
         });
+        services.AddSingleton(_ => new SystemMonitorViewModel(new WindowsSystemMetricsProvider()));
 #endif
 
         services.AddSingleton<ClipboardHistory>();
@@ -227,6 +244,7 @@ public static class Program
         services.AddSingleton<IMoxiWidget, NotesWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, TimerWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, CalendarWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, SystemMonitorWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();

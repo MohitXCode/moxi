@@ -194,6 +194,7 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        _viewModel.Monitor.Dispose();
         _viewModel.Timer.Dispose();
         _viewModel.Notes.Dispose();
         _viewModel.Clipboard.Dispose();
@@ -499,6 +500,7 @@ public partial class MainWindow : Window
         UpdateMediaProgressTimer();
         UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
+        UpdateMonitorSampling();
     }
 
     private void OnNotchViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -543,6 +545,18 @@ public partial class MainWindow : Window
             UpdateFocusVisualTimer();
             SyncMediaPresentation();
         }
+    }
+
+    private void UpdateMonitorSampling()
+    {
+        var shouldSample = Moxi.Core.Monitoring.SystemMonitorOptions.ShouldSample(
+            _viewModel.ActiveTab == NotchTab.Monitor,
+            _viewModel.StateMachine.IsExpandedOrExpanding,
+            IsVisible,
+            _displayPowerMonitor.IsDisplayOn,
+            _isSystemSuspended);
+
+        _viewModel.Monitor.SetActive(shouldSample);
     }
 
     private void UpdateFocusVisualTimer()
@@ -633,6 +647,12 @@ public partial class MainWindow : Window
         ActivateTab(NotchTab.Calendar);
     }
 
+    private void OnNavMonitorClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ActivateTab(NotchTab.Monitor);
+    }
+
     private void OnNavMoreClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -644,6 +664,7 @@ public partial class MainWindow : Window
                 NotchTab.Clipboard => MenuClipboardWidget,
                 NotchTab.Shelf => MenuShelfWidget,
                 NotchTab.Calendar => MenuCalendarWidget,
+                NotchTab.Monitor => MenuMonitorWidget,
                 _ => null,
             };
             if (menuItem is not null)
@@ -683,6 +704,7 @@ public partial class MainWindow : Window
         NotesPanel.Visibility = activeTab == NotchTab.Notes ? Visibility.Visible : Visibility.Collapsed;
         TimerPanel.Visibility = activeTab == NotchTab.Timer ? Visibility.Visible : Visibility.Collapsed;
         CalendarPanel.Visibility = activeTab == NotchTab.Calendar ? Visibility.Visible : Visibility.Collapsed;
+        MonitorPanel.Visibility = activeTab == NotchTab.Monitor ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
         var isSecondaryActive = NotchNavigationCatalog.IsOverflow(activeTab);
@@ -719,6 +741,7 @@ public partial class MainWindow : Window
         UpdateMediaProgressTimer();
         UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
+        UpdateMonitorSampling();
     }
 
     private void UpdateMediaProgressTimer()
@@ -807,6 +830,7 @@ public partial class MainWindow : Window
         {
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
+            UpdateMonitorSampling();
         });
     }
 
@@ -820,6 +844,7 @@ public partial class MainWindow : Window
         UpdateMediaProgressTimer();
         UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
+        UpdateMonitorSampling();
     }
 
     private void OnSystemSuspended(object? sender, EventArgs e)
@@ -829,6 +854,7 @@ public partial class MainWindow : Window
             _isSystemSuspended = true;
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
+            UpdateMonitorSampling();
         });
     }
 
@@ -843,6 +869,7 @@ public partial class MainWindow : Window
             UpdateFocusVisualTimer();
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
+            UpdateMonitorSampling();
         });
     }
 

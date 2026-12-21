@@ -32,7 +32,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Opt-in clipboard history (memory-only, event-driven `WM_CLIPBOARDUPDATE`, search, pin, copy, delete, clear confirmation)
 - [x] Focus timer widget (Pomodoro engine, monotonic + UTC deadline recovery, sleep/resume, optional tray notification & sound, local daily stats)
 - [x] Quick notes (local-only, DPAPI CurrentUser encrypted storage, debounced autosave, search, pin, undo delete)
-- [ ] System resource monitoring (event/low-frequency sampling)
+- [x] System resource monitoring (event/low-frequency sampling: `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetSystemPowerStatus`, `NetworkInterface` counters, PDH disk activity; 1.5s sampling only while visible)
 - [x] File shelf and drag-and-drop (memory-only path references, max 12 items, native copy-only drag-out, UNC/device/network rejection)
 - [ ] Optional weather integration
 
@@ -49,6 +49,8 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
 - [ ] Sustained Release-mode active playback benchmarks
 - [ ] Sustained Release-mode active focus timer and combined media+timer benchmarks
+- [ ] Sustained Release-mode active System Monitor and widget-switching benchmarks (3-min standalone provider verified: handles stable at `335–339`, CPU `0.538%` 1-core; evaluate `GetIfTable2`/cached adapter metadata to cut per-tick `NetworkInterface.GetAllNetworkInterfaces()` allocations)
+- [ ] Calendar high-contrast compatibility, long localized month title rendering, and live `More` menu visual verification
 - [ ] Physical display power-off and wake testing
 - [ ] Sleep and resume testing
 - [ ] Mixed-DPI multi-monitor testing

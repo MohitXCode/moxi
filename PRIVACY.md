@@ -17,6 +17,7 @@ In its current Pre-Alpha foundation state, Moxi:
 - Provides a **local-first Quick Notes widget** stored separately from settings at `%LOCALAPPDATA%\Moxi\notes\notes.dat`. Notes are encrypted at rest with Windows DPAPI (`CurrentUser` scope), protecting against casual inspection by other Windows accounts (not against malware running as the same signed-in user). Moxi never falls back to plaintext if encryption fails, never silently overwrites corrupted storage (a timestamped backup is preserved), never logs note contents, and makes no network requests. Notes persist locally until deleted.
 - Provides a **local Focus Timer** storing preferences, daily/total session counts, and recovery deadlines separately at `%LOCALAPPDATA%\Moxi\timer.json` with atomic writes and corruption backup preservation. No cloud sync, analytics, or network requests.
 - Provides an **offline monthly Calendar** using only local system date and regional formatting preferences. No calendars, accounts, or events are accessed or synced; only `CalendarFirstDayOfWeek` and `CalendarShowWeekNumbers` are stored in `settings.json`.
+- Provides a **local System Monitor** displaying live CPU, physical memory, network throughput, disk activity, and battery/power readings solely in memory while the widget is visible. Requires no administrator privileges, collects no IP/MAC addresses, SSIDs, traffic payloads, process names, window titles, or serial numbers, transmits nothing externally, and persists zero resource history.
 
 ## Intended Data Handling for Planned Features
 
