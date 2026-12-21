@@ -20,11 +20,20 @@ public interface IClipboardService : IDisposable
 
     bool IsPaused { get; }
 
-    void StartMonitoring();
+    /// <summary>
+    /// Attempts to register clipboard monitoring and returns <c>true</c> only if listener
+    /// registration actually succeeded.
+    /// </summary>
+    bool StartMonitoring();
 
     void StopMonitoring();
 
     void SetPaused(bool paused);
+
+    /// <summary>
+    /// Clears any retained suppression state used for copy-back feedback-loop prevention.
+    /// </summary>
+    void ClearSuppressionState();
 
     /// <summary>
     /// Writes plain text to the system clipboard while suppressing self-triggered capture loops.

@@ -7,16 +7,17 @@ namespace Moxi.Platform.Windows.Clipboard;
 
 /// <summary>
 /// Event-driven Win32 clipboard listener using <c>AddClipboardFormatListener</c> / <c>WM_CLIPBOARDUPDATE</c>.
-/// Monitoring is disabled by default and never reads existing clipboard contents on activation.
-/// Respects Windows exclusion markers (<c>ExcludeClipboardContentFromMonitorProcessing</c>, <c>CanIncludeInHistory</c>).
+/// Monitoring is disabled by default, never reads existing clipboard contents on activation,
+/// uses non-blocking bounded async retries on contention, and evaluates privacy markers conservatively.
 /// </summary>
 public sealed class WindowsClipboardService : IClipboardService
 {
     private const string ExcludeMonitorFormat = "ExcludeClipboardContentFromMonitorProcessing";
     private const string CanIncludeInHistoryFormat = "CanIncludeInHistory";
     private const int MaxClipboardRetries = 3;
-    private const int RetryDelayMs = 20;
+    private const int RetryDelayMs = 25;
 
+    private readonly Lock _gate = new();
     private HwndSource? _source;
     private IntPtr _windowHandle;
     private bool _listenerRegistered;
@@ -24,13 +25,16 @@ public sealed class WindowsClipboardService : IClipboardService
     private bool _isPaused;
     private bool _disposed;
 
+    private CancellationTokenSource? _retryCts;
+    private long _updateVersion;
+
     // Feedback-loop guard when Moxi writes a selected history entry back to the system clipboard.
     private string? _suppressedText;
     private DateTimeOffset _suppressUntilUtc;
 
     public event EventHandler<ClipboardCapture>? TextCaptured;
 
-    public bool IsMonitoring => _isMonitoring;
+    public bool IsMonitoring => _isMonitoring && _listenerRegistered;
 
     public bool IsPaused => _isPaused;
 
@@ -48,38 +52,61 @@ public sealed class WindowsClipboardService : IClipboardService
         _windowHandle = handle;
         _source = HwndSource.FromHwnd(handle);
         _source?.AddHook(WndProc);
-
-        if (_isMonitoring)
-        {
-            RegisterListener();
-        }
     }
 
-    public void StartMonitoring()
+    public bool StartMonitoring()
     {
-        if (_disposed || _isMonitoring)
+        if (_disposed)
         {
-            return;
+            return false;
         }
 
-        _isMonitoring = true;
-        _isPaused = false;
+        if (_listenerRegistered)
+        {
+            _isMonitoring = true;
+            _isPaused = false;
+            return true;
+        }
+
+        if (_windowHandle == IntPtr.Zero)
+        {
+            _isMonitoring = false;
+            return false;
+        }
+
         // Intentionally do NOT read existing clipboard contents on enable;
         // only future WM_CLIPBOARDUPDATE events are eligible for capture.
-        RegisterListener();
+        _listenerRegistered = NativeMethods.AddClipboardFormatListener(_windowHandle);
+        _isMonitoring = _listenerRegistered;
+        _isPaused = false;
+        return _listenerRegistered;
     }
 
     public void StopMonitoring()
     {
+        CancelPendingRetry();
         _isMonitoring = false;
         _isPaused = false;
-        _suppressedText = null;
+        ClearSuppressionState();
         UnregisterListener();
     }
 
     public void SetPaused(bool paused)
     {
         _isPaused = paused;
+        if (paused)
+        {
+            CancelPendingRetry();
+        }
+    }
+
+    public void ClearSuppressionState()
+    {
+        lock (_gate)
+        {
+            _suppressedText = null;
+            _suppressUntilUtc = DateTimeOffset.MinValue;
+        }
     }
 
     public bool TrySetText(string text)
@@ -89,28 +116,22 @@ public sealed class WindowsClipboardService : IClipboardService
             return false;
         }
 
-        _suppressedText = text;
-        _suppressUntilUtc = DateTimeOffset.UtcNow.AddSeconds(2);
-
-        for (var attempt = 0; attempt < MaxClipboardRetries; attempt++)
+        lock (_gate)
         {
-            try
-            {
-                System.Windows.Clipboard.SetText(text);
-                return true;
-            }
-            catch (COMException)
-            {
-                if (attempt == MaxClipboardRetries - 1)
-                {
-                    return false;
-                }
-
-                Thread.Sleep(RetryDelayMs);
-            }
+            _suppressedText = text;
+            _suppressUntilUtc = DateTimeOffset.UtcNow.AddSeconds(2);
         }
 
-        return false;
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            return true;
+        }
+        catch (COMException)
+        {
+            ClearSuppressionState();
+            return false;
+        }
     }
 
     public void Dispose()
@@ -125,16 +146,6 @@ public sealed class WindowsClipboardService : IClipboardService
         Detach();
     }
 
-    private void RegisterListener()
-    {
-        if (_listenerRegistered || _windowHandle == IntPtr.Zero)
-        {
-            return;
-        }
-
-        _listenerRegistered = NativeMethods.AddClipboardFormatListener(_windowHandle);
-    }
-
     private void UnregisterListener()
     {
         if (!_listenerRegistered || _windowHandle == IntPtr.Zero)
@@ -142,7 +153,7 @@ public sealed class WindowsClipboardService : IClipboardService
             return;
         }
 
-        NativeMethods.RemoveClipboardFormatListener(_windowHandle);
+        _ = NativeMethods.RemoveClipboardFormatListener(_windowHandle);
         _listenerRegistered = false;
     }
 
@@ -158,20 +169,47 @@ public sealed class WindowsClipboardService : IClipboardService
         _windowHandle = IntPtr.Zero;
     }
 
+    private void CancelPendingRetry()
+    {
+        Interlocked.Increment(ref _updateVersion);
+        lock (_gate)
+        {
+            _retryCts?.Cancel();
+            _retryCts?.Dispose();
+            _retryCts = null;
+        }
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == NativeMethods.WM_CLIPBOARDUPDATE && _isMonitoring && !_isPaused && !_disposed)
         {
-            HandleClipboardUpdate();
+            var version = Interlocked.Increment(ref _updateVersion);
+            CancellationToken token;
+            lock (_gate)
+            {
+                _retryCts?.Cancel();
+                _retryCts?.Dispose();
+                _retryCts = new CancellationTokenSource();
+                token = _retryCts.Token;
+            }
+
+            _ = HandleClipboardUpdateAsync(version, token);
         }
 
         return IntPtr.Zero;
     }
 
-    private void HandleClipboardUpdate()
+    private async Task HandleClipboardUpdateAsync(long version, CancellationToken cancellationToken)
     {
         for (var attempt = 0; attempt < MaxClipboardRetries; attempt++)
         {
+            if (_disposed || !_isMonitoring || _isPaused || cancellationToken.IsCancellationRequested || version != Interlocked.Read(ref _updateVersion))
+            {
+                return;
+            }
+
+            var retryNeeded = false;
             try
             {
                 var dataObject = System.Windows.Clipboard.GetDataObject();
@@ -180,10 +218,27 @@ public sealed class WindowsClipboardService : IClipboardService
                     return;
                 }
 
-                var isExcluded = dataObject.GetDataPresent(ExcludeMonitorFormat);
-                var canIncludeInHistory = ReadCanIncludeInHistory(dataObject);
+                // Check exclusion markers BEFORE retrieving UnicodeText.
+                if (dataObject.GetDataPresent(ExcludeMonitorFormat))
+                {
+                    return;
+                }
 
-                if (isExcluded || !canIncludeInHistory)
+                var hasHistoryMarker = dataObject.GetDataPresent(CanIncludeInHistoryFormat);
+                object? historyMarkerData = null;
+                if (hasHistoryMarker)
+                {
+                    try
+                    {
+                        historyMarkerData = dataObject.GetData(CanIncludeInHistoryFormat);
+                    }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
+                    {
+                        return;
+                    }
+                }
+
+                if (!ClipboardContentPolicy.EvaluateCanIncludeInHistory(hasHistoryMarker, historyMarkerData))
                 {
                     return;
                 }
@@ -203,71 +258,59 @@ public sealed class WindowsClipboardService : IClipboardService
                     return;
                 }
 
-                TextCaptured?.Invoke(
-                    this,
-                    new ClipboardCapture(text, DateTimeOffset.UtcNow, isExcluded, canIncludeInHistory));
-                return;
-            }
-            catch (COMException)
-            {
-                if (attempt == MaxClipboardRetries - 1)
+                if (_disposed || !_isMonitoring || _isPaused || version != Interlocked.Read(ref _updateVersion))
                 {
                     return;
                 }
 
-                Thread.Sleep(RetryDelayMs);
+                TextCaptured?.Invoke(
+                    this,
+                    new ClipboardCapture(text, DateTimeOffset.UtcNow, IsExcludedBySource: false, CanIncludeInHistory: true));
+                return;
+            }
+            catch (COMException)
+            {
+                retryNeeded = attempt < MaxClipboardRetries - 1;
+            }
+
+            if (!retryNeeded)
+            {
+                return;
+            }
+
+            try
+            {
+                await Task.Delay(RetryDelayMs, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
         }
     }
 
     private bool ShouldSuppressLoop(string text)
     {
-        if (_suppressedText is null)
+        lock (_gate)
         {
-            return false;
-        }
-
-        if (DateTimeOffset.UtcNow > _suppressUntilUtc)
-        {
-            _suppressedText = null;
-            return false;
-        }
-
-        if (string.Equals(_suppressedText, text, StringComparison.Ordinal))
-        {
-            _suppressedText = null;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool ReadCanIncludeInHistory(System.Windows.IDataObject dataObject)
-    {
-        if (!dataObject.GetDataPresent(CanIncludeInHistoryFormat))
-        {
-            return true;
-        }
-
-        try
-        {
-            if (dataObject.GetData(CanIncludeInHistoryFormat) is System.IO.MemoryStream ms && ms.Length >= 4)
+            if (_suppressedText is null)
             {
-                var buffer = new byte[4];
-                ms.Position = 0;
-                var read = ms.Read(buffer, 0, 4);
-                if (read == 4)
-                {
-                    return BitConverter.ToInt32(buffer, 0) != 0;
-                }
+                return false;
             }
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
-        {
-            // Treat unreadable history flag conservatively as excluded.
+
+            if (DateTimeOffset.UtcNow > _suppressUntilUtc)
+            {
+                _suppressedText = null;
+                return false;
+            }
+
+            if (string.Equals(_suppressedText, text, StringComparison.Ordinal))
+            {
+                _suppressedText = null;
+                return true;
+            }
+
             return false;
         }
-
-        return true;
     }
 }

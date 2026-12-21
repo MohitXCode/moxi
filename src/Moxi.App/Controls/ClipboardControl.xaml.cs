@@ -18,7 +18,7 @@ public partial class ClipboardControl : UserControl
 
     public bool IsInteracting =>
         SearchBox.IsKeyboardFocusWithin ||
-        (DataContext is ClipboardViewModel { IsConfirmingClear: true });
+        (DataContext is ClipboardViewModel { IsConfirmingClear: true } or ClipboardViewModel { IsConfirmingDisable: true });
 
     private void OnActionClick(object sender, RoutedEventArgs e)
     {
@@ -77,7 +77,12 @@ public partial class ClipboardControl : UserControl
         }
         else if (e.Key == Key.Escape)
         {
-            if (vm.IsConfirmingClear)
+            if (vm.IsConfirmingDisable)
+            {
+                vm.CancelDisableCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (vm.IsConfirmingClear)
             {
                 vm.CancelClearCommand.Execute(null);
                 e.Handled = true;

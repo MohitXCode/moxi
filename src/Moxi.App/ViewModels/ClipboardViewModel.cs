@@ -40,6 +40,15 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     private bool _isConfirmingClear;
 
     [ObservableProperty]
+    private bool _isConfirmingDisable;
+
+    [ObservableProperty]
+    private bool _hasRegistrationError;
+
+    [ObservableProperty]
+    private string _registrationErrorMessage = string.Empty;
+
+    [ObservableProperty]
     private string _feedbackText = string.Empty;
 
     [ObservableProperty]
@@ -123,23 +132,52 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!_clipboardService.StartMonitoring())
+        {
+            IsEnabled = false;
+            IsPaused = false;
+            HasRegistrationError = true;
+            RegistrationErrorMessage = "Could not register clipboard listener. Click Retry to try again.";
+            ShowFeedback("Registration failed");
+            return;
+        }
+
+        HasRegistrationError = false;
+        RegistrationErrorMessage = string.Empty;
         IsEnabled = true;
         IsPaused = false;
-        _clipboardService.StartMonitoring();
         ShowFeedback("Monitoring enabled");
         RefreshList();
     }
 
     [RelayCommand]
+    private void RequestDisable()
+    {
+        IsConfirmingClear = false;
+        IsConfirmingDisable = true;
+    }
+
+    [RelayCommand]
+    private void CancelDisable() => IsConfirmingDisable = false;
+
+    [RelayCommand]
+    private void ConfirmDisable() => DisableAndErase();
+
+    [RelayCommand]
     private void DisableAndErase()
     {
         _clipboardService.StopMonitoring();
+        _clipboardService.ClearSuppressionState();
         _history.Clear(includePinned: true);
         SearchQuery = string.Empty;
+        SelectedEntry = null;
         IsConfirmingClear = false;
+        IsConfirmingDisable = false;
+        HasRegistrationError = false;
+        RegistrationErrorMessage = string.Empty;
         IsEnabled = false;
         IsPaused = false;
-        ShowFeedback("History erased");
+        ShowFeedback("Disabled & erased");
         RefreshList();
     }
 
@@ -210,6 +248,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             return;
         }
 
+        IsConfirmingDisable = false;
         IsConfirmingClear = true;
     }
 

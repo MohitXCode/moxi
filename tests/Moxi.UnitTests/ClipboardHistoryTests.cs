@@ -107,4 +107,51 @@ public sealed class ClipboardHistoryTests
         Assert.Equal("line1 line2 line3", entry.PreviewText);
         Assert.Equal(raw, entry.Text);
     }
+
+    [Fact]
+    public void EvaluateCanIncludeInHistory_HandlesAllMarkerCasesConservatively()
+    {
+        // Missing marker -> allow
+        Assert.True(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: false, markerData: null));
+
+        // Explicitly permitted (DWORD != 0) -> allow
+        using var allowStream = new MemoryStream(BitConverter.GetBytes(1));
+        Assert.True(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: allowStream));
+
+        // Explicitly excluded (DWORD == 0) -> reject
+        using var denyStream = new MemoryStream(BitConverter.GetBytes(0));
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: denyStream));
+
+        // Malformed (<4 bytes) -> reject
+        using var shortStream = new MemoryStream([0x01, 0x00]);
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: shortStream));
+
+        // Null marker data when marker is present -> reject
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: null));
+
+        // Unsupported representation (non-Stream) -> reject
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: "1"));
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: 1));
+
+        // Unreadable (disposed) stream -> reject
+        var disposedStream = new MemoryStream(BitConverter.GetBytes(1));
+        disposedStream.Dispose();
+        Assert.False(ClipboardContentPolicy.EvaluateCanIncludeInHistory(markerPresent: true, markerData: disposedStream));
+    }
+
+    [Fact]
+    public void TrimToLimits_WhenAllEntriesPinned_DoesNotEvictPinnedEntries()
+    {
+        var history = new ClipboardHistory(new ClipboardOptions { MaxEntries = 2 });
+        var first = history.Add("p1", BaseTime)!;
+        var second = history.Add("p2", BaseTime.AddSeconds(1))!;
+        history.TogglePin(first.Id);
+        history.TogglePin(second.Id);
+
+        history.Add("p3", BaseTime.AddSeconds(2));
+
+        Assert.Equal(2, history.Count);
+        Assert.All(history.GetAll(), static e => Assert.True(e.IsPinned));
+        Assert.DoesNotContain(history.GetAll(), static e => e.Text == "p3");
+    }
 }

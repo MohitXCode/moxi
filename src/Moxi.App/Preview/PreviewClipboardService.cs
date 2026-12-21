@@ -16,7 +16,19 @@ public sealed class PreviewClipboardService : IClipboardService
 
     public bool IsPaused { get; private set; }
 
-    public void StartMonitoring() => IsMonitoring = true;
+    public bool ShouldSucceedStart { get; set; } = true;
+
+    public bool StartMonitoring()
+    {
+        if (!ShouldSucceedStart)
+        {
+            IsMonitoring = false;
+            return false;
+        }
+
+        IsMonitoring = true;
+        return true;
+    }
 
     public void StopMonitoring()
     {
@@ -25,6 +37,10 @@ public sealed class PreviewClipboardService : IClipboardService
     }
 
     public void SetPaused(bool paused) => IsPaused = paused;
+
+    public void ClearSuppressionState()
+    {
+    }
 
     public bool TrySetText(string text) => true;
 
@@ -68,6 +84,18 @@ public sealed class PreviewClipboardService : IClipboardService
                 EmitSyntheticSamples(now);
                 vm.RequestClearCommand.Execute(null);
                 vm.ClearFeedback();
+                break;
+
+            case "confirm-disable":
+                vm.EnableCommand.Execute(null);
+                EmitSyntheticSamples(now);
+                vm.RequestDisableCommand.Execute(null);
+                vm.ClearFeedback();
+                break;
+
+            case "registration-failure":
+                ShouldSucceedStart = false;
+                vm.EnableCommand.Execute(null);
                 break;
 
             case "copied":

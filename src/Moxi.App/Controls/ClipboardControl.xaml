@@ -116,14 +116,42 @@
       <TextBlock Text="Existing clipboard contents are not read on enable. You can pause or clear history anytime."
                  Style="{StaticResource MoxiCaptionStyle}"
                  TextWrapping="Wrap"
-                 Margin="0,0,0,16" />
+                 Margin="0,0,0,10" />
+
+      <Border Background="#26FF6B6B"
+              BorderBrush="#66FF6B6B"
+              BorderThickness="1"
+              CornerRadius="8"
+              Padding="10,6"
+              Margin="0,0,0,10"
+              Visibility="{Binding HasRegistrationError, Converter={StaticResource BooleanToVisibilityConverter}}">
+        <TextBlock Text="{Binding RegistrationErrorMessage}"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="11"
+                   TextWrapping="Wrap"
+                   Foreground="#FFB4B4" />
+      </Border>
 
       <StackPanel Orientation="Horizontal">
-        <Button Content="Enable clipboard history"
-                Command="{Binding EnableCommand}"
+        <Button Command="{Binding EnableCommand}"
                 Style="{StaticResource MoxiPrimaryPillButton}"
                 Click="OnActionClick"
-                AutomationProperties.Name="Enable clipboard history" />
+                AutomationProperties.Name="Enable clipboard history">
+          <Button.Content>
+            <TextBlock>
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Text" Value="Enable clipboard history" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasRegistrationError}" Value="True">
+                      <Setter Property="Text" Value="Retry enabling" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Button.Content>
+        </Button>
         <Button Content="Not now"
                 Click="OnNotNowClick"
                 Style="{StaticResource MoxiSecondaryPillButton}"
@@ -335,6 +363,9 @@
                   <DataTrigger Binding="{Binding IsConfirmingClear}" Value="True">
                     <Setter Property="Visibility" Value="Collapsed" />
                   </DataTrigger>
+                  <DataTrigger Binding="{Binding IsConfirmingDisable}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
                 </Style.Triggers>
               </Style>
             </DockPanel.Style>
@@ -349,13 +380,22 @@
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiAccentBrush}"
                        VerticalAlignment="Center"
-                       Margin="10,0,0,0"
+                       Margin="8,0,0,0"
                        Visibility="{Binding HasFeedback, Converter={StaticResource BooleanToVisibilityConverter}}" />
             <Button DockPanel.Dock="Right"
-                    Content="Clear all"
+                    Content="Disable"
+                    Command="{Binding RequestDisableCommand}"
+                    Style="{StaticResource MoxiSecondaryPillButton}"
+                    Click="OnActionClick"
+                    Margin="6,0,0,0"
+                    ToolTip="Disable monitoring and erase all history including pinned entries"
+                    AutomationProperties.Name="Disable and erase clipboard history" />
+            <Button DockPanel.Dock="Right"
+                    Content="Clear"
                     Command="{Binding RequestClearCommand}"
                     Style="{StaticResource MoxiSecondaryPillButton}"
                     Click="OnActionClick"
+                    ToolTip="Clear all history entries"
                     AutomationProperties.Name="Clear clipboard history" />
           </DockPanel>
 
@@ -380,6 +420,27 @@
                     Margin="0,0,6,0"
                     Click="OnActionClick" />
           </DockPanel>
+
+          <!-- Disable and erase confirmation row -->
+          <StackPanel Visibility="{Binding IsConfirmingDisable, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Text="Stop monitoring and erase all entries (including pinned)? You will need to re-enable later."
+                       Style="{StaticResource MoxiCaptionStyle}"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,6" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <Button Content="Confirm disable"
+                      Command="{Binding ConfirmDisableCommand}"
+                      Style="{StaticResource MoxiPrimaryPillButton}"
+                      Padding="10,4"
+                      Margin="0,0,6,0"
+                      Click="OnActionClick" />
+              <Button Content="Cancel"
+                      Command="{Binding CancelDisableCommand}"
+                      Style="{StaticResource MoxiSecondaryPillButton}"
+                      Click="OnActionClick" />
+            </StackPanel>
+          </StackPanel>
         </Grid>
       </Border>
     </Grid>

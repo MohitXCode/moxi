@@ -16,9 +16,23 @@ public sealed class ClipboardViewModelTests
 
         public string? LastCopiedText { get; private set; }
 
+        public bool ShouldSucceedStart { get; set; } = true;
+
         public bool ShouldSucceedCopy { get; set; } = true;
 
-        public void StartMonitoring() => IsMonitoring = true;
+        public int SuppressionClearedCount { get; private set; }
+
+        public bool StartMonitoring()
+        {
+            if (!ShouldSucceedStart)
+            {
+                IsMonitoring = false;
+                return false;
+            }
+
+            IsMonitoring = true;
+            return true;
+        }
 
         public void StopMonitoring()
         {
@@ -27,6 +41,8 @@ public sealed class ClipboardViewModelTests
         }
 
         public void SetPaused(bool paused) => IsPaused = paused;
+
+        public void ClearSuppressionState() => SuppressionClearedCount++;
 
         public bool TrySetText(string text)
         {
@@ -147,5 +163,57 @@ public sealed class ClipboardViewModelTests
         vm.Dispose();
         fake.Emit("after dispose");
         Assert.Empty(vm.Entries);
+    }
+
+    [Fact]
+    public void FailedRegistration_NeverEnablesMonitoringAndAllowsRetry()
+    {
+        var fake = new FakeClipboardService { ShouldSucceedStart = false };
+        using var vm = new ClipboardViewModel(fake);
+
+        vm.EnableCommand.Execute(null);
+
+        Assert.False(vm.IsEnabled);
+        Assert.True(vm.NeedsConsent);
+        Assert.True(vm.HasRegistrationError);
+        Assert.NotEqual("Monitoring enabled", vm.FeedbackText);
+
+        fake.ShouldSucceedStart = true;
+        vm.EnableCommand.Execute(null);
+
+        Assert.True(vm.IsEnabled);
+        Assert.False(vm.HasRegistrationError);
+        Assert.Equal("Monitoring enabled", vm.FeedbackText);
+    }
+
+    [Fact]
+    public void ConfirmDisable_StopsMonitoringClearsPinnedSearchSelectionAndSuppression()
+    {
+        var fake = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(fake);
+        vm.EnableCommand.Execute(null);
+
+        fake.Emit("pinned item");
+        vm.TogglePinCommand.Execute(vm.Entries[0]);
+        vm.SearchQuery = "pinned";
+
+        vm.RequestDisableCommand.Execute(null);
+        Assert.True(vm.IsConfirmingDisable);
+
+        vm.CancelDisableCommand.Execute(null);
+        Assert.False(vm.IsConfirmingDisable);
+        Assert.True(vm.IsEnabled);
+        Assert.Single(vm.Entries);
+
+        vm.RequestDisableCommand.Execute(null);
+        vm.ConfirmDisableCommand.Execute(null);
+
+        Assert.False(vm.IsEnabled);
+        Assert.False(fake.IsMonitoring);
+        Assert.False(vm.IsConfirmingDisable);
+        Assert.Equal(string.Empty, vm.SearchQuery);
+        Assert.Null(vm.SelectedEntry);
+        Assert.Empty(vm.Entries);
+        Assert.True(fake.SuppressionClearedCount >= 1);
     }
 }
