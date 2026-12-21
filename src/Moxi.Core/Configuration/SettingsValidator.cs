@@ -1,0 +1,42 @@
+namespace Moxi.Core.Configuration;
+
+/// <summary>
+/// Normalizes and clamps <see cref="MoxiSettings"/> values to safe, supported ranges.
+/// </summary>
+public static class SettingsValidator
+{
+    public static MoxiSettings Normalize(MoxiSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        return settings with
+        {
+            SchemaVersion = settings.SchemaVersion <= 0 ? MoxiSettings.CurrentSchemaVersion : settings.SchemaVersion,
+            Theme = NormalizeTheme(settings.Theme),
+            MonitorMode = NormalizeMonitorMode(settings.MonitorMode),
+            HoverDelayMs = Math.Clamp(settings.HoverDelayMs, MoxiSettings.MinHoverDelayMs, MoxiSettings.MaxHoverDelayMs),
+            CollapseDelayMs = Math.Clamp(settings.CollapseDelayMs, MoxiSettings.MinCollapseDelayMs, MoxiSettings.MaxCollapseDelayMs),
+            CalendarFirstDayOfWeek = NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek),
+        };
+    }
+
+    public static string NormalizeTheme(string? value) => value?.Trim() switch
+    {
+        "Dark" => "Dark",
+        "Light" => "Light",
+        _ => MoxiSettings.DefaultTheme,
+    };
+
+    public static string NormalizeMonitorMode(string? value) => value?.Trim() switch
+    {
+        "Active" => "Active",
+        _ => MoxiSettings.DefaultMonitorMode,
+    };
+
+    public static string NormalizeCalendarFirstDay(string? value) => value?.Trim() switch
+    {
+        "Monday" => "Monday",
+        "Sunday" => "Sunday",
+        _ => "System",
+    };
+}

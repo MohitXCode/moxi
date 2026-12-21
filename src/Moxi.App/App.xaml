@@ -11,6 +11,7 @@
         <ResourceDictionary Source="Themes/Dimensions.xaml" />
         <ResourceDictionary Source="Themes/Animations.xaml" />
         <ResourceDictionary Source="Themes/Controls.xaml" />
+        <ResourceDictionary Source="Themes/Settings.xaml" />
       </ResourceDictionary.MergedDictionaries>
       <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
     </ResourceDictionary>

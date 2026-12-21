@@ -1,0 +1,362 @@
+<Window x:Class="Moxi.App.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:settings="clr-namespace:Moxi.App.ViewModels.Settings"
+        Title="Moxi Settings"
+        Width="780"
+        Height="560"
+        MinWidth="640"
+        MinHeight="460"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource SettingsWindowBgBrush}"
+        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+        FontFamily="{StaticResource MoxiFontFamily}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="OnWindowPreviewKeyDown"
+        Closed="OnWindowClosed"
+        AutomationProperties.Name="Moxi Settings window">
+  <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    <Geometry x:Key="IconGeneral">M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z</Geometry>
+    <Geometry x:Key="IconAbout">M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z</Geometry>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="204" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- ==================== LEFT SIDEBAR ==================== -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource SettingsSidebarBgBrush}"
+            BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+            BorderThickness="0,0,1,0"
+            Padding="14,18,14,16">
+      <DockPanel LastChildFill="False">
+        <!-- Brand -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,16">
+          <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,10,0">
+            <Ellipse Width="10" Height="10" Fill="{DynamicResource MoxiAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="Moxi" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+            <TextBlock Text="Settings" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" />
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Search -->
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+          <TextBox x:Name="SearchBox"
+                   Style="{StaticResource SettingsSearchBoxStyle}"
+                   Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                   KeyDown="OnSearchBoxKeyDown"
+                   AutomationProperties.Name="Search settings" />
+          <TextBlock Text="Search settings… (Ctrl+F)"
+                     IsHitTestVisible="False"
+                     Margin="12,0,0,0"
+                     FontSize="11.5"
+                     Foreground="{DynamicResource SettingsMutedTextBrush}"
+                     VerticalAlignment="Center">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
+
+        <!-- Primary navigation -->
+        <StackPanel DockPanel.Dock="Top">
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsGeneralSelected}"
+                       AutomationProperties.Name="General settings">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="{StaticResource IconGeneral}" />
+              <TextBlock Text="General" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+
+        <!-- Footer: About + Version -->
+        <StackPanel DockPanel.Dock="Bottom">
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsAboutSelected}"
+                       AutomationProperties.Name="About Moxi">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="{StaticResource IconAbout}" />
+              <TextBlock Text="About" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+          <TextBlock Text="{Binding About.VersionText, StringFormat='Version {0}'}"
+                     FontSize="11"
+                     Foreground="{DynamicResource SettingsMutedTextBrush}"
+                     Margin="12,6,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- ==================== RIGHT CONTENT ==================== -->
+    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="28,24,28,28">
+      <StackPanel MaxWidth="520" HorizontalAlignment="Left">
+
+        <!-- SEARCH RESULTS VIEW -->
+        <StackPanel Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
+          <DockPanel Margin="0,0,0,14">
+            <TextBlock Text="Search results" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ClearSearchCommand}" HorizontalAlignment="Right" />
+          </DockPanel>
+
+          <ItemsControl ItemsSource="{Binding SearchResults}" Visibility="{Binding HasSearchResults, Converter={StaticResource BoolToVis}}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Command="{Binding DataContext.OpenSearchResultCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        CommandParameter="{Binding}"
+                        HorizontalContentAlignment="Left"
+                        Style="{StaticResource SettingsButtonStyle}"
+                        Padding="14,12"
+                        Margin="0,0,0,8">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="20" Visibility="{Binding HasNoSearchResults, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+              <TextBlock Text="No matching settings" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+              <TextBlock Text="Try searching for hover, delay, motion, calendar, or version." FontSize="12" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,0" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- GENERAL SECTION -->
+        <StackPanel DataContext="{Binding General}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsGeneralSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="General" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+          <TextBlock Text="Control notch interaction timing, accessibility, and local calendar preferences." FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,20" />
+
+          <!-- Inline error banner -->
+          <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasSaveError, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding SaveError}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Group: Interaction -->
+          <TextBlock Text="Interaction" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+              <!-- Hover to expand -->
+              <DockPanel Margin="16,14,16,14">
+                <ToggleButton DockPanel.Dock="Right"
+                              Style="{StaticResource SettingsToggleStyle}"
+                              IsChecked="{Binding HoverToExpand}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="Hover to expand" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Hover to expand" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Automatically expand the notch when your pointer rests on it." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+
+              <!-- Hover delay -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding HoverDelayText}"
+                             Width="52"
+                             TextAlignment="Right"
+                             Typography.NumeralAlignment="Tabular"
+                             FontSize="12"
+                             Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                             Margin="0,0,10,0"
+                             VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}"
+                          Minimum="0"
+                          Maximum="1000"
+                          TickFrequency="25"
+                          IsSnapToTickEnabled="True"
+                          Value="{Binding HoverDelayMs}"
+                          AutomationProperties.Name="Hover expansion delay in milliseconds" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Hover delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Wait time before expanding (0–1000 ms)." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+
+              <!-- Collapse delay -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding CollapseDelayText}"
+                             Width="52"
+                             TextAlignment="Right"
+                             Typography.NumeralAlignment="Tabular"
+                             FontSize="12"
+                             Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                             Margin="0,0,10,0"
+                             VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}"
+                          Minimum="100"
+                          Maximum="3000"
+                          TickFrequency="50"
+                          IsSnapToTickEnabled="True"
+                          Value="{Binding CollapseDelayMs}"
+                          AutomationProperties.Name="Automatic collapse delay in milliseconds" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Collapse delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Wait time after pointer exit (100–3000 ms)." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+
+              <!-- Respect reduced motion -->
+              <DockPanel Margin="16,14,16,14">
+                <ToggleButton DockPanel.Dock="Right"
+                              Style="{StaticResource SettingsToggleStyle}"
+                              IsChecked="{Binding RespectReducedMotion}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="Respect reduced motion" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Respect reduced motion" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Follow Windows animation settings to minimize non-essential motion." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Group: Calendar -->
+          <TextBlock Text="Calendar" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <RadioButton Content="System" GroupName="FirstDay" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsFirstDaySystem}" AutomationProperties.Name="System default first day of week" />
+                  <RadioButton Content="Monday" GroupName="FirstDay" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsFirstDayMonday}" AutomationProperties.Name="Monday first day of week" />
+                  <RadioButton Content="Sunday" GroupName="FirstDay" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsFirstDaySunday}" AutomationProperties.Name="Sunday first day of week" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="First day of week" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Synchronized with the Calendar widget." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+
+              <DockPanel Margin="16,14,16,14">
+                <ToggleButton DockPanel.Dock="Right"
+                              Style="{StaticResource SettingsToggleStyle}"
+                              IsChecked="{Binding CalendarShowWeekNumbers}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="Show ISO week numbers" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Show ISO week numbers" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="Display week numbers along the left edge of the calendar grid." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Text="Changes are saved locally to %LOCALAPPDATA%\Moxi\settings.json. No cloud sync."
+                     FontSize="11"
+                     Foreground="{DynamicResource SettingsMutedTextBrush}"
+                     Margin="2,2,0,0" />
+        </StackPanel>
+
+        <!-- ABOUT SECTION -->
+        <StackPanel DataContext="{Binding About}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsAboutSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="About" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+          <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,20" />
+
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="20">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,14,0">
+                  <Ellipse Width="16" Height="16" Fill="{DynamicResource MoxiAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="{Binding ProductName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="{Binding Tagline}" FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+                </StackPanel>
+              </StackPanel>
+
+              <TextBlock Text="{Binding Description}" FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+              <StackPanel Orientation="Horizontal">
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
+                  <TextBlock Text="{Binding VersionText, StringFormat='Version {0}'}" FontSize="11.5" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                </Border>
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
+                  <TextBlock Text="{Binding DevelopmentStatus}" FontSize="11.5" Foreground="{DynamicResource MoxiAccentBrush}" />
+                </Border>
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3">
+                  <TextBlock Text="{Binding LicenseText}" FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+                </Border>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Text="Resources" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16">
+            <WrapPanel>
+              <Button Content="GitHub repository" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.RepositoryUrl}" Margin="0,0,8,8" />
+              <Button Content="Documentation" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.DocsUrl}" Margin="0,0,8,8" />
+              <Button Content="Changelog" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.ChangelogUrl}" Margin="0,0,8,8" />
+              <Button Content="Report an issue" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.IssuesUrl}" Margin="0,0,8,8" />
+              <Button Content="MIT License" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.LicenseUrl}" Margin="0,0,8,8" />
+              <Button Content="Third-party notices" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.NoticesUrl}" Margin="0,0,8,8" />
+            </WrapPanel>
+          </Border>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>

@@ -5,8 +5,18 @@ namespace Moxi.Core.Configuration;
 /// </summary>
 public sealed record MoxiSettings
 {
+    public const int CurrentSchemaVersion = 1;
     public const string DefaultTheme = "System";
     public const string DefaultMonitorMode = "Primary";
+    public const int DefaultHoverDelayMs = 100;
+    public const int MinHoverDelayMs = 0;
+    public const int MaxHoverDelayMs = 1000;
+    public const int DefaultCollapseDelayMs = 350;
+    public const int MinCollapseDelayMs = 100;
+    public const int MaxCollapseDelayMs = 3000;
+
+    /// <summary>Gets the persisted configuration schema version.</summary>
+    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
 
     /// <summary>Gets the preferred UI theme (System, Dark, or Light).</summary>
     public string Theme { get; init; } = DefaultTheme;
@@ -19,6 +29,12 @@ public sealed record MoxiSettings
 
     /// <summary>Gets a value indicating whether hovering over the notch expands it.</summary>
     public bool HoverToExpand { get; init; } = true;
+
+    /// <summary>Gets the hover expansion intent delay in milliseconds (0–1000).</summary>
+    public int HoverDelayMs { get; init; } = DefaultHoverDelayMs;
+
+    /// <summary>Gets the automatic collapse delay in milliseconds after pointer exit (100–3000).</summary>
+    public int CollapseDelayMs { get; init; } = DefaultCollapseDelayMs;
 
     /// <summary>Gets a value indicating whether Moxi starts with Windows.</summary>
     public bool LaunchAtStartup { get; init; }

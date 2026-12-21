@@ -22,6 +22,8 @@ public sealed class TrayIconService : IDisposable
 
     public event EventHandler? ToggleHoverRequested;
 
+    public event EventHandler? SettingsRequested;
+
     public event EventHandler? AboutRequested;
 
     public event EventHandler? ExitRequested;
@@ -46,6 +48,9 @@ public sealed class TrayIconService : IDisposable
         _toggleHoverItem = new ToolStripMenuItem();
         _toggleHoverItem.Click += (_, _) => ToggleHoverRequested?.Invoke(this, EventArgs.Empty);
 
+        var settingsItem = new ToolStripMenuItem("Settings…");
+        settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+
         var aboutItem = new ToolStripMenuItem("About Moxi");
         aboutItem.Click += (_, _) => AboutRequested?.Invoke(this, EventArgs.Empty);
 
@@ -58,6 +63,7 @@ public sealed class TrayIconService : IDisposable
             _togglePinItem,
             _toggleHoverItem,
             new ToolStripSeparator(),
+            settingsItem,
             aboutItem,
             exitItem,
         ]);

@@ -18,6 +18,7 @@ In its current Pre-Alpha foundation state, Moxi:
 - Provides a **local Focus Timer** storing preferences, daily/total session counts, and recovery deadlines separately at `%LOCALAPPDATA%\Moxi\timer.json` with atomic writes and corruption backup preservation. No cloud sync, analytics, or network requests.
 - Provides an **offline monthly Calendar** using only local system date and regional formatting preferences. No calendars, accounts, or events are accessed or synced; only `CalendarFirstDayOfWeek` and `CalendarShowWeekNumbers` are stored in `settings.json`.
 - Provides a **local System Monitor** displaying live CPU, physical memory, network throughput, disk activity, and battery/power readings solely in memory while the widget is visible. Requires no administrator privileges, collects no IP/MAC addresses, SSIDs, traffic payloads, process names, window titles, or serial numbers, transmits nothing externally, and persists zero resource history.
+- Provides a **local Settings window** managing only `%LOCALAPPDATA%\Moxi\settings.json`. Settings search runs strictly in memory (zero history persisted, zero queries sent externally). External links on the About page open only when clicked by the user.
 
 ## Intended Data Handling for Planned Features
 

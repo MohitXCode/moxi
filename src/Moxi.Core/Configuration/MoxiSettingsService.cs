@@ -2,7 +2,8 @@ namespace Moxi.Core.Configuration;
 
 /// <summary>
 /// Serializes settings reads and updates around a single authoritative <see cref="MoxiSettings"/> snapshot.
-/// Prevents concurrent widget updates from overwriting unrelated preferences.
+/// Prevents concurrent widget updates from overwriting unrelated preferences, skips no-op writes,
+/// and raises <see cref="SettingsChanged"/> outside the lock to prevent reentrancy deadlocks.
 /// </summary>
 public sealed class MoxiSettingsService : IDisposable
 {
@@ -33,24 +34,26 @@ public sealed class MoxiSettingsService : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        MoxiSettings loaded;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+            loaded = SettingsValidator.Normalize(await _store.LoadAsync(cancellationToken).ConfigureAwait(false));
             Volatile.Write(ref _current, loaded);
             _loaded = true;
-            SettingsChanged?.Invoke(this, loaded);
-            return loaded;
         }
         finally
         {
             _gate.Release();
         }
+
+        SettingsChanged?.Invoke(this, loaded);
+        return loaded;
     }
 
     /// <summary>
     /// Applies <paramref name="updater"/> to the latest authoritative settings snapshot and persists atomically.
-    /// The in-memory snapshot is updated and broadcast only after persistence succeeds.
+    /// Skips persistence when values are unchanged. Broadcasts outside the lock only after persistence succeeds.
     /// </summary>
     public async Task<MoxiSettings> UpdateAsync(
         Func<MoxiSettings, MoxiSettings> updater,
@@ -59,26 +62,40 @@ public sealed class MoxiSettingsService : IDisposable
         ArgumentNullException.ThrowIfNull(updater);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        MoxiSettings updated;
+        var changed = false;
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!_loaded)
             {
-                var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+                var loaded = SettingsValidator.Normalize(await _store.LoadAsync(cancellationToken).ConfigureAwait(false));
                 Volatile.Write(ref _current, loaded);
                 _loaded = true;
             }
 
-            var updated = updater(_current);
+            updated = SettingsValidator.Normalize(updater(_current));
+            if (updated == _current)
+            {
+                return updated;
+            }
+
             await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _current, updated);
-            SettingsChanged?.Invoke(this, updated);
-            return updated;
+            changed = true;
         }
         finally
         {
             _gate.Release();
         }
+
+        if (changed)
+        {
+            SettingsChanged?.Invoke(this, updated);
+        }
+
+        return updated;
     }
 
     public void Dispose()

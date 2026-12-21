@@ -48,6 +48,10 @@
                     Header="Disable hover expansion"
                     Style="{StaticResource MoxiMenuItemStyle}"
                     Click="OnMenuToggleHoverClick" />
+          <MenuItem Header="Settings…"
+                    Style="{StaticResource MoxiMenuItemStyle}"
+                    Click="OnMenuSettingsClick" />
+          <Separator Background="{DynamicResource MoxiSubtleBorderBrush}" />
           <MenuItem Header="Hide Moxi"
                     Style="{StaticResource MoxiMenuItemStyle}"
                     Click="OnMenuHideClick" />
@@ -334,6 +338,8 @@
                         </DataTemplate>
                       </MenuItem.HeaderTemplate>
                     </MenuItem>
+                    <Separator Background="{DynamicResource MoxiSubtleBorderBrush}" />
+                    <MenuItem Header="Settings…" Style="{StaticResource MoxiMenuItemStyle}" Click="OnMenuSettingsClick" />
                   </ContextMenu>
                 </Button.ContextMenu>
               </Button>

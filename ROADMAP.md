@@ -42,7 +42,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Configurable widget ordering and visibility
 - [ ] Startup launch preference (opt-in)
 - [ ] Customizable keyboard shortcuts
-- [ ] Settings UI backed by `JsonSettingsStore`
+- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A: standalone `SettingsWindow`, `General`, `About`, local search, schema migration & validation)
 
 ## 5. Performance and Accessibility
 

@@ -4,7 +4,8 @@ namespace Moxi.Core.Configuration;
 
 /// <summary>
 /// File-backed JSON implementation of <see cref="ISettingsStore"/>.
-/// Writes atomically via a temporary file so interrupted saves do not corrupt settings.
+/// Writes atomically via a temporary file, migrates legacy schemas, refuses to overwrite
+/// unsupported future versions, and backs up corrupted files before recovering.
 /// </summary>
 public sealed class JsonSettingsStore : ISettingsStore
 {
@@ -29,19 +30,23 @@ public sealed class JsonSettingsStore : ISettingsStore
             return new MoxiSettings();
         }
 
-        await using var stream = File.OpenRead(_filePath);
-        var settings = await JsonSerializer.DeserializeAsync<MoxiSettings>(
-            stream,
-            SerializerOptions,
-            cancellationToken);
-
-        return settings ?? new MoxiSettings();
+        var json = await File.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return SettingsMigration.DeserializeAndMigrate(json);
+        }
+        catch (JsonException)
+        {
+            BackupCorruptFile();
+            return new MoxiSettings();
+        }
     }
 
     public async Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        var normalized = SettingsValidator.Normalize(settings);
         var directory = Path.GetDirectoryName(_filePath);
         if (!string.IsNullOrEmpty(directory))
         {
@@ -53,7 +58,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, settings, SerializerOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, normalized, SerializerOptions, cancellationToken).ConfigureAwait(false);
             }
 
             File.Move(tempPath, _filePath, overwrite: true);
@@ -64,6 +69,20 @@ public sealed class JsonSettingsStore : ISettingsStore
             {
                 File.Delete(tempPath);
             }
+        }
+    }
+
+    private void BackupCorruptFile()
+    {
+        try
+        {
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            var backupPath = $"{_filePath}.{stamp}.corrupt.bak";
+            File.Copy(_filePath, backupPath, overwrite: false);
+        }
+        catch (IOException)
+        {
+            // Best-effort backup; caller still recovers to defaults.
         }
     }
 }
