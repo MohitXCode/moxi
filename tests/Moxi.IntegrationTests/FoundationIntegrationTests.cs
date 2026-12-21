@@ -4,6 +4,7 @@ using Moxi.Core.Widgets;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
+using Moxi.Widgets.Shelf;
 using Xunit;
 
 namespace Moxi.IntegrationTests;
@@ -57,14 +58,21 @@ public sealed class FoundationIntegrationTests : IDisposable
     [Fact]
     public void WidgetRegistry_RegistersBuiltInWidgetsInOrder()
     {
-        var registry = new WidgetRegistry([new ClockWidgetDescriptor(), new MediaWidgetDescriptor(), new ClipboardWidgetDescriptor()]);
+        var registry = new WidgetRegistry(
+        [
+            new ClockWidgetDescriptor(),
+            new MediaWidgetDescriptor(),
+            new ClipboardWidgetDescriptor(),
+            new ShelfWidgetDescriptor(),
+        ]);
 
         var all = registry.GetAll();
 
-        Assert.Equal(3, all.Count);
+        Assert.Equal(4, all.Count);
         Assert.Equal(MediaWidgetDescriptor.WidgetId, all[0].Id);
         Assert.Equal(ClockWidgetDescriptor.WidgetId, all[1].Id);
         Assert.Equal(ClipboardWidgetDescriptor.WidgetId, all[2].Id);
+        Assert.Equal(ShelfWidgetDescriptor.WidgetId, all[3].Id);
     }
 
     public void Dispose()

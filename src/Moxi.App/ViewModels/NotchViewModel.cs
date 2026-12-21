@@ -14,6 +14,7 @@ public enum NotchTab
     Home,
     Media,
     Clipboard,
+    Shelf,
 }
 
 /// <summary>
@@ -53,13 +54,15 @@ public sealed partial class NotchViewModel : ObservableObject
         IPlatformWindowService windowService,
         ISettingsStore settingsStore,
         MediaViewModel mediaViewModel,
-        ClipboardViewModel clipboardViewModel)
+        ClipboardViewModel clipboardViewModel,
+        ShelfViewModel shelfViewModel)
     {
         StateMachine = stateMachine;
         _windowService = windowService;
         _settingsStore = settingsStore;
         Media = mediaViewModel;
         Clipboard = clipboardViewModel;
+        Shelf = shelfViewModel;
 
         StateMachine.StateChanged += (_, state) =>
         {
@@ -75,6 +78,8 @@ public sealed partial class NotchViewModel : ObservableObject
     public MediaViewModel Media { get; }
 
     public ClipboardViewModel Clipboard { get; }
+
+    public ShelfViewModel Shelf { get; }
 
     public bool ReduceMotion => _windowService.ShouldReduceMotion();
 
