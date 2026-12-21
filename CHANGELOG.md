@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Local Pomodoro **Focus Timer** widget (`FocusTimerEngine`, `FocusTimerOptions`, `FocusSessionStats`, `FocusTimerSnapshot`, `IFocusTimerStore`, `WindowsFocusTimerStore`, `TimerNotificationService`, `TimerWidgetDescriptor`, `TimerViewModel`, `TimerControl`). Uses injectable `TimeProvider` monotonic elapsed time plus persisted UTC deadlines (`%LOCALAPPDATA%\Moxi\timer.json`, atomic writes + corruption backup), supports Start/Pause/Resume/Reset/Skip, presets (`15m`/`25m`/`45m`/`60m`/`Custom`), 4-session long-break cycle, optional tray balloon notifications & `SystemSounds.Asterisk` completion sound, independent auto-start flags (default off), local daily/total stats with reset confirmation, separate completion timer for hidden/tray accuracy, collapsed timer pill & combined media+timer pill, and scoped shortcuts (`Space`, `R`, `S`, `Esc`).
+- `Focus` widget tab in the expanded notch navigation (`Home`, `Media`, `Clipboard`, `Shelf`, `Notes`, `Focus`).
+- Isolated `#if DEBUG` `PreviewFocusTimerStore` using strictly synthetic scenarios.
+- Unit and integration tests for `FocusTimerEngine`, `WindowsFocusTimerStore`, and `TimerViewModel` (125 total passing tests).
 - Local-first, **DPAPI-encrypted** Quick Notes widget (`Note`, `NoteOptions`, `NoteBook`, `INoteStore`, `NoteSearchService`, `DpapiNoteProtector`, `WindowsNoteStore`, `NotesWidgetDescriptor`, `NotesViewModel`, `NotesControl`). Supports creating, editing, searching, pinning, copying (via `IClipboardService.TrySetText` to suppress self-capture loops), deleting with confirmation and undo, relative timestamps, keyboard shortcuts (`Ctrl+N`, `Ctrl+S`, `Ctrl+F`, `Esc`), limits of 100 notes / 20,000 characters without silent truncation, 500 ms debounced autosave with flush on switch/collapse/exit, atomic temp-file writes, and corrupted-storage backup preservation (never silently overwrites).
 - `Notes` widget tab in the expanded notch navigation (`Home`, `Media`, `Clipboard`, `Shelf`, `Notes`).
 - Isolated `#if DEBUG` `PreviewNoteStore` using strictly synthetic note scenarios.

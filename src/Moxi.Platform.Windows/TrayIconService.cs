@@ -98,6 +98,26 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Shows a non-blocking native tray balloon notification without stealing focus.
+    /// </summary>
+    public void ShowNotification(string title, string message)
+    {
+        if (_disposed || _notifyIcon is null || !_notifyIcon.Visible)
+        {
+            return;
+        }
+
+        try
+        {
+            _notifyIcon.ShowBalloonTip(5000, title, message, ToolTipIcon.Info);
+        }
+        catch (InvalidOperationException)
+        {
+            // Tray notification unavailable; ignore gracefully.
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)

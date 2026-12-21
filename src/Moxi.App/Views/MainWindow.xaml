@@ -81,6 +81,24 @@
                    VerticalAlignment="Center" />
       </StackPanel>
 
+      <!-- Active timer-only pill (shown when timer is running/paused and no media is active) -->
+      <StackPanel x:Name="CollapsedTimerContent"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Visibility="Collapsed"
+                  DataContext="{Binding Timer}">
+        <Ellipse Width="6"
+                 Height="6"
+                 Margin="0,0,7,0"
+                 VerticalAlignment="Center"
+                 Fill="{Binding AccentBrush}" />
+        <TextBlock Text="{Binding CollapsedTimeText}"
+                   Style="{StaticResource MoxiClockCompactStyle}"
+                   Typography.NumeralAlignment="Tabular"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+
       <!-- Active media pill: rounded art left + subtle 3-bar playback indicator right -->
       <DockPanel x:Name="CollapsedMediaContent"
                  Margin="14,0"
@@ -132,6 +150,23 @@
               <ScaleTransform x:Name="Bar3Scale" ScaleY="0.58" />
             </Rectangle.RenderTransform>
           </Rectangle>
+        </StackPanel>
+
+        <!-- Combined media + timer countdown chip -->
+        <StackPanel x:Name="CollapsedMediaTimerChip"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    DataContext="{Binding DataContext.Timer, RelativeSource={RelativeSource AncestorType=Window}}">
+          <Ellipse Width="5" Height="5" Margin="0,0,5,0" Fill="{Binding AccentBrush}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding CollapsedTimeText}"
+                     FontFamily="{StaticResource MoxiFontFamily}"
+                     FontSize="12"
+                     FontWeight="SemiBold"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                     VerticalAlignment="Center" />
         </StackPanel>
       </DockPanel>
     </Grid>
@@ -271,17 +306,31 @@
               </Button>
               <Button x:Name="NavNotesButton"
                       Style="{StaticResource MoxiIconButtonStyle}"
-                      Width="26"
-                      Height="26"
-                      Margin="0,0,6,0"
+                      Width="24"
+                      Height="24"
+                      Margin="0,0,2,0"
                       Click="OnNavNotesClick"
                       ToolTip="Quick Notes"
                       AutomationProperties.Name="Quick Notes widget">
-                <Path Width="12"
-                      Height="12"
+                <Path Width="11"
+                      Height="11"
                       Stretch="Uniform"
                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z" />
+              </Button>
+              <Button x:Name="NavTimerButton"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="24"
+                      Height="24"
+                      Margin="0,0,5,0"
+                      Click="OnNavTimerClick"
+                      ToolTip="Focus Timer"
+                      AutomationProperties.Name="Focus Timer widget">
+                <Path Width="11"
+                      Height="11"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M12,20A7,7 0 0,1 5,13A7,7 0 0,1 12,6A7,7 0 0,1 19,13A7,7 0 0,1 12,20M19.03,7.39L20.45,5.97C20,5.46 19.55,5 19.04,4.56L17.62,6C16.07,4.74 14.12,4 12,4A9,9 0 0,0 3,13A9,9 0 0,0 12,22C17,22 21,17.97 21,13C21,10.88 20.26,8.93 19.03,7.39M11,14H13V8H11M15,1H9V3H15V1Z" />
               </Button>
 
               <Button x:Name="PinButton"
@@ -366,6 +415,13 @@
                                  Margin="0,6,0,0"
                                  Visibility="Collapsed"
                                  DataContext="{Binding Notes}" />
+
+          <!-- Local Pomodoro Focus Timer content (Timer tab) -->
+          <controls:TimerControl x:Name="TimerPanel"
+                                 Grid.Row="1"
+                                 Margin="0,4,0,0"
+                                 Visibility="Collapsed"
+                                 DataContext="{Binding Timer}" />
         </Grid>
       </Grid>
     </Grid>
