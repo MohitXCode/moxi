@@ -37,7 +37,8 @@ public sealed class WindowsShellFileService : IShellFileService
             return null;
         }
 
-        if (FileShelf.IsUncOrDevicePath(normalized) || IsNetworkDrive(normalized))
+        var driveStatus = ClassifyDrive(normalized);
+        if (driveStatus != DriveClassification.Local)
         {
             return new ShellPathMetadata(
                 normalized,
@@ -45,7 +46,9 @@ public sealed class WindowsShellFileService : IShellFileService
                 Path.GetExtension(normalized),
                 IsDirectory: false,
                 SizeBytes: null,
-                Status: ShelfItemStatus.UnsupportedLocation);
+                Status: driveStatus == DriveClassification.Network
+                    ? ShelfItemStatus.UnsupportedLocation
+                    : ShelfItemStatus.Unavailable);
         }
 
         try
@@ -95,7 +98,7 @@ public sealed class WindowsShellFileService : IShellFileService
 
     public bool RevealInExplorer(string fullPath)
     {
-        if (string.IsNullOrWhiteSpace(fullPath) || FileShelf.IsUncOrDevicePath(fullPath) || IsNetworkDrive(fullPath))
+        if (string.IsNullOrWhiteSpace(fullPath) || FileShelf.IsUncOrDevicePath(fullPath))
         {
             return false;
         }
@@ -103,6 +106,11 @@ public sealed class WindowsShellFileService : IShellFileService
         try
         {
             var normalized = Path.GetFullPath(fullPath);
+            if (FileShelf.IsUncOrDevicePath(normalized) || ClassifyDrive(normalized) != DriveClassification.Local)
+            {
+                return false;
+            }
+
             if (!File.Exists(normalized) && !Directory.Exists(normalized))
             {
                 return false;
@@ -122,21 +130,41 @@ public sealed class WindowsShellFileService : IShellFileService
         }
     }
 
-    private static bool IsNetworkDrive(string fullPath)
+    private enum DriveClassification
+    {
+        Local,
+        Network,
+        Unknown,
+    }
+
+    /// <summary>
+    /// Conservatively classifies the drive root before any file existence or attribute checks.
+    /// Returns <see cref="DriveClassification.Unknown"/> on disconnected/unready drives or errors
+    /// so we avoid touching them unexpectedly.
+    /// </summary>
+    private static DriveClassification ClassifyDrive(string fullPath)
     {
         try
         {
             var root = Path.GetPathRoot(fullPath);
             if (string.IsNullOrEmpty(root))
             {
-                return false;
+                return DriveClassification.Unknown;
             }
 
-            return new DriveInfo(root).DriveType == DriveType.Network;
+            var drive = new DriveInfo(root);
+            return drive.DriveType switch
+            {
+                DriveType.Network => DriveClassification.Network,
+                DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram => drive.IsReady
+                    ? DriveClassification.Local
+                    : DriveClassification.Unknown,
+                _ => DriveClassification.Unknown,
+            };
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
-            return false;
+            return DriveClassification.Unknown;
         }
     }
 

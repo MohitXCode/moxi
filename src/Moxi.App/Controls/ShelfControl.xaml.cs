@@ -29,7 +29,7 @@ public partial class ShelfControl : UserControl
         e.Handled = true;
     }
 
-    private void OnAddFilesClick(object sender, RoutedEventArgs e)
+    private async void OnAddFilesClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (DataContext is not ShelfViewModel vm)
@@ -46,7 +46,7 @@ public partial class ShelfControl : UserControl
 
         if (dialog.ShowDialog() == true && dialog.FileNames.Length > 0)
         {
-            vm.AddPaths(dialog.FileNames);
+            await vm.AddPathsAsync(dialog.FileNames);
         }
     }
 

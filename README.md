@@ -37,7 +37,7 @@ Core priorities:
 - **Temporary File Shelf (memory-only):** Drag up to 12 local files or folders onto the notch (or pick via `Add files…`) and drag them back out with `DragDropEffects.Copy` only. Originals are never copied, moved, modified, deleted, read, or uploaded; UNC/device/network paths are rejected; cached shell file-type icons are used safely; cleared on exit.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (78 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (89 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 

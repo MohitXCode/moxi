@@ -10,6 +10,7 @@ using Moxi.Core.Clipboard;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
+using Moxi.Core.Shelf;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 
@@ -48,9 +49,7 @@ public partial class MainWindow : Window
     private static readonly SineEase BarEase = CreateFrozenSineEase();
     private bool _barsAnimating;
     private bool _isSystemSuspended;
-    private bool _isFileDragOver;
-    private bool _expandedByFileDrag;
-    private NotchTab _previousTabBeforeDrag = NotchTab.Home;
+    private readonly FileDragSession<NotchTab> _dragSession = new();
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -183,6 +182,7 @@ public partial class MainWindow : Window
         _displayPowerMonitor.Dispose();
         _viewModel.Clipboard.Dispose();
         _clipboardService.Dispose();
+        _viewModel.Shelf.Dispose();
         _viewModel.Media.Dispose();
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
@@ -244,6 +244,13 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
+            if (_dragSession.IsActive)
+            {
+                ClearFileDragState(restoreTab: true);
+                e.Handled = true;
+                return;
+            }
+
             _viewModel.StateMachine.HandleEscape();
             OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
             e.Handled = true;
@@ -269,7 +276,7 @@ public partial class MainWindow : Window
             && !MediaPlayer.IsSeeking
             && !ClipboardPanel.IsInteracting
             && !ShelfPanel.IsDraggingOut
-            && !_isFileDragOver
+            && !_dragSession.IsActive
             && !_viewModel.Shelf.IsConfirmingClear
             && !_viewModel.StateMachine.IsPinned)
         {
@@ -281,6 +288,8 @@ public partial class MainWindow : Window
     {
         if (!IsEligibleFileDrop(e))
         {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
             return;
         }
 
@@ -288,14 +297,11 @@ public partial class MainWindow : Window
         _mouseLeaveTimer.Stop();
         _hoverIntentTimer.Stop();
 
-        if (!_isFileDragOver)
+        if (_dragSession.Begin(_viewModel.ActiveTab, _viewModel.StateMachine.IsExpandedOrExpanding))
         {
-            _isFileDragOver = true;
-            _previousTabBeforeDrag = _viewModel.ActiveTab;
-            _expandedByFileDrag = !_viewModel.StateMachine.IsExpandedOrExpanding;
             _viewModel.ActiveTab = NotchTab.Shelf;
             _viewModel.Shelf.IsDropTargetActive = true;
-            if (_expandedByFileDrag)
+            if (_dragSession.ExpandedByDrag)
             {
                 _viewModel.StateMachine.RequestExpand();
             }
@@ -321,7 +327,7 @@ public partial class MainWindow : Window
 
     private void OnFileDragLeave(object sender, DragEventArgs e)
     {
-        if (_isFileDragOver)
+        if (_dragSession.IsActive)
         {
             _dragLeaveTimer.Stop();
             _dragLeaveTimer.Start();
@@ -331,49 +337,74 @@ public partial class MainWindow : Window
     private void OnDragLeaveTick(object? sender, EventArgs e)
     {
         _dragLeaveTimer.Stop();
-        if (!_isFileDragOver)
+        if (_dragSession.IsActive)
         {
-            return;
+            ClearFileDragState(restoreTab: true);
         }
-
-        ClearFileDragState(restoreCollapse: _expandedByFileDrag && !_viewModel.StateMachine.IsPinned);
     }
 
-    private void OnFileDrop(object sender, DragEventArgs e)
+    private async void OnFileDrop(object sender, DragEventArgs e)
     {
         _dragLeaveTimer.Stop();
         if (!IsEligibleFileDrop(e))
         {
-            ClearFileDragState(restoreCollapse: false);
+            ClearFileDragState(restoreTab: true);
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
             return;
         }
 
         var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-        ClearFileDragState(restoreCollapse: false);
-        _expandedByFileDrag = false;
-
-        if (paths is { Length: > 0 })
+        if (paths is null || paths.Length == 0)
         {
-            _viewModel.ActiveTab = NotchTab.Shelf;
-            _viewModel.Shelf.AddPaths(paths);
+            ClearFileDragState(restoreTab: true);
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
         }
 
-        e.Effects = DragDropEffects.Copy;
+        var mayAccept = FileDragPolicy.HasPotentiallyEligiblePath(
+            paths,
+            _viewModel.Shelf.Count,
+            _viewModel.Shelf.MaxItems,
+            _viewModel.Shelf.GetNormalizedPathSet());
+
+        // Set DragDropEffects synchronously before awaiting async metadata inspection.
+        e.Effects = mayAccept ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
+
+        _dragSession.CompleteDrop();
+        _viewModel.Shelf.IsDropTargetActive = false;
+        _viewModel.ActiveTab = NotchTab.Shelf;
+
+        await _viewModel.Shelf.AddPathsAsync(paths);
     }
 
     private bool IsEligibleFileDrop(DragEventArgs e) =>
-        !ShelfPanel.IsDraggingOut && e.Data.GetDataPresent(DataFormats.FileDrop);
+        FileDragPolicy.IsEligibleDrop(
+            isSelfDrag: ShelfPanel.IsDraggingOut,
+            hasFileDropData: e.Data.GetDataPresent(DataFormats.FileDrop),
+            allowsCopy: e.AllowedEffects.HasFlag(DragDropEffects.Copy));
 
-    private void ClearFileDragState(bool restoreCollapse)
+    private void ClearFileDragState(bool restoreTab)
     {
-        _isFileDragOver = false;
+        _dragLeaveTimer.Stop();
         _viewModel.Shelf.IsDropTargetActive = false;
 
-        if (restoreCollapse)
+        if (!restoreTab)
         {
-            _expandedByFileDrag = false;
-            _viewModel.ActiveTab = _previousTabBeforeDrag;
+            _dragSession.CompleteDrop();
+            return;
+        }
+
+        var (shouldRestoreTab, previousTab, shouldCollapse) = _dragSession.Cancel(_viewModel.StateMachine.IsPinned);
+        if (shouldRestoreTab)
+        {
+            _viewModel.ActiveTab = previousTab;
+        }
+
+        if (shouldCollapse)
+        {
             _viewModel.StateMachine.RequestCollapse();
         }
     }
@@ -499,8 +530,8 @@ public partial class MainWindow : Window
     private void OnNavShelfClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _viewModel.Shelf.RefreshStatuses();
         _viewModel.ActiveTab = NotchTab.Shelf;
+        _ = _viewModel.Shelf.RefreshStatusesAsync();
     }
 
     private void SyncMediaPresentation()

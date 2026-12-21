@@ -129,6 +129,56 @@ public sealed class ShelfViewModelTests : IDisposable
         Assert.Equal([@"C:\Preview\ok.pdf"], service.RevealedPaths);
     }
 
+    [Fact]
+    public async Task GetDragPaths_RevalidatesMovedOrDeletedFilesBeforeOutgoingDrag()
+    {
+        var fileA = Path.Combine(_tempDirectory, "keep.txt");
+        var fileB = Path.Combine(_tempDirectory, "move-me.txt");
+        File.WriteAllText(fileA, "keep");
+        File.WriteAllText(fileB, "move");
+
+        var shellService = new Moxi.Platform.Windows.Shelf.WindowsShellFileService();
+        using var vm = new ShelfViewModel(new FileShelf(), shellService);
+        var addResult = await vm.AddPathsAsync([fileA, fileB, _tempDirectory]);
+        Assert.Equal(3, addResult.AddedCount);
+
+        // Move one synthetic file after adding it to the shelf.
+        var movedPath = Path.Combine(_tempDirectory, "moved.txt");
+        File.Move(fileB, movedPath);
+
+        vm.SelectAll();
+        var dragPaths = vm.GetDragPaths(vm.Items[0]);
+
+        Assert.Equal(2, dragPaths.Length);
+        Assert.Contains(fileA, dragPaths);
+        Assert.Contains(_tempDirectory, dragPaths);
+        Assert.DoesNotContain(fileB, dragPaths);
+        Assert.Equal(ShelfItemStatus.Unavailable, vm.Items.First(i => i.FullPath == fileB).Item.Status);
+        Assert.True(File.Exists(fileA));
+        Assert.True(File.Exists(movedPath));
+    }
+
+    [Fact]
+    public async Task AddPathsAsync_EnforcesTwelveItemCap_WithRealSyntheticTempFiles()
+    {
+        var paths = new List<string>(14);
+        for (var i = 1; i <= 14; i++)
+        {
+            var path = Path.Combine(_tempDirectory, $"sample_{i:00}.txt");
+            File.WriteAllText(path, $"payload-{i}");
+            paths.Add(path);
+        }
+
+        var shellService = new Moxi.Platform.Windows.Shelf.WindowsShellFileService();
+        using var vm = new ShelfViewModel(new FileShelf(), shellService);
+        var result = await vm.AddPathsAsync(paths);
+
+        Assert.Equal(12, result.AddedCount);
+        Assert.Equal(2, result.CapacitySkippedCount);
+        Assert.Equal("12/12", vm.CapacityText);
+        Assert.All(paths, p => Assert.True(File.Exists(p)));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))

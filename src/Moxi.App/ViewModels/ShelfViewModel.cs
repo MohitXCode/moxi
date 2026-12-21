@@ -49,12 +49,13 @@ public sealed partial class ShelfItemViewModel : ObservableObject
 /// <summary>
 /// View model driving Moxi's temporary, memory-only File Shelf widget.
 /// </summary>
-public sealed partial class ShelfViewModel : ObservableObject
+public sealed partial class ShelfViewModel : ObservableObject, IDisposable
 {
     private readonly FileShelf _shelf;
     private readonly IShellFileService _shellFileService;
     private readonly Func<string, bool, ImageSource?> _iconLookup;
     private int _selectionAnchorIndex = -1;
+    private CancellationTokenSource? _refreshCts;
 
     [ObservableProperty]
     private bool _isEmpty = true;
@@ -95,11 +96,32 @@ public sealed partial class ShelfViewModel : ObservableObject
 
     public int MaxItems => _shelf.MaxItems;
 
+    public int Count => _shelf.Count;
+
+    public IReadOnlySet<string> GetNormalizedPathSet() => _shelf.GetNormalizedPathSet();
+
     public ShelfAddResult AddPaths(IEnumerable<string> paths)
     {
+        CancelPendingRefresh();
         var result = _shelf.AddRange(paths, _shellFileService, DateTimeOffset.UtcNow);
         Refresh();
+        ApplyAddFeedback(result);
+        return result;
+    }
 
+    public async Task<ShelfAddResult> AddPathsAsync(
+        IEnumerable<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        CancelPendingRefresh();
+        var result = await _shelf.AddRangeAsync(paths, _shellFileService, DateTimeOffset.UtcNow, cancellationToken: cancellationToken);
+        Refresh();
+        ApplyAddFeedback(result);
+        return result;
+    }
+
+    private void ApplyAddFeedback(ShelfAddResult result)
+    {
         if (result.AddedCount > 0 && result.CapacitySkippedCount > 0)
         {
             ShowFeedback($"Added {result.AddedCount} · Shelf full ({_shelf.Count}/{_shelf.MaxItems})");
@@ -124,8 +146,6 @@ public sealed partial class ShelfViewModel : ObservableObject
         {
             ShowFeedback("Unsupported location");
         }
-
-        return result;
     }
 
     public void Refresh()
@@ -153,8 +173,51 @@ public sealed partial class ShelfViewModel : ObservableObject
 
     public void RefreshStatuses()
     {
+        CancelPendingRefresh();
         _shelf.RefreshStatuses(_shellFileService);
         Refresh();
+    }
+
+    public async Task RefreshStatusesAsync(CancellationToken cancellationToken = default)
+    {
+        CancelPendingRefresh();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _refreshCts = linked;
+        var token = linked.Token;
+
+        try
+        {
+            await _shelf.RefreshStatusesAsync(_shellFileService, cancellationToken: token);
+            if (!token.IsCancellationRequested)
+            {
+                Refresh();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by a newer mutation or shutdown — ignore stale refresh.
+        }
+        finally
+        {
+            if (ReferenceEquals(_refreshCts, linked))
+            {
+                _refreshCts = null;
+            }
+        }
+    }
+
+    private void CancelPendingRefresh()
+    {
+        var cts = Interlocked.Exchange(ref _refreshCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+        }
+    }
+
+    public void Dispose()
+    {
+        CancelPendingRefresh();
     }
 
     public void SelectSingle(ShelfItemViewModel item)
@@ -214,15 +277,41 @@ public sealed partial class ShelfViewModel : ObservableObject
 
     public string[] GetDragPaths(ShelfItemViewModel primary)
     {
-        if (primary.IsSelected)
+        var candidates = primary.IsSelected
+            ? Items.Where(static i => i.IsSelected).ToArray()
+            : [primary];
+
+        var valid = new List<string>(candidates.Length);
+        var statusChanged = false;
+
+        foreach (var candidate in candidates)
         {
-            return Items
-                .Where(static i => i.IsSelected && i.IsAvailable)
-                .Select(static i => i.FullPath)
-                .ToArray();
+            if (!candidate.IsAvailable)
+            {
+                continue;
+            }
+
+            // Revalidate right before outgoing drag so moved/deleted files are not handed to external apps.
+            var meta = _shellFileService.InspectPath(candidate.FullPath);
+            if (meta is null || meta.Status != ShelfItemStatus.Available)
+            {
+                statusChanged = true;
+                continue;
+            }
+
+            valid.Add(meta.NormalizedPath);
         }
 
-        return primary.IsAvailable ? [primary.FullPath] : [];
+        if (statusChanged)
+        {
+            RefreshStatuses();
+            if (valid.Count == 0)
+            {
+                ShowFeedback("File unavailable");
+            }
+        }
+
+        return [.. valid];
     }
 
     [RelayCommand]
@@ -233,6 +322,7 @@ public sealed partial class ShelfViewModel : ObservableObject
             return;
         }
 
+        CancelPendingRefresh();
         _shelf.Remove(item.Id);
         Refresh();
     }
@@ -246,6 +336,7 @@ public sealed partial class ShelfViewModel : ObservableObject
             return;
         }
 
+        CancelPendingRefresh();
         _shelf.RemoveMany(ids);
         _selectionAnchorIndex = -1;
         ShowFeedback(ids.Length == 1 ? "Removed 1 reference" : $"Removed {ids.Length} references");
@@ -280,6 +371,7 @@ public sealed partial class ShelfViewModel : ObservableObject
     [RelayCommand]
     private void ConfirmClear()
     {
+        CancelPendingRefresh();
         _shelf.Clear();
         IsConfirmingClear = false;
         _selectionAnchorIndex = -1;
