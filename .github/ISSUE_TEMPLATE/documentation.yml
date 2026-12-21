@@ -1,0 +1,19 @@
+name: Documentation Improvement
+description: Suggest a fix, clarification, or addition to Moxi documentation.
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Page or file path
+      placeholder: "e.g., docs/development/setup.md"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What needs improvement?
+    validations:
+      required: true

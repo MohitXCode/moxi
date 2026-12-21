@@ -1,0 +1,65 @@
+name: Bug Report
+description: Report a reproducible bug or crash in Moxi.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. Before submitting, please search existing issues.
+
+        **Privacy warning:** Remove private clipboard content, personal file paths, usernames, tokens, or any other sensitive information before attaching logs or screenshots.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Moxi version
+      placeholder: "0.1.0-dev (or commit SHA)"
+    validations:
+      required: true
+
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      placeholder: "e.g., Windows 11 24H2 (Build 26100)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Launch Moxi
+        2. Click '...'
+        3. Observe '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant sanitized logs
+      description: Paste any relevant log output after removing sensitive data.
+      render: text
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Optional screenshots
+      description: Drag and drop screenshots if helpful (check for private content first).

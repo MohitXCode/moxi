@@ -1,0 +1,28 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Core palette -->
+  <Color x:Key="MoxiBackgroundColor">#050505</Color>
+  <Color x:Key="MoxiElevatedSurfaceColor">#141414</Color>
+  <Color x:Key="MoxiSecondarySurfaceColor">#1C1C1E</Color>
+  <Color x:Key="MoxiPrimaryTextColor">#F5F5F7</Color>
+  <Color x:Key="MoxiSecondaryTextColor">#A1A1AA</Color>
+  <Color x:Key="MoxiMutedTextColor">#8E8E93</Color>
+  <Color x:Key="MoxiAccentColor">#8B9CFF</Color>
+  <Color x:Key="MoxiAccentSubtleColor">#2E8B9CFF</Color>
+  <Color x:Key="MoxiSubtleBorderColor">#1FFFFFFF</Color>
+  <Color x:Key="MoxiHoverSurfaceColor">#1AFFFFFF</Color>
+  <Color x:Key="MoxiPressedSurfaceColor">#29FFFFFF</Color>
+
+  <!-- Brushes -->
+  <SolidColorBrush x:Key="MoxiBackgroundBrush" Color="{StaticResource MoxiBackgroundColor}" />
+  <SolidColorBrush x:Key="MoxiElevatedSurfaceBrush" Color="{StaticResource MoxiElevatedSurfaceColor}" />
+  <SolidColorBrush x:Key="MoxiSecondarySurfaceBrush" Color="{StaticResource MoxiSecondarySurfaceColor}" />
+  <SolidColorBrush x:Key="MoxiPrimaryTextBrush" Color="{StaticResource MoxiPrimaryTextColor}" />
+  <SolidColorBrush x:Key="MoxiSecondaryTextBrush" Color="{StaticResource MoxiSecondaryTextColor}" />
+  <SolidColorBrush x:Key="MoxiMutedTextBrush" Color="{StaticResource MoxiMutedTextColor}" />
+  <SolidColorBrush x:Key="MoxiAccentBrush" Color="{StaticResource MoxiAccentColor}" />
+  <SolidColorBrush x:Key="MoxiAccentSubtleBrush" Color="{StaticResource MoxiAccentSubtleColor}" />
+  <SolidColorBrush x:Key="MoxiSubtleBorderBrush" Color="{StaticResource MoxiSubtleBorderColor}" />
+  <SolidColorBrush x:Key="MoxiHoverSurfaceBrush" Color="{StaticResource MoxiHoverSurfaceColor}" />
+  <SolidColorBrush x:Key="MoxiPressedSurfaceBrush" Color="{StaticResource MoxiPressedSurfaceColor}" />
+</ResourceDictionary>

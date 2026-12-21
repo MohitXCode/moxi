@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to Moxi will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Isolated `#if DEBUG` media preview harness (`src/Moxi.App/Preview/PreviewMediaSessionService.cs`) supporting deterministic scenarios (`clock`, `playing`, `paused`, `missing-artwork`, `long-title`, `podcast`, `livestream`, `multi-session`, `unsupported`) with locally generated artwork; compiled out of Release builds.
+- Automated `MediaViewModel` integration tests (`tests/Moxi.IntegrationTests/MediaViewModelTests.cs`) using a fake `IMediaSessionService` (28 total passing tests).
+- Self-contained Windows x64 packaging option (`-SelfContained`) in `scripts/package.ps1`.
+- System-wide media playback integration via Windows GSMTC (`WindowsMediaSessionService`, `IMediaSessionService`, `MediaProgressCalculator`, `MediaWidgetDescriptor`).
+- Collapsed notch media pill with rounded album artwork and subtle 3-bar playback indicator (stops and dims when paused or when reduced motion is enabled).
+- Expanded `MediaPlayerControl` with rounded 68×68 artwork (music-note vector fallback), truncated title/artist metadata, artwork-derived accent color, drag-to-seek progress track, live/unknown-duration support, vector transport controls, and multi-session switcher.
+- Unit tests for `MediaProgressCalculator` and integration test coverage for `MediaWidgetDescriptor` (21 total passing tests).
+- Centralized WPF design system (`src/Moxi.App/Themes/`: `Colors.xaml`, `Typography.xaml`, `Spacing.xaml`, `Dimensions.xaml`, `Animations.xaml`, `Controls.xaml`).
+- Seamless top-edge notch vector geometry with symmetrical curved shoulders and rounded lower corners.
+- Deterministic `NotchStateMachine` (`Collapsed`, `Expanding`, `Expanded`, `Collapsing`, `Pinned`) with smooth reversal on rapid hover/click interactions.
+- Live minute-aligned clock and date display with pin toggle, `Esc` handling, and custom dark right-click context menu.
+- Win32 overlay integration (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, physical-pixel placement via `SetWindowPos`), Per-Monitor V2 DPI app manifest, and `DisplaySettingsChanged` / `PowerModes.Resume` handling.
+- Multi-monitor enumeration (`EnumDisplayMonitors`, `GetMonitorInfoW`, `GetDpiForMonitor`) and `NotchPlacementCalculator` supporting negative coordinates and mixed DPI scales.
+- Monochrome system tray icon (`TrayIconService`) with Show/Hide, Pin/Unpin, Enable/Disable hover expansion, About, and Exit actions.
+- Global keyboard shortcut (`Ctrl+Alt+Space`) via `GlobalHotkeyService` with graceful conflict handling.
+- Single-instance session guard (`SingleInstanceGuard`).
+- Unit tests for `NotchStateMachine` and `NotchPlacementCalculator` (15 total passing tests).
+- Initial repository foundation for Moxi (`0.1.0-dev`, Pre-Alpha).
+- Modular .NET 10 / WPF solution (`Moxi.Core`, `Moxi.Platform.Windows`, `Moxi.Widgets`, `Moxi.App`).
+- Minimal launchable notch shell with expand/collapse toggle, `Esc` collapse, and close button.
+- Atomic local JSON settings store (`JsonSettingsStore`) and widget registry (`WidgetRegistry`).
+- Minimal built-in `ClockWidgetDescriptor` registered at startup to validate the widget pipeline.
+- Unit and integration test projects (`Moxi.UnitTests`, `Moxi.IntegrationTests`).
+- PowerShell automation scripts (`setup.ps1`, `build.ps1`, `test.ps1`, `package.ps1`).
+- GitHub Actions workflows for CI, CodeQL, dependency review, and draft releases.
+- Centralized package management (`Directory.Packages.props`), compiler/analyzer defaults (`Directory.Build.props`), and formatting rules (`.editorconfig`).
+- Open-source governance, design, architecture, development, and maintainer documentation.
+
+### Fixed
+
+- Expanded notch height (`204` → `224` DIP, host `240` → `256` DIP) to eliminate bottom clipping on media transport buttons.
+- Safe mouse-capture release, `LostMouseCapture` handling, `Esc` seek cancellation, and track-change-during-seek cancellation in `MediaPlayerControl` and `MediaViewModel`.
+- Marked `OnSeekMouseDown` and `OnSeekMouseUp` routed events handled before async continuations.
+- Unique per-instance session tracking in `WindowsMediaSessionService` so simultaneous media sessions from the same application (e.g., multiple Chrome tabs) are distinguishable as `Chrome (1)`, `Chrome (2)`.
+
+### Changed
+
+- Bound the expanded notch header accent dot to the active track's artwork-derived accent color and styled the multi-session `Switch` button as a rounded pill.

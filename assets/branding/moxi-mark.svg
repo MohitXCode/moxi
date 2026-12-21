@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Moxi brand mark">
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="#14161A"/>
+  <path d="M28 42h72v6c0 13.255-10.745 24-24 24H52C38.745 72 28 61.255 28 48v-6z" fill="#F4F6FA"/>
+  <rect x="52" y="54" width="24" height="6" rx="3" fill="#14161A"/>
+</svg>

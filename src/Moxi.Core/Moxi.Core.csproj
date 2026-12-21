@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Moxi.Core</RootNamespace>
+    <AssemblyName>Moxi.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

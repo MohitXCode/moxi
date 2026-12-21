@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Moxi.App</RootNamespace>
+    <AssemblyName>Moxi</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <StartupObject>Moxi.App.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Moxi.Core\Moxi.Core.csproj" />
+    <ProjectReference Include="..\Moxi.Platform.Windows\Moxi.Platform.Windows.csproj" />
+    <ProjectReference Include="..\Moxi.Widgets\Moxi.Widgets.csproj" />
+  </ItemGroup>
+</Project>

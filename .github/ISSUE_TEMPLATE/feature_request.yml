@@ -1,0 +1,34 @@
+name: Feature Request
+description: Propose a new feature, widget, or improvement for Moxi.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: What workflow or problem would this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior and interaction you envision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe any workarounds or alternative designs you considered.
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Alignment
+      options:
+        - label: This keeps Moxi lightweight, local-first, and privacy-respecting.
+          required: false

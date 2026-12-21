@@ -1,0 +1,108 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using Microsoft.Win32;
+using Moxi.Core.Platform;
+
+namespace Moxi.Platform.Windows;
+
+/// <summary>
+/// Windows implementation of <see cref="IPlatformWindowService"/> using Win32 monitor enumeration,
+/// per-monitor DPI queries, and system display/power event notifications.
+/// </summary>
+public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisposable
+{
+    private bool _disposed;
+
+    public WindowsPlatformWindowService()
+    {
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    public event EventHandler? DisplaySettingsChanged;
+
+    public event EventHandler? SystemResumed;
+
+    public IReadOnlyList<DisplayInfo> GetDisplays()
+    {
+        var results = new List<DisplayInfo>();
+
+        NativeMethods.EnumDisplayMonitors(
+            IntPtr.Zero,
+            IntPtr.Zero,
+            (IntPtr hMonitor, IntPtr _, ref NativeMethods.RECT _, IntPtr _) =>
+            {
+                var info = new NativeMethods.MONITORINFOEX
+                {
+                    Size = Marshal.SizeOf<NativeMethods.MONITORINFOEX>(),
+                    DeviceName = string.Empty,
+                };
+
+                if (!NativeMethods.GetMonitorInfoW(hMonitor, ref info))
+                {
+                    return true;
+                }
+
+                double dpiScaleX = 1.0;
+                double dpiScaleY = 1.0;
+                if (NativeMethods.GetDpiForMonitor(hMonitor, NativeMethods.MDT_EFFECTIVE_DPI, out var dpiX, out var dpiY) == 0)
+                {
+                    dpiScaleX = dpiX / 96.0;
+                    dpiScaleY = dpiY / 96.0;
+                }
+
+                results.Add(new DisplayInfo(
+                    DeviceName: info.DeviceName,
+                    IsPrimary: (info.Flags & NativeMethods.MONITORINFOF_PRIMARY) != 0,
+                    Width: info.Monitor.Right - info.Monitor.Left,
+                    Height: info.Monitor.Bottom - info.Monitor.Top,
+                    DpiScaleX: dpiScaleX,
+                    DpiScaleY: dpiScaleY,
+                    BoundsLeft: info.Monitor.Left,
+                    BoundsTop: info.Monitor.Top));
+
+                return true;
+            },
+            IntPtr.Zero);
+
+        if (results.Count == 0)
+        {
+            results.Add(new DisplayInfo(
+                DeviceName: "PRIMARY",
+                IsPrimary: true,
+                Width: SystemParameters.PrimaryScreenWidth,
+                Height: SystemParameters.PrimaryScreenHeight,
+                DpiScaleX: 1.0,
+                DpiScaleY: 1.0));
+        }
+
+        return results;
+    }
+
+    public bool ShouldReduceMotion() => !SystemParameters.ClientAreaAnimation;
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _disposed = true;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        DisplaySettingsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            SystemResumed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+}

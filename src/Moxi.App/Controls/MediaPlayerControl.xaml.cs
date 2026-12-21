@@ -1,0 +1,203 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Moxi.App.ViewModels;
+
+namespace Moxi.App.Controls;
+
+public partial class MediaPlayerControl : UserControl
+{
+    private bool _isDragging;
+    private bool _isHoveringSeek;
+    private bool _suppressLostCaptureCancel;
+    private MediaViewModel? _viewModel;
+
+    public MediaPlayerControl()
+    {
+        InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        PreviewKeyDown += OnPreviewKeyDown;
+    }
+
+    public bool IsSeeking => _isDragging;
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.SeekCancelled -= OnSeekCancelled;
+        }
+
+        _viewModel = e.NewValue as MediaViewModel;
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.SeekCancelled += OnSeekCancelled;
+            UpdateSeekVisual();
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MediaViewModel.ProgressFraction) or nameof(MediaViewModel.CanSeek))
+        {
+            if (e.PropertyName == nameof(MediaViewModel.CanSeek) && _isDragging && _viewModel is { CanSeek: false })
+            {
+                CancelDragSafely();
+            }
+
+            UpdateSeekVisual();
+        }
+    }
+
+    private void OnSeekCancelled(object? sender, EventArgs e)
+    {
+        CancelDragSafely();
+        UpdateSeekVisual();
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _isDragging)
+        {
+            CancelDragSafely();
+            _viewModel?.CancelSeek();
+            UpdateSeekVisual();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSeekTrackSizeChanged(object sender, SizeChangedEventArgs e) => UpdateSeekVisual();
+
+    private void UpdateSeekVisual()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var trackWidth = SeekTrackHost.ActualWidth;
+        if (trackWidth <= 0)
+        {
+            return;
+        }
+
+        var fraction = Math.Clamp(_viewModel.ProgressFraction, 0.0, 1.0);
+        var fillWidth = trackWidth * fraction;
+        SeekFill.Width = fillWidth;
+        SeekThumbTransform.X = Math.Clamp(fillWidth - 5.0, 0.0, Math.Max(0.0, trackWidth - 10.0));
+        SeekThumb.Opacity = _viewModel.CanSeek && (_isDragging || _isHoveringSeek) ? 1.0 : 0.0;
+        SeekTrackHost.Cursor = _viewModel.CanSeek ? Cursors.Hand : Cursors.Arrow;
+    }
+
+    private void OnSeekMouseEnter(object sender, MouseEventArgs e)
+    {
+        _isHoveringSeek = true;
+        UpdateSeekVisual();
+    }
+
+    private void OnSeekMouseLeave(object sender, MouseEventArgs e)
+    {
+        _isHoveringSeek = false;
+        UpdateSeekVisual();
+    }
+
+    private void OnSeekMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_viewModel is null || !_viewModel.CanSeek)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _isDragging = true;
+        SeekTrackHost.CaptureMouse();
+        _viewModel.BeginSeek();
+        _viewModel.PreviewSeek(GetPointerFraction(e));
+        UpdateSeekVisual();
+    }
+
+    private void OnSeekMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isDragging || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.PreviewSeek(GetPointerFraction(e));
+        UpdateSeekVisual();
+    }
+
+    private async void OnSeekMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isDragging || _viewModel is null)
+        {
+            return;
+        }
+
+        // Mark routed event handled before any async continuation.
+        e.Handled = true;
+        var fraction = GetPointerFraction(e);
+        ReleaseDragCapture();
+        await _viewModel.CommitSeekAsync(fraction);
+        UpdateSeekVisual();
+    }
+
+    private void OnSeekLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_suppressLostCaptureCancel || !_isDragging)
+        {
+            return;
+        }
+
+        _isDragging = false;
+        _viewModel?.CancelSeek();
+        UpdateSeekVisual();
+    }
+
+    private void CancelDragSafely()
+    {
+        ReleaseDragCapture();
+    }
+
+    private void ReleaseDragCapture()
+    {
+        _isDragging = false;
+        if (SeekTrackHost.IsMouseCaptured)
+        {
+            _suppressLostCaptureCancel = true;
+            try
+            {
+                SeekTrackHost.ReleaseMouseCapture();
+            }
+            finally
+            {
+                _suppressLostCaptureCancel = false;
+            }
+        }
+    }
+
+    private void OnTransportButtonClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnControlMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // Prevent clicks inside the media player from bubbling up to collapse the notch.
+        e.Handled = true;
+    }
+
+    private double GetPointerFraction(MouseEventArgs e)
+    {
+        var width = SeekTrackHost.ActualWidth;
+        if (width <= 0)
+        {
+            return 0.0;
+        }
+
+        return Math.Clamp(e.GetPosition(SeekTrackHost).X / width, 0.0, 1.0);
+    }
+}

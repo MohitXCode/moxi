@@ -1,0 +1,20 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+  <!-- Host overlay canvas large enough for expanded notch + curved shoulders -->
+  <sys:Double x:Key="NotchHostWidth">440</sys:Double>
+  <sys:Double x:Key="NotchHostHeight">256</sys:Double>
+
+  <!-- Collapsed notch geometry -->
+  <sys:Double x:Key="NotchCollapsedWidth">176</sys:Double>
+  <sys:Double x:Key="NotchCollapsedHeight">34</sys:Double>
+  <sys:Double x:Key="NotchCollapsedRadius">16</sys:Double>
+
+  <!-- Expanded notch geometry -->
+  <sys:Double x:Key="NotchExpandedWidth">380</sys:Double>
+  <sys:Double x:Key="NotchExpandedHeight">224</sys:Double>
+  <sys:Double x:Key="NotchExpandedRadius">26</sys:Double>
+
+  <!-- Symmetrical top shoulder flare width (each side) -->
+  <sys:Double x:Key="NotchShoulderWidth">16</sys:Double>
+</ResourceDictionary>

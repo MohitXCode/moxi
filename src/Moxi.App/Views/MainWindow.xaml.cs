@@ -1,0 +1,677 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using Moxi.App.ViewModels;
+using Moxi.Core.Notch;
+using Moxi.Core.Platform;
+using Moxi.Platform.Windows;
+
+namespace Moxi.App.Views;
+
+public partial class MainWindow : Window
+{
+    private const double HostWidthDip = 440;
+    private const double HostHeightDip = 256;
+
+    private const double CollapsedWidth = 176;
+    private const double CollapsedHeight = 34;
+    private const double CollapsedRadius = 16;
+
+    private const double ExpandedWidth = 380;
+    private const double ExpandedHeight = 224;
+    private const double ExpandedRadius = 26;
+
+    private const double ShoulderWidth = 16;
+    private const int HoverIntentDelayMs = 100;
+    private const int MouseLeaveDelayMs = 350;
+
+    private readonly NotchViewModel _viewModel;
+    private readonly IPlatformWindowService _windowService;
+    private readonly TrayIconService _trayIconService;
+    private readonly GlobalHotkeyService _hotkeyService;
+
+    private readonly DispatcherTimer _hoverIntentTimer;
+    private readonly DispatcherTimer _mouseLeaveTimer;
+    private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _mediaProgressTimer;
+    private bool _barsAnimating;
+
+    private double _currentWidth = CollapsedWidth;
+    private double _currentHeight = CollapsedHeight;
+    private double _currentRadius = CollapsedRadius;
+    private bool _isPointerInside;
+    private bool _isExiting;
+    private bool _animating;
+    private DateTime _animStartUtc;
+    private double _animFromWidth;
+    private double _animFromHeight;
+    private double _animFromRadius;
+    private double _animToWidth;
+    private double _animToHeight;
+    private double _animToRadius;
+    private TimeSpan _animDuration;
+    private bool _animExpanding;
+    private DateTime _lastHoverExpandUtc;
+
+    public MainWindow(
+        NotchViewModel viewModel,
+        IPlatformWindowService windowService,
+        TrayIconService trayIconService,
+        GlobalHotkeyService hotkeyService)
+    {
+        _viewModel = viewModel;
+        _windowService = windowService;
+        _trayIconService = trayIconService;
+        _hotkeyService = hotkeyService;
+
+        InitializeComponent();
+        DataContext = _viewModel;
+
+        _hoverIntentTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentDelayMs) };
+        _hoverIntentTimer.Tick += OnHoverIntentTick;
+
+        _mouseLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(MouseLeaveDelayMs) };
+        _mouseLeaveTimer.Tick += OnMouseLeaveTick;
+
+        _clockTimer = new DispatcherTimer();
+        _clockTimer.Tick += OnClockTick;
+
+        _mediaProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _mediaProgressTimer.Tick += (_, _) => _viewModel.Media.RefreshProgress(DateTimeOffset.UtcNow);
+
+        _viewModel.StateMachine.StateChanged += OnNotchStateChanged;
+        _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
+        _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        _windowService.SystemResumed += OnDisplaySettingsChanged;
+
+        _trayIconService.ToggleVisibilityRequested += (_, _) => Dispatcher.Invoke(ToggleVisibility);
+        _trayIconService.TogglePinRequested += (_, _) => Dispatcher.Invoke(() => _viewModel.StateMachine.TogglePin());
+        _trayIconService.ToggleHoverRequested += (_, _) => Dispatcher.Invoke(() => _ = ToggleHoverAsync());
+        _trayIconService.AboutRequested += (_, _) => Dispatcher.Invoke(ShowAboutDialog);
+        _trayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(ExitApplication);
+
+        _hotkeyService.HotkeyPressed += (_, _) => Dispatcher.Invoke(HandleGlobalHotkey);
+
+        UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
+    }
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        await _viewModel.LoadSettingsAsync();
+
+        OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
+        RepositionOnSelectedMonitor();
+
+        var registered = _hotkeyService.Register(this);
+        _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
+
+        _trayIconService.Initialize(
+            isVisible: IsVisible,
+            isPinned: _viewModel.StateMachine.IsPinned,
+            hoverToExpand: _viewModel.HoverToExpand);
+
+        SyncMenuLabels();
+        ScheduleNextMinuteTick();
+        SyncMediaPresentation();
+        await _viewModel.Media.InitializeAsync();
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_isExiting)
+        {
+            // Keep Moxi resident in the system tray unless explicitly exited.
+            e.Cancel = true;
+            Hide();
+            _trayIconService.UpdateState(false, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+            return;
+        }
+
+        StopRenderingLoop();
+        StopPlaybackBars();
+        _hoverIntentTimer.Stop();
+        _mouseLeaveTimer.Stop();
+        _clockTimer.Stop();
+        _mediaProgressTimer.Stop();
+
+        _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;
+        _viewModel.Media.PropertyChanged -= OnMediaPropertyChanged;
+        _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _windowService.SystemResumed -= OnDisplaySettingsChanged;
+
+        _viewModel.Media.Dispose();
+        _hotkeyService.Dispose();
+        _trayIconService.Dispose();
+    }
+
+    private void OnNotchMouseEnter(object sender, MouseEventArgs e)
+    {
+        _isPointerInside = true;
+        _mouseLeaveTimer.Stop();
+
+        if (!_viewModel.HoverToExpand || _viewModel.StateMachine.IsExpandedOrExpanding)
+        {
+            return;
+        }
+
+        _hoverIntentTimer.Stop();
+        _hoverIntentTimer.Start();
+    }
+
+    private void OnNotchMouseLeave(object sender, MouseEventArgs e)
+    {
+        _isPointerInside = false;
+        _hoverIntentTimer.Stop();
+
+        if (_viewModel.StateMachine.IsPinned)
+        {
+            return;
+        }
+
+        _mouseLeaveTimer.Stop();
+        _mouseLeaveTimer.Start();
+    }
+
+    private void OnNotchLeftClick(object sender, MouseButtonEventArgs e)
+    {
+        _hoverIntentTimer.Stop();
+        _mouseLeaveTimer.Stop();
+
+        // If hover-intent just started expanding the notch moments ago, keep it expanded instead of immediately closing.
+        if (_viewModel.StateMachine.CurrentState == NotchState.Expanding
+            && (DateTime.UtcNow - _lastHoverExpandUtc).TotalMilliseconds < 400)
+        {
+            return;
+        }
+
+        _viewModel.StateMachine.ToggleExpand();
+    }
+
+    private void OnNotchRightClick(object sender, MouseButtonEventArgs e)
+    {
+        _hoverIntentTimer.Stop();
+        _mouseLeaveTimer.Stop();
+        SyncMenuLabels();
+        NotchContextMenu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            _viewModel.StateMachine.HandleEscape();
+            OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
+            e.Handled = true;
+        }
+    }
+
+    private void OnHoverIntentTick(object? sender, EventArgs e)
+    {
+        _hoverIntentTimer.Stop();
+        if (_isPointerInside && _viewModel.HoverToExpand)
+        {
+            _lastHoverExpandUtc = DateTime.UtcNow;
+            _viewModel.StateMachine.RequestExpand();
+        }
+    }
+
+    private void OnMouseLeaveTick(object? sender, EventArgs e)
+    {
+        _mouseLeaveTimer.Stop();
+        if (!_isPointerInside && !NotchContextMenu.IsOpen && !SessionMenu.IsOpen && !MediaPlayer.IsSeeking && !_viewModel.StateMachine.IsPinned)
+        {
+            _viewModel.StateMachine.RequestCollapse();
+        }
+    }
+
+    private void OnClockTick(object? sender, EventArgs e)
+    {
+        _viewModel.UpdateClock(DateTime.Now);
+        ScheduleNextMinuteTick();
+    }
+
+    private void ScheduleNextMinuteTick()
+    {
+        var now = DateTime.Now;
+        var nextMinute = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0).AddMinutes(1);
+        var delay = nextMinute - now;
+        if (delay < TimeSpan.FromMilliseconds(250))
+        {
+            delay = TimeSpan.FromSeconds(1);
+        }
+
+        _clockTimer.Interval = delay;
+        _clockTimer.Start();
+    }
+
+    private void OnNotchStateChanged(object? sender, NotchState state)
+    {
+        SyncMenuLabels();
+        _trayIconService.UpdateState(IsVisible, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+
+        if (state == NotchState.Expanding)
+        {
+            AnimateSurface(ExpandedWidth, ExpandedHeight, ExpandedRadius, expanding: true);
+            FadeContent(showExpanded: true);
+        }
+        else if (state == NotchState.Collapsing)
+        {
+            AnimateSurface(CollapsedWidth, CollapsedHeight, CollapsedRadius, expanding: false);
+            FadeContent(showExpanded: false);
+        }
+        else if (state == NotchState.Pinned)
+        {
+            PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
+            StateCaption.Text = "Pinned open";
+            if (_currentWidth < ExpandedWidth - 1)
+            {
+                AnimateSurface(ExpandedWidth, ExpandedHeight, ExpandedRadius, expanding: true);
+                FadeContent(showExpanded: true);
+            }
+        }
+        else if (state == NotchState.Expanded)
+        {
+            PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
+            StateCaption.Text = "Click or Esc to collapse";
+        }
+        else if (state == NotchState.Collapsed)
+        {
+            PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
+            OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
+        }
+
+        UpdateMediaProgressTimer();
+        UpdatePlaybackBarsAnimation();
+    }
+
+    private void OnMediaPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MediaViewModel.HasActiveMedia)
+            or nameof(MediaViewModel.IsPlaying)
+            or nameof(MediaViewModel.IsPaused)
+            or nameof(MediaViewModel.SourceName)
+            or nameof(MediaViewModel.AccentBrush)
+            or nameof(MediaViewModel.HasMultipleSessions))
+        {
+            SyncMediaPresentation();
+        }
+    }
+
+    private void SyncMediaPresentation()
+    {
+        var hasMedia = _viewModel.Media.HasActiveMedia;
+        CollapsedClockContent.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
+        CollapsedMediaContent.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+
+        ExpandedClockContent.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
+        MediaPlayer.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+
+        HeaderTitleText.Text = hasMedia ? _viewModel.Media.SourceName : "Moxi";
+        HeaderAccentDot.Fill = hasMedia ? _viewModel.Media.AccentBrush : (Brush)FindResource("MoxiAccentBrush");
+        SessionSwitcherButton.Visibility = hasMedia && _viewModel.Media.HasMultipleSessions
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        UpdateMediaProgressTimer();
+        UpdatePlaybackBarsAnimation();
+    }
+
+    private void UpdateMediaProgressTimer()
+    {
+        var shouldRun = _viewModel.Media.HasActiveMedia
+            && _viewModel.Media.IsPlaying
+            && _viewModel.StateMachine.IsExpandedOrExpanding;
+
+        if (shouldRun)
+        {
+            _viewModel.Media.RefreshProgress(DateTimeOffset.UtcNow);
+            if (!_mediaProgressTimer.IsEnabled)
+            {
+                _mediaProgressTimer.Start();
+            }
+        }
+        else if (_mediaProgressTimer.IsEnabled)
+        {
+            _mediaProgressTimer.Stop();
+        }
+    }
+
+    private void UpdatePlaybackBarsAnimation()
+    {
+        var shouldAnimate = _viewModel.Media.HasActiveMedia
+            && _viewModel.Media.IsPlaying
+            && !_viewModel.StateMachine.IsExpandedOrExpanding
+            && !_viewModel.ReduceMotion;
+
+        PlaybackBars.Opacity = _viewModel.Media.IsPlaying ? 1.0 : 0.42;
+
+        if (shouldAnimate && !_barsAnimating)
+        {
+            _barsAnimating = true;
+            AnimateBar(Bar1, 4, 11, 420);
+            AnimateBar(Bar2, 6, 14, 340);
+            AnimateBar(Bar3, 5, 12, 480);
+        }
+        else if (!shouldAnimate && _barsAnimating)
+        {
+            StopPlaybackBars();
+        }
+    }
+
+    private static void AnimateBar(FrameworkElement bar, double from, double to, int durationMs)
+    {
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(durationMs))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+        };
+        bar.BeginAnimation(HeightProperty, anim);
+    }
+
+    private void StopPlaybackBars()
+    {
+        _barsAnimating = false;
+        Bar1.BeginAnimation(HeightProperty, null);
+        Bar2.BeginAnimation(HeightProperty, null);
+        Bar3.BeginAnimation(HeightProperty, null);
+        Bar1.Height = 6;
+        Bar2.Height = 11;
+        Bar3.Height = 7;
+    }
+
+    private void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
+    {
+        SessionMenu.Items.Clear();
+        foreach (var session in _viewModel.Media.AvailableSessions)
+        {
+            var item = new MenuItem
+            {
+                Header = session.IsCurrent ? $"●  {session.SourceName}" : session.SourceName,
+                Style = (Style)FindResource("MoxiMenuItemStyle"),
+                Tag = session.SessionId,
+            };
+            item.Click += async (_, _) =>
+            {
+                if (item.Tag is string id)
+                {
+                    await _viewModel.Media.SelectSessionAsync(id);
+                }
+            };
+            SessionMenu.Items.Add(item);
+        }
+
+        SessionMenu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding)
+    {
+        if (_viewModel.ReduceMotion)
+        {
+            StopRenderingLoop();
+            _currentWidth = toWidth;
+            _currentHeight = toHeight;
+            _currentRadius = toRadius;
+            UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
+            if (expanding)
+            {
+                _viewModel.StateMachine.CompleteExpandAnimation();
+            }
+            else
+            {
+                _viewModel.StateMachine.CompleteCollapseAnimation();
+            }
+
+            return;
+        }
+
+        _animFromWidth = _currentWidth;
+        _animFromHeight = _currentHeight;
+        _animFromRadius = _currentRadius;
+        _animToWidth = toWidth;
+        _animToHeight = toHeight;
+        _animToRadius = toRadius;
+        _animDuration = TimeSpan.FromMilliseconds(expanding ? 280 : 220);
+        _animExpanding = expanding;
+        _animStartUtc = DateTime.UtcNow;
+
+        if (!_animating)
+        {
+            _animating = true;
+            CompositionTarget.Rendering += OnAnimationFrame;
+        }
+    }
+
+    private void OnAnimationFrame(object? sender, EventArgs e)
+    {
+        var elapsed = DateTime.UtcNow - _animStartUtc;
+        var t = Math.Clamp(elapsed.TotalMilliseconds / _animDuration.TotalMilliseconds, 0.0, 1.0);
+        var eased = _animExpanding
+            ? 1.0 - Math.Pow(1.0 - t, 3.0) // Cubic ease-out
+            : t < 0.5 ? 4.0 * t * t * t : 1.0 - (Math.Pow((-2.0 * t) + 2.0, 3.0) / 2.0); // Cubic ease-in-out
+
+        _currentWidth = _animFromWidth + ((_animToWidth - _animFromWidth) * eased);
+        _currentHeight = _animFromHeight + ((_animToHeight - _animFromHeight) * eased);
+        _currentRadius = _animFromRadius + ((_animToRadius - _animFromRadius) * eased);
+
+        UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
+
+        if (t >= 1.0)
+        {
+            StopRenderingLoop();
+            if (_animExpanding)
+            {
+                _viewModel.StateMachine.CompleteExpandAnimation();
+            }
+            else
+            {
+                _viewModel.StateMachine.CompleteCollapseAnimation();
+            }
+        }
+    }
+
+    private void StopRenderingLoop()
+    {
+        if (_animating)
+        {
+            CompositionTarget.Rendering -= OnAnimationFrame;
+            _animating = false;
+        }
+    }
+
+    private void FadeContent(bool showExpanded)
+    {
+        if (_viewModel.ReduceMotion)
+        {
+            CollapsedLayer.Opacity = showExpanded ? 0 : 1;
+            ExpandedLayer.Opacity = showExpanded ? 1 : 0;
+            ExpandedLayer.Visibility = showExpanded ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        if (showExpanded)
+        {
+            ExpandedLayer.Visibility = Visibility.Visible;
+            var hideCollapsed = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
+            var showExp = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(80) };
+            CollapsedLayer.BeginAnimation(OpacityProperty, hideCollapsed);
+            ExpandedLayer.BeginAnimation(OpacityProperty, showExp);
+        }
+        else
+        {
+            var hideExp = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
+            hideExp.Completed += (_, _) =>
+            {
+                if (!_viewModel.StateMachine.IsExpandedOrExpanding)
+                {
+                    ExpandedLayer.Visibility = Visibility.Collapsed;
+                }
+            };
+            var showCollapsed = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(90) };
+            ExpandedLayer.BeginAnimation(OpacityProperty, hideExp);
+            CollapsedLayer.BeginAnimation(OpacityProperty, showCollapsed);
+        }
+    }
+
+    /// <summary>
+    /// Builds a symmetrical top-attached notch path with smooth curved shoulders and rounded bottom corners.
+    /// </summary>
+    private void UpdateNotchGeometry(double bodyWidth, double height, double radius)
+    {
+        var s = ShoulderWidth;
+        var r = Math.Min(radius, Math.Min(height - s, bodyWidth / 2.0));
+        if (r < 4)
+        {
+            r = 4;
+        }
+
+        var totalWidth = bodyWidth + (s * 2.0);
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(0, 0),
+            IsClosed = true,
+            IsFilled = true,
+        };
+
+        // Top edge flush with the screen bezel
+        figure.Segments.Add(new LineSegment(new Point(totalWidth, 0), false));
+
+        // Right curved shoulder curving smoothly into the notch wall
+        figure.Segments.Add(new BezierSegment(
+            new Point(totalWidth - (s * 0.52), 0),
+            new Point(totalWidth - s, s * 0.42),
+            new Point(totalWidth - s, s),
+            false));
+
+        // Right vertical edge
+        figure.Segments.Add(new LineSegment(new Point(totalWidth - s, height - r), false));
+
+        // Bottom-right rounded corner
+        figure.Segments.Add(new ArcSegment(
+            new Point(totalWidth - s - r, height),
+            new Size(r, r),
+            0,
+            false,
+            SweepDirection.Clockwise,
+            false));
+
+        // Bottom flat edge
+        figure.Segments.Add(new LineSegment(new Point(s + r, height), false));
+
+        // Bottom-left rounded corner
+        figure.Segments.Add(new ArcSegment(
+            new Point(s, height - r),
+            new Size(r, r),
+            0,
+            false,
+            SweepDirection.Clockwise,
+            false));
+
+        // Left vertical edge
+        figure.Segments.Add(new LineSegment(new Point(s, s), false));
+
+        // Left curved shoulder curving smoothly back to screen edge
+        figure.Segments.Add(new BezierSegment(
+            new Point(s, s * 0.42),
+            new Point(s * 0.52, 0),
+            new Point(0, 0),
+            false));
+
+        var geometry = new PathGeometry([figure]);
+        geometry.Freeze();
+        NotchSurface.Data = geometry;
+    }
+
+    private void RepositionOnSelectedMonitor()
+    {
+        var displays = _windowService.GetDisplays();
+        var monitor = NotchPlacementCalculator.SelectMonitor(displays, _viewModel.CurrentSettings.PreferredMonitorDeviceName);
+        if (monitor is null)
+        {
+            return;
+        }
+
+        OverlayWindowHelper.PositionTopCenter(this, monitor, HostWidthDip, HostHeightDip);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(RepositionOnSelectedMonitor);
+    }
+
+    private void HandleGlobalHotkey()
+    {
+        if (!IsVisible)
+        {
+            Show();
+            RepositionOnSelectedMonitor();
+        }
+
+        _viewModel.StateMachine.ToggleExpand();
+        if (_viewModel.StateMachine.IsExpandedOrExpanding)
+        {
+            OverlayWindowHelper.ActivateForKeyboard(this);
+        }
+
+        _trayIconService.UpdateState(IsVisible, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+    }
+
+    private void ToggleVisibility()
+    {
+        if (IsVisible)
+        {
+            Hide();
+        }
+        else
+        {
+            Show();
+            RepositionOnSelectedMonitor();
+            OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
+        }
+
+        _trayIconService.UpdateState(IsVisible, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+    }
+
+    private async Task ToggleHoverAsync()
+    {
+        await _viewModel.SetHoverToExpandAsync(!_viewModel.HoverToExpand);
+        SyncMenuLabels();
+        _trayIconService.UpdateState(IsVisible, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+    }
+
+    private void SyncMenuLabels()
+    {
+        MenuPinItem.Header = _viewModel.StateMachine.IsPinned ? "Unpin notch" : "Pin notch";
+        MenuHoverItem.Header = _viewModel.HoverToExpand ? "Disable hover expansion" : "Enable hover expansion";
+    }
+
+    private void ShowAboutDialog()
+    {
+        MessageBox.Show(
+            "Moxi 0.1.0-dev (Pre-Alpha)\nYour desktop, simplified.\n\nMIT License — Native Windows desktop notch.",
+            "About Moxi",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    private void OnMenuPinClick(object sender, RoutedEventArgs e) => _viewModel.StateMachine.TogglePin();
+
+    private void OnMenuToggleHoverClick(object sender, RoutedEventArgs e) => _ = ToggleHoverAsync();
+
+    private void OnMenuHideClick(object sender, RoutedEventArgs e) => ToggleVisibility();
+
+    private void OnMenuExitClick(object sender, RoutedEventArgs e) => ExitApplication();
+
+    private void ExitApplication()
+    {
+        _isExiting = true;
+        Close();
+        Application.Current.Shutdown(0);
+    }
+}

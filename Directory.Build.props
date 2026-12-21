@@ -1,0 +1,27 @@
+<Project>
+  <PropertyGroup>
+    <Product>Moxi</Product>
+    <Company>MohitXCode</Company>
+    <Authors>MohitXCode and Contributors</Authors>
+    <Copyright>Copyright (c) 2026 MohitXCode</Copyright>
+    <Description>Your desktop, simplified. A lightweight, native Windows desktop notch.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix>dev</VersionSuffix>
+
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Required so Roslyn runs IDE0005 during build; CS1591 is deferred until public APIs stabilize. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

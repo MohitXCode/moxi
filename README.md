@@ -1,0 +1,117 @@
+<div align="center">
+  <img src="assets/branding/moxi-mark.svg" alt="Moxi brand mark" width="72" height="72" />
+  <h1>Moxi</h1>
+  <p><strong>Your desktop, simplified.</strong></p>
+  <p>
+    Moxi is a lightweight, open-source dynamic notch for Windows that brings media controls and everyday productivity tools to the top of your screen.
+  </p>
+  <p>
+    <a href="https://github.com/MohitXCode/moxi/actions/workflows/ci.yml"><img src="https://github.com/MohitXCode/moxi/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+    <a href="https://github.com/MohitXCode/moxi/actions/workflows/codeql.yml"><img src="https://github.com/MohitXCode/moxi/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg" alt="Windows 10 and 11" />
+    <img src="https://img.shields.io/badge/status-Pre--Alpha%20(0.1.0--dev)-informational.svg" alt="Status: Pre-Alpha (0.1.0-dev)" />
+  </p>
+</div>
+
+> **Development status:** Moxi is currently **Pre-Alpha (`0.1.0-dev`)**. There are no public binary releases yet. Builds from `main` are available by compiling from source below.
+
+## Overview
+
+Moxi attaches unobtrusively to the top center of your display on Windows 10 and Windows 11, expanding smoothly when you interact with it and staying out of your way when you do not.
+
+Core priorities:
+
+- **Performance:** Event-driven updates, minute-aligned clock ticks, and minimal idle overhead.
+- **Privacy:** Local-first design with no accounts, tracking, telemetry, or required cloud services.
+- **Native integration:** Built with C#, .NET 10 LTS, WPF, Win32 overlay interop, and Windows GSMTC.
+- **Maintainability:** Clean modular architecture separating `Moxi.Core` from platform and UI code.
+
+## Current Features vs. Planned Features
+
+### Implemented in `0.1.0-dev`
+
+- **Dynamic notch shell:** Seamless black curved-shoulder vector geometry (`176×34` collapsed → `380×224` expanded) with smooth easing, hover-intent delay, click toggle, `Esc` collapse, pin mode, and dark right-click context menu.
+- **System-wide media player (Windows GSMTC):** Automatically detects active playback from compatible apps (Spotify, Chrome, Edge, Firefox, Apple Music, VLC, Media Player) with rounded album artwork, artwork-derived accent color, truncated title/artist metadata, drag-to-seek progress bar, live/unknown-duration support, vector transport controls, and multi-session switching (including duplicate app instances).
+- **Minimal live clock & date:** Displayed cleanly when no media session is active.
+- **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (28 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+
+### Planned Features (Not Yet Implemented)
+
+- Clipboard history (opt-in, local-only)
+- File shelf and drag-and-drop
+- Quick notes and focus timer
+- System resource monitoring
+- Optional weather integration
+- Theme customization & full settings UI
+- Customizable keyboard shortcuts & startup preference toggle
+- Optional automatic update checks
+
+Track progress in [ROADMAP.md](ROADMAP.md).
+
+## System Requirements
+
+- **OS:** Windows 10 (64-bit) or Windows 11 (64-bit / ARM64)
+- **Runtime (framework-dependent builds):** .NET 10 Desktop Runtime (self-contained builds include the runtime)
+- **Building from source:** .NET 10 SDK (see `global.json`) and PowerShell 5.1+
+
+## Installation
+
+No public binary release is published yet. Future releases will be distributed via [GitHub Releases](https://github.com/MohitXCode/moxi/releases) with SHA-256 checksums.
+
+For now, build and run from source.
+
+## Development Setup & Build
+
+```powershell
+# Clone the repository
+git clone https://github.com/MohitXCode/moxi.git
+cd moxi
+
+# Restore packages
+./scripts/setup.ps1
+
+# Build in Release configuration
+./scripts/build.ps1 -Configuration Release
+
+# Run automated tests
+./scripts/test.ps1 -Configuration Release
+
+# Launch Moxi
+dotnet run --project src/Moxi.App/Moxi.App.csproj
+```
+
+To package a `win-x64` release archive with a SHA-256 checksum:
+
+```powershell
+# Framework-dependent
+./scripts/package.ps1 -Version 0.1.0-dev -Runtime win-x64
+
+# Self-contained (no separate .NET runtime required)
+./scripts/package.ps1 -Version 0.1.0-dev -Runtime win-x64 -SelfContained
+```
+
+## Privacy Principles
+
+Moxi is built local-first: no user accounts, no telemetry, and no network requests. Active media metadata and artwork are read in memory directly from Windows GSMTC — no listening history is stored or uploaded. See [PRIVACY.md](PRIVACY.md) for details.
+
+## Documentation
+
+Central index: [docs/README.md](docs/README.md)
+
+- **Getting Started:** [Installation](docs/getting-started/installation.md) &middot; [Quick Start](docs/getting-started/quick-start.md) &middot; [Troubleshooting](docs/getting-started/troubleshooting.md)
+- **Development:** [Setup](docs/development/setup.md) &middot; [Build](docs/development/build.md) &middot; [Testing](docs/development/testing.md) &middot; [Debugging](docs/development/debugging.md) &middot; [Coding Standards](docs/development/coding-standards.md)
+- **Architecture:** [Overview](docs/architecture/overview.md) &middot; [Lifecycle](docs/architecture/application-lifecycle.md) &middot; [Widget System](docs/architecture/widget-system.md) &middot; [ADR-0001](docs/architecture/decisions/0001-technology-stack.md)
+- **Design:** [Design Principles](docs/design/design-principles.md) &middot; [Accessibility](docs/design/accessibility.md) &middot; [Animations](docs/design/animations.md)
+- **Maintainers:** [Release Process](docs/maintainers/release-process.md) &middot; [Repository Settings](docs/maintainers/repository-settings.md) &middot; [Maintenance](docs/maintainers/maintenance.md)
+
+## Contributing, Security & Support
+
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md). Open a [pull request](https://github.com/MohitXCode/moxi/pulls) or [issue](https://github.com/MohitXCode/moxi/issues).
+- **Security:** Report vulnerabilities privately following [SECURITY.md](SECURITY.md).
+- **Support:** See [SUPPORT.md](SUPPORT.md).
+
+## License
+
+Licensed under the [MIT License](LICENSE). Third-party packages are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

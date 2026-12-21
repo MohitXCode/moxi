@@ -1,0 +1,75 @@
+using System.IO;
+using Moxi.Core.Configuration;
+using Moxi.Core.Widgets;
+using Moxi.Widgets.Clock;
+using Moxi.Widgets.Media;
+using Xunit;
+
+namespace Moxi.IntegrationTests;
+
+public sealed class FoundationIntegrationTests : IDisposable
+{
+    private readonly string _tempDirectory;
+
+    public FoundationIntegrationTests()
+    {
+        _tempDirectory = Path.Combine(Path.GetTempPath(), "MoxiTests", Guid.NewGuid().ToString("N"));
+    }
+
+    [Fact]
+    public async Task JsonSettingsStore_ReturnsDefaultsWhenFileDoesNotExist()
+    {
+        var path = Path.Combine(_tempDirectory, "settings.json");
+        var store = new JsonSettingsStore(path);
+
+        var settings = await store.LoadAsync();
+
+        Assert.Equal(MoxiSettings.DefaultTheme, settings.Theme);
+        Assert.Equal(MoxiSettings.DefaultMonitorMode, settings.MonitorMode);
+        Assert.True(settings.RespectReducedMotion);
+        Assert.False(settings.CheckForUpdates);
+    }
+
+    [Fact]
+    public async Task JsonSettingsStore_RoundTripsPersistedSettingsAtomically()
+    {
+        var path = Path.Combine(_tempDirectory, "nested", "settings.json");
+        var store = new JsonSettingsStore(path);
+        var expected = new MoxiSettings
+        {
+            Theme = "Dark",
+            MonitorMode = "Active",
+            PreferredMonitorDeviceName = @"\\.\DISPLAY2",
+            HoverToExpand = false,
+            LaunchAtStartup = true,
+            RespectReducedMotion = false,
+            CheckForUpdates = true,
+        };
+
+        await store.SaveAsync(expected);
+        var actual = await store.LoadAsync();
+
+        Assert.Equal(expected, actual);
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+    }
+
+    [Fact]
+    public void WidgetRegistry_RegistersBuiltInWidgetsInOrder()
+    {
+        var registry = new WidgetRegistry([new ClockWidgetDescriptor(), new MediaWidgetDescriptor()]);
+
+        var all = registry.GetAll();
+
+        Assert.Equal(2, all.Count);
+        Assert.Equal(MediaWidgetDescriptor.WidgetId, all[0].Id);
+        Assert.Equal(ClockWidgetDescriptor.WidgetId, all[1].Id);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDirectory))
+        {
+            Directory.Delete(_tempDirectory, recursive: true);
+        }
+    }
+}

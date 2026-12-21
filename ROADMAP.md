@@ -1,0 +1,65 @@
+# Moxi Roadmap
+
+This roadmap tracks Moxi's planned evolution from initial foundation to stable release. Only completed, verified items are checked off.
+
+## 1. Foundation (Current — `0.1.0-dev`)
+
+- [x] Establish repository structure and open-source governance files
+- [x] Select and document technology stack ([ADR-0001](docs/architecture/decisions/0001-technology-stack.md))
+- [x] Create modular solution (`Moxi.Core`, `Moxi.Platform.Windows`, `Moxi.Widgets`, `Moxi.App`)
+- [x] Implement minimal launchable WPF shell and atomic JSON settings store
+- [x] Add unit and integration test projects
+- [x] Configure CI, CodeQL, dependency review, Dependabot, and draft release workflows
+- [x] Verify build, formatting, and test suite on a machine with .NET 10 SDK installed
+- [x] Confirm copyright holder and repository owner handles (`LICENSE`, `CODEOWNERS`)
+
+## 2. Core Notch Experience
+
+- [x] Win32 extended window styles (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`) for non-intrusive overlay behavior
+- [x] Smooth hover and click expand/collapse transitions respecting reduced motion
+- [x] Multi-monitor enumeration and per-monitor DPI v2 placement
+- [x] System tray icon with quick settings and exit menu
+- [x] Global keyboard shortcut registration (`Ctrl+Alt+Space`)
+- [x] Sleep, resume, and display-change handling
+- [x] Symmetrical curved-shoulder notch geometry and centralized WPF design system (`Themes/*`)
+- [x] Live clock & date surface, pinned state, and dark right-click context menu
+- [ ] Manual verification across mixed-DPI multi-monitor hardware and Windows 10
+
+## 3. Productivity Widgets
+
+- [x] Calendar and clock display in the notch shell (live minute-aligned clock & date)
+- [x] Media playback controls (Windows Global System Media Transport Controls)
+- [ ] Focus timer widget
+- [ ] Quick notes (local-only storage)
+- [ ] System resource monitoring (event/low-frequency sampling)
+- [ ] File shelf and drag-and-drop
+- [ ] Opt-in clipboard history
+- [ ] Optional weather integration
+
+## 4. Customization
+
+- [ ] Light, dark, and system theme switching
+- [ ] Configurable widget ordering and visibility
+- [ ] Startup launch preference (opt-in)
+- [ ] Customizable keyboard shortcuts
+- [ ] Settings UI backed by `JsonSettingsStore`
+
+## 5. Performance and Accessibility
+
+- [ ] Measure idle CPU, memory, and cold-start time on reference Windows 10/11 hardware
+- [ ] Full keyboard navigation and visible focus indicators across all widgets
+- [ ] Screen reader audit (Windows Narrator / UI Automation tree)
+- [ ] High-contrast and reduced-motion verification
+
+## 6. Public Beta
+
+- [ ] Code signing evaluation and pipeline integration
+- [ ] Optional, user-controlled update checks
+- [ ] Real application icons and verified screenshots
+- [ ] Beta release published via GitHub Releases
+
+## 7. Stable Release (`1.0.0`)
+
+- [ ] Resolve beta feedback and stability issues
+- [ ] Finalize documentation and upgrade notes
+- [ ] Publish `v1.0.0` via GitHub Releases

@@ -1,0 +1,32 @@
+* text=auto eol=lf
+
+# Windows scripts and batch files
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Visual Studio / .NET solution and project files
+*.sln text eol=crlf
+*.csproj text eol=lf
+*.props text eol=lf
+*.targets text eol=lf
+*.xaml text eol=lf
+*.cs text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.gif binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.pdb binary
+*.snk binary
+*.pfx binary
+*.cer binary
