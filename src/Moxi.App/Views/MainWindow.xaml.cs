@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Moxi.App.ViewModels;
 using Moxi.Core.Clipboard;
+using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _dragLeaveTimer;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _mediaProgressTimer;
+    private readonly DispatcherTimer _focusVisualTimer;
     private static readonly SineEase BarEase = CreateFrozenSineEase();
     private bool _barsAnimating;
     private bool _isSystemSuspended;
@@ -57,7 +59,6 @@ public partial class MainWindow : Window
     private bool _isPointerInside;
     private bool _isExiting;
     private bool _isShutdownInProgress;
-    private bool _allowDiscardOnExit;
     private bool _animating;
     private DateTime _animStartUtc;
     private double _animFromWidth;
@@ -103,12 +104,17 @@ public partial class MainWindow : Window
         _mediaProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _mediaProgressTimer.Tick += (_, _) => _viewModel.Media.RefreshProgress(DateTimeOffset.UtcNow);
 
+        _focusVisualTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _focusVisualTimer.Tick += (_, _) => _viewModel.Timer.RefreshVisualTick();
+
         _viewModel.StateMachine.StateChanged += OnNotchStateChanged;
         _viewModel.PropertyChanged += OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
+        _viewModel.Timer.PropertyChanged += OnTimerPropertyChanged;
         ClipboardPanel.CloseRequested += (_, _) => _viewModel.StateMachine.RequestCollapse();
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
+        TimerPanel.InputFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         _viewModel.Notes.CopyHandler = text => _clipboardService.TrySetText(text);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
@@ -153,6 +159,7 @@ public partial class MainWindow : Window
         ScheduleNextMinuteTick();
         SyncMediaPresentation();
         await _viewModel.Notes.InitializeAsync();
+        await _viewModel.Timer.InitializeAsync();
         await _viewModel.Media.InitializeAsync();
     }
 
@@ -174,10 +181,12 @@ public partial class MainWindow : Window
         _dragLeaveTimer.Stop();
         _clockTimer.Stop();
         _mediaProgressTimer.Stop();
+        _focusVisualTimer.Stop();
 
         _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;
         _viewModel.PropertyChanged -= OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged -= OnMediaPropertyChanged;
+        _viewModel.Timer.PropertyChanged -= OnTimerPropertyChanged;
         _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _windowService.SystemSuspended -= OnSystemSuspended;
         _windowService.SystemResumed -= OnSystemResumed;
@@ -185,6 +194,7 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        _viewModel.Timer.Dispose();
         _viewModel.Notes.Dispose();
         _viewModel.Clipboard.Dispose();
         _clipboardService.Dispose();
@@ -486,6 +496,7 @@ public partial class MainWindow : Window
         }
 
         UpdateMediaProgressTimer();
+        UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
     }
 
@@ -512,8 +523,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Never interrupt active Clipboard, Shelf, or Notes usage with incoming media events.
-                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes))
+                // Never interrupt active Clipboard, Shelf, Notes, or Timer usage with incoming media events.
+                if (_viewModel.ActiveTab is not (NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer))
                 {
                     _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
                 }
@@ -523,8 +534,39 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnTimerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TimerViewModel.IsRunning)
+            or nameof(TimerViewModel.IsActiveForCollapsed))
+        {
+            UpdateFocusVisualTimer();
+            SyncMediaPresentation();
+        }
+    }
+
+    private void UpdateFocusVisualTimer()
+    {
+        var shouldTick = IsVisible
+            && !_isSystemSuspended
+            && _displayPowerMonitor.IsDisplayOn
+            && _viewModel.Timer.IsRunning;
+
+        if (shouldTick)
+        {
+            _viewModel.Timer.RefreshVisualTick();
+            if (!_focusVisualTimer.IsEnabled)
+            {
+                _focusVisualTimer.Start();
+            }
+        }
+        else if (_focusVisualTimer.IsEnabled)
+        {
+            _focusVisualTimer.Stop();
+        }
+    }
+
     private double GetTargetExpandedHeight() =>
-        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes
+        _viewModel.ActiveTab is NotchTab.Clipboard or NotchTab.Shelf or NotchTab.Notes or NotchTab.Timer
             ? ClipboardExpandedHeight
             : ExpandedHeight;
 
@@ -563,14 +605,24 @@ public partial class MainWindow : Window
         _viewModel.ActiveTab = NotchTab.Notes;
     }
 
+    private void OnNavTimerClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _ = _viewModel.Notes.FlushPendingSaveAsync();
+        _viewModel.ActiveTab = NotchTab.Timer;
+    }
+
     private void SyncMediaPresentation()
     {
         var hasMedia = _viewModel.Media.HasActiveMedia;
+        var hasTimer = _viewModel.Timer.IsActiveForCollapsed;
         var activeTab = _viewModel.ActiveTab;
 
-        // Collapsed notch always shows media pill when media is active, minimal clock otherwise.
-        CollapsedClockContent.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
+        // Collapsed notch: clock (default), timer pill, media pill, or combined media+timer pill.
+        CollapsedClockContent.Visibility = !hasMedia && !hasTimer ? Visibility.Visible : Visibility.Collapsed;
+        CollapsedTimerContent.Visibility = !hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
         CollapsedMediaContent.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+        CollapsedMediaTimerChip.Visibility = hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
 
         // Expanded notch shows whichever tab the user (or auto-media fallback) selected.
         ExpandedClockContent.Visibility = activeTab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -583,6 +635,7 @@ public partial class MainWindow : Window
         ClipboardPanel.Visibility = activeTab == NotchTab.Clipboard ? Visibility.Visible : Visibility.Collapsed;
         ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
         NotesPanel.Visibility = activeTab == NotchTab.Notes ? Visibility.Visible : Visibility.Collapsed;
+        TimerPanel.Visibility = activeTab == NotchTab.Timer ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
@@ -592,9 +645,16 @@ public partial class MainWindow : Window
         NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
         NavShelfButton.Style = activeTab == NotchTab.Shelf ? activeStyle : normalStyle;
         NavNotesButton.Style = activeTab == NotchTab.Notes ? activeStyle : normalStyle;
+        NavTimerButton.Style = activeTab == NotchTab.Timer ? activeStyle : normalStyle;
         NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        if (activeTab == NotchTab.Notes)
+        if (activeTab == NotchTab.Timer)
+        {
+            HeaderTitleText.Text = "Focus";
+            HeaderAccentDot.Fill = _viewModel.Timer.AccentBrush;
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
+        else if (activeTab == NotchTab.Notes)
         {
             HeaderTitleText.Text = "Quick Notes";
             HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
@@ -628,6 +688,7 @@ public partial class MainWindow : Window
         }
 
         UpdateMediaProgressTimer();
+        UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
     }
 
@@ -723,6 +784,7 @@ public partial class MainWindow : Window
     private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         UpdateMediaProgressTimer();
+        UpdateFocusVisualTimer();
         UpdatePlaybackBarsAnimation();
     }
 
@@ -742,6 +804,8 @@ public partial class MainWindow : Window
         {
             _isSystemSuspended = false;
             RepositionOnSelectedMonitor();
+            _viewModel.Timer.HandleSystemResumed();
+            UpdateFocusVisualTimer();
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
         });
@@ -1045,30 +1109,21 @@ public partial class MainWindow : Window
         _isShutdownInProgress = true;
         try
         {
-            while (!_allowDiscardOnExit && _viewModel.Notes.HasUnsavedChanges)
+            var canExit = await ShutdownCoordinator.RunAsync(
+                hasUnsavedNotes: () => _viewModel.Notes.HasUnsavedChanges,
+                flushNotesAsync: () => _viewModel.Notes.FlushPendingSaveAsync(),
+                promptNotesFailure: () => PromptShutdownChoice(
+                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved notes\nCancel: Keep Moxi open",
+                    "Unsaved Quick Notes"),
+                flushTimerAsync: () => _viewModel.Timer.FlushPendingSavesAsync(),
+                promptTimerFailure: () => PromptShutdownChoice(
+                    "Moxi could not save your Focus Timer state locally.\n\nYes: Retry saving\nNo: Exit without saving timer state\nCancel: Keep Moxi open",
+                    "Unsaved Focus Timer"),
+                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown());
+
+            if (!canExit)
             {
-                var saved = await _viewModel.Notes.FlushPendingSaveAsync();
-                if (saved)
-                {
-                    break;
-                }
-
-                var choice = MessageBox.Show(
-                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved changes\nCancel: Keep Moxi open",
-                    "Unsaved Quick Notes",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
-
-                if (choice == MessageBoxResult.Cancel)
-                {
-                    return;
-                }
-
-                if (choice == MessageBoxResult.No)
-                {
-                    _allowDiscardOnExit = true;
-                    break;
-                }
+                return;
             }
 
             _isExiting = true;
@@ -1083,4 +1138,12 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    private static ShutdownFailureChoice PromptShutdownChoice(string message, string title) =>
+        MessageBox.Show(message, title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning) switch
+        {
+            MessageBoxResult.Yes => ShutdownFailureChoice.Retry,
+            MessageBoxResult.No => ShutdownFailureChoice.Discard,
+            _ => ShutdownFailureChoice.Cancel,
+        };
 }

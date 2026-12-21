@@ -30,7 +30,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Calendar and clock display in the notch shell (live minute-aligned clock & date)
 - [x] Media playback controls (Windows Global System Media Transport Controls)
 - [x] Opt-in clipboard history (memory-only, event-driven `WM_CLIPBOARDUPDATE`, search, pin, copy, delete, clear confirmation)
-- [ ] Focus timer widget
+- [x] Focus timer widget (Pomodoro engine, monotonic + UTC deadline recovery, sleep/resume, optional tray notification & sound, local daily stats)
 - [x] Quick notes (local-only, DPAPI CurrentUser encrypted storage, debounced autosave, search, pin, undo delete)
 - [ ] System resource monitoring (event/low-frequency sampling)
 - [x] File shelf and drag-and-drop (memory-only path references, max 12 items, native copy-only drag-out, UNC/device/network rejection)
@@ -48,6 +48,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 - [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
 - [ ] Sustained Release-mode active playback benchmarks
+- [ ] Sustained Release-mode active focus timer and combined media+timer benchmarks
 - [ ] Physical display power-off and wake testing
 - [ ] Sleep and resume testing
 - [ ] Mixed-DPI multi-monitor testing

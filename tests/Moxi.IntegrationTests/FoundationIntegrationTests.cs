@@ -6,6 +6,7 @@ using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
 using Moxi.Widgets.Notes;
 using Moxi.Widgets.Shelf;
+using Moxi.Widgets.Timer;
 using Xunit;
 
 namespace Moxi.IntegrationTests;
@@ -66,16 +67,18 @@ public sealed class FoundationIntegrationTests : IDisposable
             new ClipboardWidgetDescriptor(),
             new ShelfWidgetDescriptor(),
             new NotesWidgetDescriptor(),
+            new TimerWidgetDescriptor(),
         ]);
 
         var all = registry.GetAll();
 
-        Assert.Equal(5, all.Count);
+        Assert.Equal(6, all.Count);
         Assert.Equal(MediaWidgetDescriptor.WidgetId, all[0].Id);
         Assert.Equal(ClockWidgetDescriptor.WidgetId, all[1].Id);
         Assert.Equal(ClipboardWidgetDescriptor.WidgetId, all[2].Id);
         Assert.Equal(ShelfWidgetDescriptor.WidgetId, all[3].Id);
         Assert.Equal(NotesWidgetDescriptor.WidgetId, all[4].Id);
+        Assert.Equal(TimerWidgetDescriptor.WidgetId, all[5].Id);
     }
 
     public void Dispose()

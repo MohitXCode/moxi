@@ -9,17 +9,20 @@ using Moxi.Core.Notch;
 using Moxi.Core.Notes;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
+using Moxi.Core.Timer;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Media;
 using Moxi.Platform.Windows.Notes;
 using Moxi.Platform.Windows.Shelf;
+using Moxi.Platform.Windows.Timer;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
 using Moxi.Widgets.Notes;
 using Moxi.Widgets.Shelf;
+using Moxi.Widgets.Timer;
 
 namespace Moxi.App;
 
@@ -35,6 +38,7 @@ public static class Program
         var previewClipboardScenario = GetArgValue(args, "--preview-clipboard-scenario");
         var previewShelfScenario = GetArgValue(args, "--preview-shelf-scenario");
         var previewNotesScenario = GetArgValue(args, "--preview-notes-scenario");
+        var previewTimerScenario = GetArgValue(args, "--preview-timer-scenario");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -88,6 +92,12 @@ public static class Program
                     Preview.PreviewNoteStore.SeedScenarioAsync(vm.Notes, previewNotesScenario, previewNoteStore).GetAwaiter().GetResult();
                 }
 
+                if (!string.IsNullOrEmpty(previewTimerScenario))
+                {
+                    var engine = host.Services.GetRequiredService<FocusTimerEngine>();
+                    Preview.PreviewFocusTimerStore.SeedScenario(engine, vm.Timer, previewTimerScenario);
+                }
+
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Clipboard;
@@ -99,6 +109,10 @@ public static class Program
                 else if (string.Equals(previewTab, "notes", StringComparison.OrdinalIgnoreCase))
                 {
                     vm.ActiveTab = NotchTab.Notes;
+                }
+                else if (string.Equals(previewTab, "timer", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ActiveTab = NotchTab.Timer;
                 }
                 else if (string.Equals(previewTab, "media", StringComparison.OrdinalIgnoreCase))
                 {
@@ -145,6 +159,7 @@ public static class Program
             services.AddSingleton<IClipboardService, Preview.PreviewClipboardService>();
             services.AddSingleton<IShellFileService, Preview.PreviewShellFileService>();
             services.AddSingleton<INoteStore, Preview.PreviewNoteStore>();
+            services.AddSingleton<IFocusTimerStore, Preview.PreviewFocusTimerStore>();
         }
         else
         {
@@ -156,6 +171,11 @@ public static class Program
                 var paths = provider.GetRequiredService<IAppPaths>();
                 return new WindowsNoteStore(System.IO.Path.Combine(paths.ConfigDirectory, "notes", "notes.dat"));
             });
+            services.AddSingleton<IFocusTimerStore>(provider =>
+            {
+                var paths = provider.GetRequiredService<IAppPaths>();
+                return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
+            });
         }
 #else
         services.AddSingleton<IMediaSessionService, WindowsMediaSessionService>();
@@ -166,12 +186,19 @@ public static class Program
             var paths = provider.GetRequiredService<IAppPaths>();
             return new WindowsNoteStore(System.IO.Path.Combine(paths.ConfigDirectory, "notes", "notes.dat"));
         });
+        services.AddSingleton<IFocusTimerStore>(provider =>
+        {
+            var paths = provider.GetRequiredService<IAppPaths>();
+            return new WindowsFocusTimerStore(System.IO.Path.Combine(paths.ConfigDirectory, "timer.json"));
+        });
 #endif
 
         services.AddSingleton<ClipboardHistory>();
         services.AddSingleton<FileShelf>();
         services.AddSingleton<FileIconProvider>();
         services.AddSingleton<NoteBook>();
+        services.AddSingleton<FocusTimerEngine>();
+        services.AddSingleton<TimerNotificationService>();
         services.AddSingleton<NotchStateMachine>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<GlobalHotkeyService>();
@@ -182,11 +209,17 @@ public static class Program
         services.AddSingleton<IMoxiWidget, ClipboardWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, ShelfWidgetDescriptor>();
         services.AddSingleton<IMoxiWidget, NotesWidgetDescriptor>();
+        services.AddSingleton<IMoxiWidget, TimerWidgetDescriptor>();
         services.AddSingleton<WidgetRegistry>();
 
         services.AddSingleton<MediaViewModel>();
         services.AddSingleton<ClipboardViewModel>();
         services.AddSingleton<NotesViewModel>();
+        services.AddSingleton(provider => new TimerViewModel(
+            provider.GetRequiredService<FocusTimerEngine>(),
+            provider.GetRequiredService<IFocusTimerStore>(),
+            TimeProvider.System,
+            provider.GetRequiredService<TimerNotificationService>().NotifyPhaseCompleted));
         services.AddSingleton(provider => new ShelfViewModel(
             provider.GetRequiredService<FileShelf>(),
             provider.GetRequiredService<IShellFileService>(),
