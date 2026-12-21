@@ -130,10 +130,10 @@
       </DockPanel>
     </Grid>
 
-    <!-- Expanded layer: media player when media is active, clean clock otherwise -->
+    <!-- Expanded layer: tabbed experience (Home, Media, Clipboard) -->
     <Grid x:Name="ExpandedLayer"
           Width="{StaticResource NotchExpandedWidth}"
-          Height="{StaticResource NotchExpandedHeight}"
+          Height="{StaticResource NotchClipboardHeight}"
           HorizontalAlignment="Center"
           VerticalAlignment="Top"
           Opacity="0"
@@ -141,124 +141,184 @@
           MouseEnter="OnNotchMouseEnter"
           MouseLeave="OnNotchMouseLeave"
           MouseRightButtonUp="OnNotchRightClick">
-      <Grid Margin="22,12,22,16">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto" />
-          <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <!-- Header row: brand or active media source + optional session switcher + pin button -->
-        <DockPanel Grid.Row="0" LastChildFill="False">
-          <StackPanel Orientation="Horizontal"
-                      DockPanel.Dock="Left"
-                      VerticalAlignment="Center">
-            <Ellipse x:Name="HeaderAccentDot"
-                     Width="6"
-                     Height="6"
-                     Margin="0,0,8,0"
-                     Fill="{DynamicResource MoxiAccentBrush}" />
-            <TextBlock x:Name="HeaderTitleText"
-                       Text="Moxi"
-                       FontFamily="{StaticResource MoxiFontFamily}"
-                       FontSize="12"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource MoxiSecondaryTextBrush}"
-                       VerticalAlignment="Center" />
-            <Button x:Name="SessionSwitcherButton"
-                    Content="Switch"
-                    Visibility="Collapsed"
-                    Margin="10,0,0,0"
-                    Padding="8,2"
-                    FontFamily="{StaticResource MoxiFontFamily}"
-                    FontSize="10.5"
-                    FontWeight="Medium"
-                    Foreground="{DynamicResource MoxiSecondaryTextBrush}"
-                    Background="{DynamicResource MoxiSecondarySurfaceBrush}"
-                    BorderThickness="0"
-                    Cursor="Hand"
-                    Click="OnSessionSwitcherClick"
-                    AutomationProperties.Name="Switch media source">
-              <Button.Template>
-                <ControlTemplate TargetType="Button">
-                  <Border x:Name="Pill"
-                          Background="{TemplateBinding Background}"
-                          CornerRadius="999"
-                          Padding="{TemplateBinding Padding}">
-                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  </Border>
-                  <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
-                      <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
-                    </Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </Button.Template>
-              <Button.ContextMenu>
-                <ContextMenu x:Name="SessionMenu" Style="{StaticResource MoxiContextMenuStyle}" />
-              </Button.ContextMenu>
-            </Button>
-          </StackPanel>
-
-          <Button x:Name="PinButton"
-                  DockPanel.Dock="Right"
-                  Command="{Binding TogglePinCommand}"
-                  Style="{StaticResource MoxiIconButtonStyle}"
-                  ToolTip="Pin notch open"
-                  AutomationProperties.Name="Pin or unpin Moxi notch">
-            <Path Width="14"
-                  Height="14"
-                  Stretch="Uniform"
-                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                  Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z" />
-          </Button>
-        </DockPanel>
-
-        <!-- Default expanded clock content (shown when no media session is active) -->
-        <Grid x:Name="ExpandedClockContent" Grid.Row="1">
+      <Grid x:Name="ExpandedContentFrame"
+            Height="{StaticResource NotchExpandedHeight}"
+            VerticalAlignment="Top">
+        <Grid Margin="22,12,22,16">
           <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
           </Grid.RowDefinitions>
 
-          <StackPanel Grid.Row="0"
-                      VerticalAlignment="Center"
-                      HorizontalAlignment="Left"
-                      Margin="0,2,0,0">
-            <TextBlock Text="{Binding HeroTimeText}"
-                       Style="{StaticResource MoxiClockHeroStyle}"
-                       AutomationProperties.Name="Current time" />
-            <TextBlock Text="{Binding DateText}"
-                       Style="{StaticResource MoxiDateTextStyle}"
-                       Margin="1,4,0,0"
-                       AutomationProperties.Name="Current date" />
-          </StackPanel>
-
-          <Border Grid.Row="1"
-                  BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
-                  BorderThickness="0,1,0,0"
-                  Padding="0,10,0,0">
-            <DockPanel LastChildFill="False">
-              <TextBlock x:Name="StateCaption"
-                         DockPanel.Dock="Left"
-                         Text="Click or Esc to collapse"
-                         Style="{StaticResource MoxiCaptionStyle}"
-                         VerticalAlignment="Center" />
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding ShortcutHintText}"
-                         Style="{StaticResource MoxiCaptionStyle}"
+          <!-- Header row: brand/source + compact widget switcher + pin button -->
+          <DockPanel Grid.Row="0" LastChildFill="False">
+            <StackPanel Orientation="Horizontal"
+                        DockPanel.Dock="Left"
+                        VerticalAlignment="Center">
+              <Ellipse x:Name="HeaderAccentDot"
+                       Width="6"
+                       Height="6"
+                       Margin="0,0,8,0"
+                       Fill="{DynamicResource MoxiAccentBrush}" />
+              <TextBlock x:Name="HeaderTitleText"
+                         Text="Moxi"
+                         FontFamily="{StaticResource MoxiFontFamily}"
+                         FontSize="12"
+                         FontWeight="SemiBold"
                          Foreground="{DynamicResource MoxiSecondaryTextBrush}"
                          VerticalAlignment="Center" />
-            </DockPanel>
-          </Border>
-        </Grid>
+              <Button x:Name="SessionSwitcherButton"
+                      Content="Switch"
+                      Visibility="Collapsed"
+                      Margin="8,0,0,0"
+                      Padding="8,2"
+                      FontFamily="{StaticResource MoxiFontFamily}"
+                      FontSize="10.5"
+                      FontWeight="Medium"
+                      Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                      Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+                      BorderThickness="0"
+                      Cursor="Hand"
+                      Click="OnSessionSwitcherClick"
+                      AutomationProperties.Name="Switch media source">
+                <Button.Template>
+                  <ControlTemplate TargetType="Button">
+                    <Border x:Name="Pill"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="7"
+                            Padding="{TemplateBinding Padding}">
+                      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Button.Template>
+                <Button.ContextMenu>
+                  <ContextMenu x:Name="SessionMenu" Style="{StaticResource MoxiContextMenuStyle}" />
+                </Button.ContextMenu>
+              </Button>
+            </StackPanel>
 
-        <!-- Active media player content -->
-        <controls:MediaPlayerControl x:Name="MediaPlayer"
+            <StackPanel Orientation="Horizontal"
+                        DockPanel.Dock="Right"
+                        VerticalAlignment="Center">
+              <!-- Compact widget navigation icons -->
+              <Button x:Name="NavHomeButton"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="26"
+                      Height="26"
+                      Margin="0,0,2,0"
+                      Click="OnNavHomeClick"
+                      ToolTip="Home"
+                      AutomationProperties.Name="Home widget">
+                <Path Width="12"
+                      Height="12"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z" />
+              </Button>
+              <Button x:Name="NavMediaButton"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="26"
+                      Height="26"
+                      Margin="0,0,2,0"
+                      Click="OnNavMediaClick"
+                      ToolTip="Media"
+                      AutomationProperties.Name="Media widget">
+                <Path Width="12"
+                      Height="12"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M12,3V13.55A4,4 0 1,0 14,17V7H18V3H12Z" />
+              </Button>
+              <Button x:Name="NavClipboardButton"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="26"
+                      Height="26"
+                      Margin="0,0,6,0"
+                      Click="OnNavClipboardClick"
+                      ToolTip="Clipboard"
+                      AutomationProperties.Name="Clipboard widget">
+                <Path Width="12"
+                      Height="12"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M7,7H17V5H19V19H5V5H7V7Z" />
+              </Button>
+
+              <Button x:Name="PinButton"
+                      Command="{Binding TogglePinCommand}"
+                      Style="{StaticResource MoxiIconButtonStyle}"
+                      Width="28"
+                      Height="28"
+                      ToolTip="Pin notch open"
+                      AutomationProperties.Name="Pin or unpin Moxi notch">
+                <Path Width="13"
+                      Height="13"
+                      Stretch="Uniform"
+                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z" />
+              </Button>
+            </StackPanel>
+          </DockPanel>
+
+          <!-- Default expanded clock content (Home tab) -->
+          <Grid x:Name="ExpandedClockContent" Grid.Row="1">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Left"
+                        Margin="0,2,0,0">
+              <TextBlock Text="{Binding HeroTimeText}"
+                         Style="{StaticResource MoxiClockHeroStyle}"
+                         AutomationProperties.Name="Current time" />
+              <TextBlock Text="{Binding DateText}"
+                         Style="{StaticResource MoxiDateTextStyle}"
+                         Margin="1,4,0,0"
+                         AutomationProperties.Name="Current date" />
+            </StackPanel>
+
+            <Border Grid.Row="1"
+                    BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="0,10,0,0">
+              <DockPanel LastChildFill="False">
+                <TextBlock x:Name="StateCaption"
+                           DockPanel.Dock="Left"
+                           Text="Click or Esc to collapse"
+                           Style="{StaticResource MoxiCaptionStyle}"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Right"
+                           Text="{Binding ShortcutHintText}"
+                           Style="{StaticResource MoxiCaptionStyle}"
+                           Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                           VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+          </Grid>
+
+          <!-- Active media player content (Media tab) -->
+          <controls:MediaPlayerControl x:Name="MediaPlayer"
+                                       Grid.Row="1"
+                                       Margin="0,8,0,0"
+                                       Visibility="Collapsed"
+                                       DataContext="{Binding Media}" />
+
+          <!-- Privacy-first clipboard history content (Clipboard tab) -->
+          <controls:ClipboardControl x:Name="ClipboardPanel"
                                      Grid.Row="1"
-                                     Margin="0,8,0,0"
+                                     Margin="0,6,0,0"
                                      Visibility="Collapsed"
-                                     DataContext="{Binding Media}" />
+                                     DataContext="{Binding Clipboard}" />
+        </Grid>
       </Grid>
     </Grid>
   </Grid>

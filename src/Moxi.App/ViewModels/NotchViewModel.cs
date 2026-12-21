@@ -7,6 +7,16 @@ using Moxi.Core.Platform;
 namespace Moxi.App.ViewModels;
 
 /// <summary>
+/// Active widget tab inside the expanded Moxi notch.
+/// </summary>
+public enum NotchTab
+{
+    Home,
+    Media,
+    Clipboard,
+}
+
+/// <summary>
 /// View model driving the Moxi notch shell state, live clock presentation, and user preferences.
 /// </summary>
 public sealed partial class NotchViewModel : ObservableObject
@@ -35,16 +45,21 @@ public sealed partial class NotchViewModel : ObservableObject
     [ObservableProperty]
     private string _shortcutHintText = "Ctrl+Alt+Space";
 
+    [ObservableProperty]
+    private NotchTab _activeTab = NotchTab.Home;
+
     public NotchViewModel(
         NotchStateMachine stateMachine,
         IPlatformWindowService windowService,
         ISettingsStore settingsStore,
-        MediaViewModel mediaViewModel)
+        MediaViewModel mediaViewModel,
+        ClipboardViewModel clipboardViewModel)
     {
         StateMachine = stateMachine;
         _windowService = windowService;
         _settingsStore = settingsStore;
         Media = mediaViewModel;
+        Clipboard = clipboardViewModel;
 
         StateMachine.StateChanged += (_, state) =>
         {
@@ -58,6 +73,8 @@ public sealed partial class NotchViewModel : ObservableObject
     public NotchStateMachine StateMachine { get; }
 
     public MediaViewModel Media { get; }
+
+    public ClipboardViewModel Clipboard { get; }
 
     public bool ReduceMotion => _windowService.ShouldReduceMotion();
 

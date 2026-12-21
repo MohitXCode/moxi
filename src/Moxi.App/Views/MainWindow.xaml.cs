@@ -6,17 +6,19 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Moxi.App.ViewModels;
+using Moxi.Core.Clipboard;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Platform.Windows;
+using Moxi.Platform.Windows.Clipboard;
 
 namespace Moxi.App.Views;
 
 public partial class MainWindow : Window
 {
     private const double HostWidthDip = 440;
-    private const double HostHeightDip = 256;
+    private const double HostHeightDip = 340;
 
     private const double CollapsedWidth = 176;
     private const double CollapsedHeight = 34;
@@ -24,6 +26,7 @@ public partial class MainWindow : Window
 
     private const double ExpandedWidth = 380;
     private const double ExpandedHeight = 224;
+    private const double ClipboardExpandedHeight = 304;
     private const double ExpandedRadius = 26;
 
     private const double ShoulderWidth = 16;
@@ -35,6 +38,7 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayIconService;
     private readonly GlobalHotkeyService _hotkeyService;
     private readonly DisplayPowerMonitor _displayPowerMonitor;
+    private readonly IClipboardService _clipboardService;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -66,13 +70,15 @@ public partial class MainWindow : Window
         IPlatformWindowService windowService,
         TrayIconService trayIconService,
         GlobalHotkeyService hotkeyService,
-        DisplayPowerMonitor displayPowerMonitor)
+        DisplayPowerMonitor displayPowerMonitor,
+        IClipboardService clipboardService)
     {
         _viewModel = viewModel;
         _windowService = windowService;
         _trayIconService = trayIconService;
         _hotkeyService = hotkeyService;
         _displayPowerMonitor = displayPowerMonitor;
+        _clipboardService = clipboardService;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -90,7 +96,10 @@ public partial class MainWindow : Window
         _mediaProgressTimer.Tick += (_, _) => _viewModel.Media.RefreshProgress(DateTimeOffset.UtcNow);
 
         _viewModel.StateMachine.StateChanged += OnNotchStateChanged;
+        _viewModel.PropertyChanged += OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
+        ClipboardPanel.CloseRequested += (_, _) => _viewModel.StateMachine.RequestCollapse();
+        ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
         _windowService.SystemResumed += OnSystemResumed;
@@ -116,6 +125,11 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.Attach(this);
         _displayPowerMonitor.DisplayStateChanged += OnDisplayPowerChanged;
+
+        if (_clipboardService is WindowsClipboardService winClipboard)
+        {
+            winClipboard.Attach(this);
+        }
 
         var registered = _hotkeyService.Register(this);
         _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
@@ -150,6 +164,7 @@ public partial class MainWindow : Window
         _mediaProgressTimer.Stop();
 
         _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;
+        _viewModel.PropertyChanged -= OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged -= OnMediaPropertyChanged;
         _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _windowService.SystemSuspended -= OnSystemSuspended;
@@ -158,6 +173,8 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        _viewModel.Clipboard.Dispose();
+        _clipboardService.Dispose();
         _viewModel.Media.Dispose();
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
@@ -238,7 +255,12 @@ public partial class MainWindow : Window
     private void OnMouseLeaveTick(object? sender, EventArgs e)
     {
         _mouseLeaveTimer.Stop();
-        if (!_isPointerInside && !NotchContextMenu.IsOpen && !SessionMenu.IsOpen && !MediaPlayer.IsSeeking && !_viewModel.StateMachine.IsPinned)
+        if (!_isPointerInside
+            && !NotchContextMenu.IsOpen
+            && !SessionMenu.IsOpen
+            && !MediaPlayer.IsSeeking
+            && !ClipboardPanel.IsInteracting
+            && !_viewModel.StateMachine.IsPinned)
         {
             _viewModel.StateMachine.RequestCollapse();
         }
@@ -271,7 +293,7 @@ public partial class MainWindow : Window
 
         if (state == NotchState.Expanding)
         {
-            AnimateSurface(ExpandedWidth, ExpandedHeight, ExpandedRadius, expanding: true);
+            AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), ExpandedRadius, expanding: true);
             FadeContent(showExpanded: true);
         }
         else if (state == NotchState.Collapsing)
@@ -283,9 +305,10 @@ public partial class MainWindow : Window
         {
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
             StateCaption.Text = "Pinned open";
-            if (_currentWidth < ExpandedWidth - 1)
+            var targetHeight = GetTargetExpandedHeight();
+            if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1)
             {
-                AnimateSurface(ExpandedWidth, ExpandedHeight, ExpandedRadius, expanding: true);
+                AnimateSurface(ExpandedWidth, targetHeight, ExpandedRadius, expanding: true);
                 FadeContent(showExpanded: true);
             }
         }
@@ -304,6 +327,18 @@ public partial class MainWindow : Window
         UpdatePlaybackBarsAnimation();
     }
 
+    private void OnNotchViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
+        {
+            SyncMediaPresentation();
+            if (_viewModel.StateMachine.IsExpandedOrExpanding)
+            {
+                AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), ExpandedRadius, expanding: true);
+            }
+        }
+    }
+
     private void OnMediaPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MediaViewModel.HasActiveMedia)
@@ -313,24 +348,87 @@ public partial class MainWindow : Window
             or nameof(MediaViewModel.AccentBrush)
             or nameof(MediaViewModel.HasMultipleSessions))
         {
+            if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
+            {
+                // Keep Clipboard active if the user explicitly selected it; never interrupt active clipboard usage.
+                if (_viewModel.ActiveTab != NotchTab.Clipboard)
+                {
+                    _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
+                }
+            }
+
             SyncMediaPresentation();
         }
+    }
+
+    private double GetTargetExpandedHeight() =>
+        _viewModel.ActiveTab == NotchTab.Clipboard ? ClipboardExpandedHeight : ExpandedHeight;
+
+    private void OnNavHomeClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _viewModel.ActiveTab = NotchTab.Home;
+    }
+
+    private void OnNavMediaClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _viewModel.ActiveTab = NotchTab.Media;
+    }
+
+    private void OnNavClipboardClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _viewModel.ActiveTab = NotchTab.Clipboard;
     }
 
     private void SyncMediaPresentation()
     {
         var hasMedia = _viewModel.Media.HasActiveMedia;
+        var activeTab = _viewModel.ActiveTab;
+
+        // Collapsed notch always shows media pill when media is active, minimal clock otherwise.
         CollapsedClockContent.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
         CollapsedMediaContent.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
 
-        ExpandedClockContent.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
-        MediaPlayer.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+        // Expanded notch shows whichever tab the user (or auto-media fallback) selected.
+        ExpandedClockContent.Visibility = activeTab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
+        MediaPlayer.Visibility = activeTab == NotchTab.Media && hasMedia ? Visibility.Visible : Visibility.Collapsed;
+        if (activeTab == NotchTab.Media && !hasMedia)
+        {
+            ExpandedClockContent.Visibility = Visibility.Visible;
+        }
 
-        HeaderTitleText.Text = hasMedia ? _viewModel.Media.SourceName : "Moxi";
-        HeaderAccentDot.Fill = hasMedia ? _viewModel.Media.AccentBrush : (Brush)FindResource("MoxiAccentBrush");
-        SessionSwitcherButton.Visibility = hasMedia && _viewModel.Media.HasMultipleSessions
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        ClipboardPanel.Visibility = activeTab == NotchTab.Clipboard ? Visibility.Visible : Visibility.Collapsed;
+        ExpandedContentFrame.Height = GetTargetExpandedHeight();
+
+        var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
+        var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
+        NavHomeButton.Style = activeTab == NotchTab.Home ? activeStyle : normalStyle;
+        NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
+        NavClipboardButton.Style = activeTab == NotchTab.Clipboard ? activeStyle : normalStyle;
+        NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+
+        if (activeTab == NotchTab.Clipboard)
+        {
+            HeaderTitleText.Text = "Clipboard";
+            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
+        else if (activeTab == NotchTab.Media && hasMedia)
+        {
+            HeaderTitleText.Text = _viewModel.Media.SourceName;
+            HeaderAccentDot.Fill = _viewModel.Media.AccentBrush;
+            SessionSwitcherButton.Visibility = _viewModel.Media.HasMultipleSessions
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        else
+        {
+            HeaderTitleText.Text = "Moxi";
+            HeaderAccentDot.Fill = (Brush)FindResource("MoxiAccentBrush");
+            SessionSwitcherButton.Visibility = Visibility.Collapsed;
+        }
 
         UpdateMediaProgressTimer();
         UpdatePlaybackBarsAnimation();

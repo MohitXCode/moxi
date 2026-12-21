@@ -12,6 +12,7 @@ In its current Pre-Alpha foundation state, Moxi:
 - Does **not** read the clipboard or monitor user files.
 - Defines a local configuration path at `%LOCALAPPDATA%\Moxi\settings.json` via `WindowsAppPaths` and `JsonSettingsStore`.
 - Reads active media metadata and artwork solely from Windows Global System Media Transport Controls (GSMTC) in memory — **no listening history is saved**, no metadata is uploaded, and no third-party artwork APIs are queried.
+- Provides an **opt-in, memory-only clipboard history** that is **disabled by default**. It does not read existing clipboard contents when enabled, listens only to future `WM_CLIPBOARDUPDATE` events after consent, respects Windows exclusion markers (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInHistory`), never writes clipboard entries to disk or logs, and clears all entries (including pinned ones) on erase or application exit.
 
 ## Intended Data Handling for Planned Features
 

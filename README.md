@@ -33,13 +33,13 @@ Core priorities:
 
 - **Dynamic notch shell:** Seamless black curved-shoulder vector geometry (`176×34` collapsed → `380×224` expanded) with smooth easing, hover-intent delay, click toggle, `Esc` collapse, pin mode, and dark right-click context menu.
 - **System-wide media player (Windows GSMTC):** Automatically detects active playback from compatible apps (Spotify, Chrome, Edge, Firefox, Apple Music, VLC, Media Player) with rounded album artwork, artwork-derived accent color, truncated title/artist metadata, drag-to-seek progress bar, live/unknown-duration support, vector transport controls, and multi-session switching (including duplicate app instances).
+- **Privacy-first clipboard history (opt-in, memory-only):** Disabled by default with a first-use consent screen. Event-driven (`WM_CLIPBOARDUPDATE`), stores up to 25 recent plain-text copies strictly in memory (cleared on exit), respects Windows exclusion markers, and includes search, pinning, copying, deletion, pause/resume, and inline clear confirmation.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
 - **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (28 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 
-- Clipboard history (opt-in, local-only)
 - File shelf and drag-and-drop
 - Quick notes and focus timer
 - System resource monitoring

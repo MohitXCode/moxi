@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Privacy-first, opt-in, **memory-only** clipboard history widget (`ClipboardHistory`, `ClipboardContentPolicy`, `IClipboardService`, `WindowsClipboardService`, `ClipboardWidgetDescriptor`, `ClipboardViewModel`, `ClipboardControl`). Disabled by default, event-driven (`AddClipboardFormatListener` / `WM_CLIPBOARDUPDATE`), respects Windows exclusion markers, prevents self-copy feedback loops, supports search, pinning, copying, deletion, pause/resume, and inline clear confirmation.
+- Compact expanded-notch widget navigation icons (`Home`, `Media`, `Clipboard`) keeping user-selected `Clipboard` active during new media events.
+- Isolated `#if DEBUG` `PreviewClipboardService` using strictly synthetic, non-sensitive sample data.
+- Unit and integration tests for `ClipboardHistory` and `ClipboardViewModel` (47 total passing tests).
 - Isolated `#if DEBUG` media preview harness (`src/Moxi.App/Preview/PreviewMediaSessionService.cs`) supporting deterministic scenarios (`clock`, `playing`, `paused`, `missing-artwork`, `long-title`, `podcast`, `livestream`, `multi-session`, `unsupported`) with locally generated artwork; compiled out of Release builds.
 - Automated `MediaViewModel` integration tests (`tests/Moxi.IntegrationTests/MediaViewModelTests.cs`) using a fake `IMediaSessionService` (28 total passing tests).
 - Self-contained Windows x64 packaging option (`-SelfContained`) in `scripts/package.ps1`.
