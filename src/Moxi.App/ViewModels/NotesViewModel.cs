@@ -9,8 +9,11 @@ namespace Moxi.App.ViewModels;
 /// <summary>
 /// Observable row item for a note in the Quick Notes list.
 /// </summary>
-public sealed class NoteListItemViewModel
+public sealed partial class NoteListItemViewModel : ObservableObject
 {
+    [ObservableProperty]
+    private bool _isSelected;
+
     public NoteListItemViewModel(Note note, DateTimeOffset nowUtc)
     {
         Note = note;
@@ -34,20 +37,21 @@ public sealed class NoteListItemViewModel
 
 /// <summary>
 /// View model driving Moxi's local-first, debounced-autosave Quick Notes widget.
-/// Protects against stale saves, never silently overwrites corrupted storage,
-/// and never logs note contents.
+/// Separates debounce cancellation from active saves so scheduled autosaves never cancel themselves,
+/// never silently overwrites corrupted storage, and never logs note contents.
 /// </summary>
 public sealed partial class NotesViewModel : ObservableObject, IDisposable
 {
     private readonly NoteBook _collection;
     private readonly INoteStore _store;
     private readonly int _autosaveDebounceMs;
+    private readonly SynchronizationContext? _uiContext;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private CancellationTokenSource? _debounceCts;
+    private readonly CancellationTokenSource _disposeCts = new();
     private long _editRevision;
     private long _savedRevision;
     private bool _isLoaded;
-    private bool _isCorruptedBlocked;
     private bool _suppressContentCallback;
     private bool _disposed;
     private Note? _lastDeletedNote;
@@ -69,6 +73,9 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _canUndoDelete;
+
+    [ObservableProperty]
+    private bool _isStorageBlocked;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
@@ -106,6 +113,9 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _feedbackText = string.Empty;
 
+    [ObservableProperty]
+    private int _selectedIndex = -1;
+
     public NotesViewModel(
         NoteBook collection,
         INoteStore store,
@@ -114,6 +124,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         _collection = collection;
         _store = store;
         _autosaveDebounceMs = Math.Max(0, autosaveDebounceMs);
+        _uiContext = SynchronizationContext.Current;
     }
 
     public ObservableCollection<NoteListItemViewModel> VisibleNotes { get; } = [];
@@ -124,9 +135,18 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public bool IsDirty => Volatile.Read(ref _editRevision) != Volatile.Read(ref _savedRevision);
 
-    public event EventHandler<string>? CopyRequested;
+    public bool HasUnsavedChanges => IsDirty;
 
-    partial void OnSearchQueryChanged(string value) => RefreshList();
+    /// <summary>
+    /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
+    /// </summary>
+    public Func<string, bool>? CopyHandler { get; set; }
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        SelectedIndex = -1;
+        RefreshList();
+    }
 
     partial void OnEditorTextChanged(string value)
     {
@@ -137,6 +157,13 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (IsStorageBlocked)
+        {
+            SetError("Storage is locked for recovery. Retry loading before editing.");
+            SetSaveState(NoteSaveState.Error, "Storage error");
+            return;
+        }
+
         if (value.Length > _collection.MaxCharactersPerNote)
         {
             SetError($"Character limit reached ({_collection.MaxCharactersPerNote:N0} max). Changes not saved.");
@@ -144,11 +171,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        ClearError();
         var (updated, error) = _collection.TryUpdate(id, value, DateTimeOffset.UtcNow);
         if (updated is null)
         {
             SetError(error ?? "Unable to update note.");
+            SetSaveState(NoteSaveState.Error, "Update failed");
             return;
         }
 
@@ -164,18 +191,40 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var result = await _store.LoadAsync(cancellationToken);
+        await LoadFromStoreAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    public async Task RetryLoadAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await LoadFromStoreAsync(CancellationToken.None).ConfigureAwait(true);
+    }
+
+    private async Task LoadFromStoreAsync(CancellationToken cancellationToken)
+    {
+        var result = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
         _isLoaded = true;
 
         if (result.WasCorrupted)
         {
-            _isCorruptedBlocked = true;
+            IsStorageBlocked = true;
             SetError(result.ErrorMessage ?? "Notes storage is corrupted. Original file preserved.");
             SetSaveState(NoteSaveState.Error, "Storage error");
         }
         else
         {
+            IsStorageBlocked = false;
             _collection.LoadFrom(result.Notes);
+            if (SaveState == NoteSaveState.Error && !IsDirty)
+            {
+                ClearError();
+                SetSaveState(NoteSaveState.Idle, string.Empty);
+            }
         }
 
         RefreshList();
@@ -186,11 +235,30 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         var nowUtc = DateTimeOffset.UtcNow;
         var sorted = _collection.GetAllSorted();
         var filtered = NoteSearchService.Filter(sorted, SearchQuery);
+        var selectedId = SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count
+            ? VisibleNotes[SelectedIndex].Id
+            : (Guid?)null;
 
         VisibleNotes.Clear();
+        var restoredIndex = -1;
         for (var i = 0; i < filtered.Count; i++)
         {
-            VisibleNotes.Add(new NoteListItemViewModel(filtered[i], nowUtc));
+            var vm = new NoteListItemViewModel(filtered[i], nowUtc);
+            if (selectedId == vm.Id)
+            {
+                vm.IsSelected = true;
+                restoredIndex = i;
+            }
+
+            VisibleNotes.Add(vm);
+        }
+
+        SelectedIndex = restoredIndex >= 0
+            ? restoredIndex
+            : (VisibleNotes.Count > 0 && SelectedIndex >= 0 ? Math.Min(SelectedIndex, VisibleNotes.Count - 1) : -1);
+        if (SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count)
+        {
+            VisibleNotes[SelectedIndex].IsSelected = true;
         }
 
         HasNotes = sorted.Count > 0;
@@ -199,11 +267,54 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         FooterCountText = sorted.Count == 1 ? "1 note" : $"{sorted.Count} notes";
     }
 
+    public void MoveSelection(int delta)
+    {
+        if (VisibleNotes.Count == 0)
+        {
+            SelectedIndex = -1;
+            return;
+        }
+
+        var next = SelectedIndex < 0
+            ? (delta > 0 ? 0 : VisibleNotes.Count - 1)
+            : Math.Clamp(SelectedIndex + delta, 0, VisibleNotes.Count - 1);
+
+        SetSelectedIndex(next);
+    }
+
+    public void SetSelectedIndex(int index)
+    {
+        for (var i = 0; i < VisibleNotes.Count; i++)
+        {
+            VisibleNotes[i].IsSelected = i == index;
+        }
+
+        SelectedIndex = index;
+    }
+
+    public async Task OpenSelectedNoteAsync()
+    {
+        if (SelectedIndex >= 0 && SelectedIndex < VisibleNotes.Count)
+        {
+            await OpenNoteAsync(VisibleNotes[SelectedIndex]);
+        }
+    }
+
     [RelayCommand]
     public async Task CreateNoteAsync()
     {
-        await FlushPendingSaveAsync();
-        ClearError();
+        if (IsStorageBlocked)
+        {
+            SetError("Storage is locked for recovery. Retry loading before creating notes.");
+            return;
+        }
+
+        if (!await FlushPendingSaveAsync())
+        {
+            // Keep the current note open and error visible rather than hiding an unresolved save failure.
+            return;
+        }
+
         ClearFeedback();
         IsConfirmingDelete = false;
 
@@ -228,8 +339,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await FlushPendingSaveAsync();
-        ClearError();
+        if (!await FlushPendingSaveAsync())
+        {
+            return;
+        }
+
         ClearFeedback();
         IsConfirmingDelete = false;
 
@@ -243,7 +357,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task BackToListAsync()
     {
-        await FlushPendingSaveAsync();
+        if (!await FlushPendingSaveAsync())
+        {
+            return;
+        }
+
         IsConfirmingDelete = false;
         IsEditing = false;
         ActiveNoteId = null;
@@ -251,16 +369,16 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task SaveNowAsync()
+    public async Task<bool> SaveNowAsync()
     {
         CancelDebounce();
-        await FlushPendingSaveAsync();
+        return await FlushPendingSaveAsync();
     }
 
     [RelayCommand]
     private async Task TogglePinActiveNoteAsync()
     {
-        if (ActiveNoteId is not Guid id)
+        if (ActiveNoteId is not Guid id || IsStorageBlocked)
         {
             return;
         }
@@ -280,7 +398,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task TogglePinItemAsync(NoteListItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || IsStorageBlocked)
         {
             return;
         }
@@ -309,14 +427,14 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        CopyRequested?.Invoke(this, EditorText);
-        ShowFeedback("Copied");
+        var copied = CopyHandler?.Invoke(EditorText) ?? false;
+        ShowFeedback(copied ? "Copied" : "Copy failed");
     }
 
     [RelayCommand]
     private void RequestDelete()
     {
-        if (ActiveNoteId is null)
+        if (ActiveNoteId is null || IsStorageBlocked)
         {
             return;
         }
@@ -330,7 +448,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmDeleteAsync()
     {
-        if (ActiveNoteId is not Guid id)
+        if (ActiveNoteId is not Guid id || IsStorageBlocked)
         {
             IsConfirmingDelete = false;
             return;
@@ -339,6 +457,23 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
         _lastDeletedNote = _collection.GetById(id);
         _collection.Delete(id);
+        Interlocked.Increment(ref _editRevision);
+        RefreshList();
+
+        var saved = await FlushPendingSaveAsync();
+        if (!saved)
+        {
+            if (_lastDeletedNote is not null)
+            {
+                _collection.Restore(_lastDeletedNote);
+                _lastDeletedNote = null;
+                RefreshList();
+            }
+
+            IsConfirmingDelete = false;
+            return;
+        }
+
         CanUndoDelete = _lastDeletedNote is not null;
         IsConfirmingDelete = false;
         IsEditing = false;
@@ -346,71 +481,103 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         _suppressContentCallback = true;
         EditorText = string.Empty;
         _suppressContentCallback = false;
-
-        Interlocked.Increment(ref _editRevision);
-        RefreshList();
         ShowFeedback("Note deleted");
-        await FlushPendingSaveAsync();
     }
 
     [RelayCommand]
     private async Task UndoDeleteAsync()
     {
-        if (_lastDeletedNote is null)
+        if (_lastDeletedNote is null || IsStorageBlocked)
         {
             return;
         }
 
         var note = _lastDeletedNote;
-        _lastDeletedNote = null;
-        CanUndoDelete = false;
         _collection.Restore(note);
         Interlocked.Increment(ref _editRevision);
         RefreshList();
-        ShowFeedback("Note restored");
-        await FlushPendingSaveAsync();
+
+        if (await FlushPendingSaveAsync())
+        {
+            _lastDeletedNote = null;
+            CanUndoDelete = false;
+            ShowFeedback("Note restored");
+        }
+        else
+        {
+            _collection.Delete(note.Id);
+            RefreshList();
+        }
     }
 
-    public async Task FlushPendingSaveAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Flushes any dirty note changes to persistent storage without cancelling an active save.
+    /// Returns <c>true</c> only when all current edits are safely persisted (or nothing is dirty).
+    /// </summary>
+    public Task<bool> FlushPendingSaveAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || _isCorruptedBlocked || !IsDirty)
+        CancelDebounce();
+        return FlushCoreAsync(cancellationToken);
+    }
+
+    private async Task<bool> FlushCoreAsync(CancellationToken cancellationToken)
+    {
+        if (_disposed)
         {
-            return;
+            return !IsDirty;
         }
 
-        CancelDebounce();
-        await _saveGate.WaitAsync(cancellationToken);
+        if (IsStorageBlocked)
+        {
+            return false;
+        }
+
+        if (!IsDirty)
+        {
+            return true;
+        }
+
+        await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            while (!_disposed && !_isCorruptedBlocked)
+            while (!_disposed && !IsStorageBlocked)
             {
                 var targetRevision = Volatile.Read(ref _editRevision);
                 if (targetRevision == Volatile.Read(ref _savedRevision))
                 {
-                    return;
+                    return true;
                 }
 
-                SetSaveState(NoteSaveState.Saving, "Saving…");
+                PostToUi(() => SetSaveState(NoteSaveState.Saving, "Saving…"));
                 var snapshot = _collection.GetAllSorted();
-                await _store.SaveAsync(snapshot, cancellationToken);
+                await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 Volatile.Write(ref _savedRevision, targetRevision);
 
                 if (Volatile.Read(ref _editRevision) == targetRevision)
                 {
-                    ClearError();
-                    SetSaveState(NoteSaveState.Saved, "Saved");
-                    return;
+                    PostToUi(() =>
+                    {
+                        ClearError();
+                        SetSaveState(NoteSaveState.Saved, "Saved");
+                    });
+                    return true;
                 }
             }
+
+            return !IsDirty;
         }
         catch (OperationCanceledException)
         {
-            // Keep dirty state so edits are not falsely marked Saved.
+            return !IsDirty;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            SetError("Could not save notes locally.");
-            SetSaveState(NoteSaveState.Error, "Save failed");
+            PostToUi(() =>
+            {
+                SetError("Could not save notes locally.");
+                SetSaveState(NoteSaveState.Error, "Save failed");
+            });
+            return false;
         }
         finally
         {
@@ -448,6 +615,18 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         HasFeedback = false;
     }
 
+    private void PostToUi(Action action)
+    {
+        if (_uiContext is null || SynchronizationContext.Current == _uiContext)
+        {
+            action();
+        }
+        else
+        {
+            _uiContext.Post(_ => action(), null);
+        }
+    }
+
     private void OpenNoteInternal(Note note)
     {
         _suppressContentCallback = true;
@@ -457,7 +636,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         UpdateCharacterCount(note.Content);
         _suppressContentCallback = false;
         IsEditing = true;
-        if (!_isCorruptedBlocked)
+        if (!IsStorageBlocked && !IsDirty && SaveState != NoteSaveState.Error)
         {
             SetSaveState(NoteSaveState.Saved, "Saved");
         }
@@ -472,15 +651,15 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     private void ScheduleDebouncedSave()
     {
         CancelDebounce();
-        if (_isCorruptedBlocked || _disposed)
+        if (IsStorageBlocked || _disposed)
         {
             return;
         }
 
         SetSaveState(NoteSaveState.Saving, "Saving…");
-        var cts = new CancellationTokenSource();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         _debounceCts = cts;
-        var token = cts.Token;
+        var debounceToken = cts.Token;
 
         _ = Task.Run(async () =>
         {
@@ -488,16 +667,22 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             {
                 if (_autosaveDebounceMs > 0)
                 {
-                    await Task.Delay(_autosaveDebounceMs, token);
+                    await Task.Delay(_autosaveDebounceMs, debounceToken).ConfigureAwait(false);
                 }
 
-                await FlushPendingSaveAsync(token);
+                if (debounceToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                // Never pass debounceToken into FlushCoreAsync — a new keystroke must not kill an in-flight save.
+                await FlushCoreAsync(_disposeCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                // Superseded by newer keystroke or explicit flush.
+                // Superseded by a newer keystroke, explicit save, or disposal.
             }
-        }, token);
+        }, CancellationToken.None);
     }
 
     private void CancelDebounce()
@@ -505,8 +690,14 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         var cts = Interlocked.Exchange(ref _debounceCts, null);
         if (cts is not null)
         {
-            cts.Cancel();
-            cts.Dispose();
+            try
+            {
+                cts.Cancel();
+            }
+            finally
+            {
+                cts.Dispose();
+            }
         }
     }
 
@@ -519,6 +710,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         CancelDebounce();
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
         _saveGate.Dispose();
     }
 }

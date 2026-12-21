@@ -38,7 +38,7 @@ Core priorities:
 - **Quick Notes (local, DPAPI-encrypted):** Create, edit, search, pin, copy, and delete up to 100 plain-text notes (20,000 chars max) with 500 ms debounced autosave, atomic writes, corrupted-storage backup preservation, undo delete, and keyboard shortcuts (`Ctrl+N`, `Ctrl+S`, `Ctrl+F`, `Esc`). Encrypted at rest via Windows DPAPI (`CurrentUser`) at `%LOCALAPPDATA%\Moxi\notes\notes.dat`.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (105 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
+- **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`), widget registry, unit & integration test suites (110 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 

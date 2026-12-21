@@ -84,7 +84,8 @@ public static class Program
 
                 if (!string.IsNullOrEmpty(previewNotesScenario))
                 {
-                    Preview.PreviewNoteStore.SeedScenarioAsync(vm.Notes, previewNotesScenario).GetAwaiter().GetResult();
+                    var previewNoteStore = host.Services.GetRequiredService<INoteStore>() as Preview.PreviewNoteStore;
+                    Preview.PreviewNoteStore.SeedScenarioAsync(vm.Notes, previewNotesScenario, previewNoteStore).GetAwaiter().GetResult();
                 }
 
                 if (string.Equals(previewTab, "clipboard", StringComparison.OrdinalIgnoreCase))

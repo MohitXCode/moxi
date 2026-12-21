@@ -167,11 +167,23 @@
               Padding="8,5"
               Margin="0,0,0,6"
               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-        <TextBlock Text="{Binding ErrorMessage}"
-                   FontFamily="{StaticResource MoxiFontFamily}"
-                   FontSize="11"
-                   Foreground="#F2A2A2"
-                   TextWrapping="Wrap" />
+        <DockPanel>
+          <Button DockPanel.Dock="Right"
+                  Content="Retry"
+                  Command="{Binding RetryLoadCommand}"
+                  Style="{StaticResource MoxiNotesSecondaryBtn}"
+                  Click="OnActionClick"
+                  Margin="8,0,0,0"
+                  Padding="8,2"
+                  Visibility="{Binding IsStorageBlocked, Converter={StaticResource BoolToVis}}"
+                  AutomationProperties.Name="Retry loading notes" />
+          <TextBlock Text="{Binding ErrorMessage}"
+                     FontFamily="{StaticResource MoxiFontFamily}"
+                     FontSize="11"
+                     Foreground="#F2A2A2"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center" />
+        </DockPanel>
       </Border>
 
       <!-- Empty state -->
@@ -219,7 +231,7 @@
         <ScrollViewer.Resources>
           <Style TargetType="ScrollBar" BasedOn="{StaticResource MoxiSlimScrollBarStyle}" />
         </ScrollViewer.Resources>
-        <ItemsControl ItemsSource="{Binding VisibleNotes}">
+        <ItemsControl x:Name="NotesListControl" ItemsSource="{Binding VisibleNotes}">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Button Command="{Binding DataContext.OpenNoteCommand, ElementName=Root}"
@@ -232,9 +244,21 @@
                 <Button.Template>
                   <ControlTemplate TargetType="Button">
                     <Border x:Name="Card"
-                            Background="{DynamicResource MoxiElevatedSurfaceBrush}"
                             CornerRadius="9"
+                            BorderThickness="1"
                             Padding="10,7">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
+                          <Setter Property="BorderBrush" Value="Transparent" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                              <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
+                              <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
                       <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
                           <Path Width="10" Height="10" Stretch="Uniform" Fill="{DynamicResource MoxiAccentBrush}" Data="{StaticResource IconPin}" Margin="0,2,5,0" VerticalAlignment="Center" Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />

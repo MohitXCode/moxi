@@ -12,16 +12,27 @@ public sealed class PreviewNoteStore : INoteStore
 {
     private List<Note> _notes = [];
 
+    public bool FailOnSave { get; set; }
+
+    public bool ReturnCorrupted { get; set; }
+
     public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new NoteLoadResult(_notes.ToArray()));
+        Task.FromResult(ReturnCorrupted
+            ? new NoteLoadResult([], WasCorrupted: true, ErrorMessage: "Could not decrypt notes storage. Original file preserved.")
+            : new NoteLoadResult(_notes.ToArray()));
 
     public Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default)
     {
+        if (FailOnSave)
+        {
+            throw new System.IO.IOException("Simulated disk error in preview.");
+        }
+
         _notes = [.. notes];
         return Task.CompletedTask;
     }
 
-    public static async Task SeedScenarioAsync(NotesViewModel vm, string scenario)
+    public static async Task SeedScenarioAsync(NotesViewModel vm, string scenario, PreviewNoteStore? store = null)
     {
         var now = DateTimeOffset.UtcNow;
         switch (scenario.Trim().ToLowerInvariant())
@@ -67,10 +78,14 @@ public sealed class PreviewNoteStore : INoteStore
                 break;
 
             case "save-error":
+                if (store is not null)
+                {
+                    store.FailOnSave = true;
+                }
+
                 await vm.CreateNoteCommand.ExecuteAsync(null);
                 vm.EditorText = "Important note\nUnable to write to disk in preview.";
-                vm.SetError("Could not save notes locally.");
-                vm.SetSaveState(NoteSaveState.Error, "Save failed");
+                await vm.SaveNowAsync();
                 break;
 
             case "confirm-delete":
@@ -87,6 +102,27 @@ public sealed class PreviewNoteStore : INoteStore
                 vm.EditorText = "Grocery list\nCoffee beans and oat milk.";
                 await vm.BackToListCommand.ExecuteAsync(null);
                 vm.SearchQuery = "project";
+                break;
+
+            case "corrupted":
+                if (store is not null)
+                {
+                    store.ReturnCorrupted = true;
+                }
+
+                vm.IsStorageBlocked = true;
+                vm.SetError("Could not decrypt notes storage. Original file preserved.");
+                vm.SetSaveState(NoteSaveState.Error, "Storage error");
+                break;
+
+            case "selected":
+                await vm.CreateNoteCommand.ExecuteAsync(null);
+                vm.EditorText = "Sprint priorities\nArrow-key selection indicator.";
+                await vm.BackToListCommand.ExecuteAsync(null);
+                await vm.CreateNoteCommand.ExecuteAsync(null);
+                vm.EditorText = "Meeting notes\nReview the latest notch geometry.";
+                await vm.BackToListCommand.ExecuteAsync(null);
+                vm.SetSelectedIndex(0);
                 break;
 
             case "no-results":

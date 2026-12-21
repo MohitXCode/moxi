@@ -137,6 +137,176 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
         Assert.Equal("Keep me", vm.VisibleNotes[0].Title);
     }
 
+    [Fact]
+    public async Task NotesViewModel_RealDebouncedAutosave_PersistsWithoutExplicitSave_AndRestoresOnRestart()
+    {
+        var savedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var realStore = new WindowsNoteStore(_notesPath))
+        {
+            var notifyingStore = new NotifyingNoteStore(realStore, () => savedSignal.TrySetResult());
+            using var vm = new NotesViewModel(new NoteBook(), notifyingStore, autosaveDebounceMs: 60);
+            await vm.InitializeAsync();
+            await vm.CreateNoteCommand.ExecuteAsync(null);
+            vm.EditorText = "Autosave proof\nPersisted without SaveNowAsync!";
+
+            // Wait ONLY for the real debounced autosave — never call SaveNowAsync or FlushPendingSaveAsync.
+            var completed = await Task.WhenAny(savedSignal.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.Same(savedSignal.Task, completed);
+
+            // Allow final revision write and UI state update.
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (vm.IsDirty && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(15);
+            }
+
+            Assert.False(vm.IsDirty);
+            Assert.Equal(NoteSaveState.Saved, vm.SaveState);
+        }
+
+        // Simulate app restart with a brand new store & view model reading from disk.
+        using (var restartedStore = new WindowsNoteStore(_notesPath))
+        using (var restartedVm = new NotesViewModel(new NoteBook(), restartedStore))
+        {
+            await restartedVm.InitializeAsync();
+            Assert.Single(restartedVm.VisibleNotes);
+            Assert.Equal("Autosave proof", restartedVm.VisibleNotes[0].Title);
+            Assert.Equal("Autosave proof\nPersisted without SaveNowAsync!", restartedVm.VisibleNotes[0].Note.Content);
+        }
+    }
+
+    [Fact]
+    public async Task NotesViewModel_SaveFailureBlocksNavigationAndRetryPersists()
+    {
+        var store = new InMemoryNoteStore { FailOnSave = true };
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Unsaved edit\nMust not be lost";
+
+        var saved = await vm.SaveNowAsync();
+        Assert.False(saved);
+        Assert.Equal(NoteSaveState.Error, vm.SaveState);
+        Assert.True(vm.IsEditing);
+
+        // Navigation commands must NOT discard/hide an unresolved save failure.
+        await vm.BackToListCommand.ExecuteAsync(null);
+        Assert.True(vm.IsEditing);
+        Assert.True(vm.HasError);
+
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.Single(vm.VisibleNotes);
+
+        // Retry after resolving disk failure succeeds cleanly.
+        store.FailOnSave = false;
+        Assert.True(await vm.SaveNowAsync());
+        Assert.Equal(NoteSaveState.Saved, vm.SaveState);
+        Assert.False(vm.HasError);
+        await vm.BackToListCommand.ExecuteAsync(null);
+        Assert.False(vm.IsEditing);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_CopyFeedbackReflectsActualClipboardResult()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Note to copy";
+
+        vm.CopyHandler = _ => false;
+        vm.CopyActiveNoteCommand.Execute(null);
+        Assert.Equal("Copy failed", vm.FeedbackText);
+
+        vm.CopyHandler = _ => true;
+        vm.CopyActiveNoteCommand.Execute(null);
+        Assert.Equal("Copied", vm.FeedbackText);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_CorruptedStorageBlocksCreateAndAllowsRetryRecovery()
+    {
+        var store = new InMemoryNoteStore { ReturnCorrupted = true };
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+        await vm.InitializeAsync();
+
+        Assert.True(vm.IsStorageBlocked);
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.False(vm.IsEditing);
+        Assert.Equal(0, store.SaveCount);
+
+        store.ReturnCorrupted = false;
+        await vm.RetryLoadAsync();
+        Assert.False(vm.IsStorageBlocked);
+        Assert.False(vm.HasError);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_KeyboardSelectionMovesClampedAndPersistsLatestEditDuringSave()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var store = new BlockingNoteStore(entered, release);
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "First draft";
+        var save1 = vm.SaveNowAsync();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+
+        // Edit while save #1 is actively writing.
+        vm.EditorText = "Second draft";
+        release.Set();
+        Assert.True(await save1);
+
+        // Second draft must be persisted (older save never overwrites newer edit).
+        Assert.Contains(store.LastSaved, n => n.Content == "Second draft");
+
+        vm.MoveSelection(1);
+        Assert.Equal(0, vm.SelectedIndex);
+        vm.MoveSelection(1);
+        Assert.Equal(0, vm.SelectedIndex);
+    }
+
+    private sealed class NotifyingNoteStore(INoteStore inner, Action onSaved) : INoteStore
+    {
+        public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
+            inner.LoadAsync(cancellationToken);
+
+        public async Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default)
+        {
+            await inner.SaveAsync(notes, cancellationToken);
+            onSaved();
+        }
+    }
+
+    private sealed class BlockingNoteStore(ManualResetEventSlim entered, ManualResetEventSlim release) : INoteStore
+    {
+        private bool _blockedOnce;
+
+        public IReadOnlyList<Note> LastSaved { get; private set; } = [];
+
+        public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new NoteLoadResult([]));
+
+        public async Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default)
+        {
+            if (!_blockedOnce)
+            {
+                _blockedOnce = true;
+                await Task.Run(() =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(2), cancellationToken);
+                }, cancellationToken);
+            }
+
+            LastSaved = [.. notes];
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

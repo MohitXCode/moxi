@@ -69,6 +69,23 @@ public partial class NotesControl : UserControl
                     break;
             }
         }
+        else if (e.Key == Key.Down && !vm.IsEditing)
+        {
+            vm.MoveSelection(1);
+            ScrollSelectedIntoView(vm);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && !vm.IsEditing)
+        {
+            vm.MoveSelection(-1);
+            ScrollSelectedIntoView(vm);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && !vm.IsEditing && vm.SelectedIndex >= 0)
+        {
+            _ = vm.OpenSelectedNoteAsync();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape)
         {
             if (vm.IsConfirmingDelete)
@@ -81,6 +98,24 @@ public partial class NotesControl : UserControl
                 _ = vm.BackToListCommand.ExecuteAsync(null);
                 e.Handled = true;
             }
+            else if (!string.IsNullOrEmpty(vm.SearchQuery))
+            {
+                vm.SearchQuery = string.Empty;
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void ScrollSelectedIntoView(NotesViewModel vm)
+    {
+        if (vm.SelectedIndex < 0 || vm.SelectedIndex >= NotesListControl.Items.Count)
+        {
+            return;
+        }
+
+        if (NotesListControl.ItemContainerGenerator.ContainerFromIndex(vm.SelectedIndex) is FrameworkElement el)
+        {
+            el.BringIntoView();
         }
     }
 }

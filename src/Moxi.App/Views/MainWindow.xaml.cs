@@ -56,6 +56,8 @@ public partial class MainWindow : Window
     private double _currentRadius = CollapsedRadius;
     private bool _isPointerInside;
     private bool _isExiting;
+    private bool _isShutdownInProgress;
+    private bool _allowDiscardOnExit;
     private bool _animating;
     private DateTime _animStartUtc;
     private double _animFromWidth;
@@ -107,7 +109,7 @@ public partial class MainWindow : Window
         ClipboardPanel.CloseRequested += (_, _) => _viewModel.StateMachine.RequestCollapse();
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
-        _viewModel.Notes.CopyRequested += (_, text) => _clipboardService.TrySetText(text);
+        _viewModel.Notes.CopyHandler = text => _clipboardService.TrySetText(text);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
         _windowService.SystemResumed += OnSystemResumed;
@@ -183,7 +185,6 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
-        _viewModel.Notes.FlushPendingSaveAsync().GetAwaiter().GetResult();
         _viewModel.Notes.Dispose();
         _viewModel.Clipboard.Dispose();
         _clipboardService.Dispose();
@@ -1031,8 +1032,55 @@ public partial class MainWindow : Window
 
     private void ExitApplication()
     {
-        _isExiting = true;
-        Close();
-        Application.Current.Shutdown(0);
+        if (_isShutdownInProgress)
+        {
+            return;
+        }
+
+        _ = ExitApplicationAsync();
+    }
+
+    private async Task ExitApplicationAsync()
+    {
+        _isShutdownInProgress = true;
+        try
+        {
+            while (!_allowDiscardOnExit && _viewModel.Notes.HasUnsavedChanges)
+            {
+                var saved = await _viewModel.Notes.FlushPendingSaveAsync();
+                if (saved)
+                {
+                    break;
+                }
+
+                var choice = MessageBox.Show(
+                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved changes\nCancel: Keep Moxi open",
+                    "Unsaved Quick Notes",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (choice == MessageBoxResult.No)
+                {
+                    _allowDiscardOnExit = true;
+                    break;
+                }
+            }
+
+            _isExiting = true;
+            Close();
+            Application.Current.Shutdown(0);
+        }
+        finally
+        {
+            if (!_isExiting)
+            {
+                _isShutdownInProgress = false;
+            }
+        }
     }
 }
