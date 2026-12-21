@@ -48,6 +48,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 - [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
 - [ ] Sustained Release-mode active playback benchmarks
+- [ ] Sustained Release-mode active focus timer and combined media+timer benchmarks
 - [ ] Physical display power-off and wake testing
 - [ ] Sleep and resume testing
 - [ ] Mixed-DPI multi-monitor testing

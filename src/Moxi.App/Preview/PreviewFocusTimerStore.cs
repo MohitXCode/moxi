@@ -128,6 +128,26 @@ public sealed class PreviewFocusTimerStore : IFocusTimerStore
                 vm.ToggleSettingsCommand.Execute(null);
                 break;
 
+            case "next-focus":
+                engine.Restore(new FocusTimerSnapshot
+                {
+                    Phase = FocusPhase.Focus,
+                    State = FocusTimerState.Running,
+                    DurationTicks = TimeSpan.FromMinutes(25).Ticks,
+                    RemainingTicks = TimeSpan.FromMinutes(19).Add(TimeSpan.FromSeconds(12)).Ticks,
+                    EndsAtUtc = now + TimeSpan.FromMinutes(19) + TimeSpan.FromSeconds(12),
+                    Options = new FocusTimerOptions { FocusMinutes = 45 },
+                    Stats = new FocusSessionStats
+                    {
+                        TodayDateKey = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        TodaySessions = 2,
+                        TodayMinutes = 50,
+                        CompletedInCycle = 2,
+                    },
+                });
+                vm.ShowFeedback("Next focus: 45m");
+                break;
+
             case "completed":
                 engine.Restore(new FocusTimerSnapshot
                 {

@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Moxi.App.ViewModels;
 using Moxi.Core.Clipboard;
+using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
@@ -58,7 +59,6 @@ public partial class MainWindow : Window
     private bool _isPointerInside;
     private bool _isExiting;
     private bool _isShutdownInProgress;
-    private bool _allowDiscardOnExit;
     private bool _animating;
     private DateTime _animStartUtc;
     private double _animFromWidth;
@@ -1109,58 +1109,21 @@ public partial class MainWindow : Window
         _isShutdownInProgress = true;
         try
         {
-            while (!_allowDiscardOnExit && _viewModel.Notes.HasUnsavedChanges)
-            {
-                var saved = await _viewModel.Notes.FlushPendingSaveAsync();
-                if (saved)
-                {
-                    // Recheck HasUnsavedChanges in case a newer edit occurred during the in-flight shutdown save.
-                    continue;
-                }
-
-                var choice = MessageBox.Show(
-                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved changes\nCancel: Keep Moxi open",
-                    "Unsaved Quick Notes",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
-
-                if (choice == MessageBoxResult.Cancel)
-                {
-                    return;
-                }
-
-                if (choice == MessageBoxResult.No)
-                {
-                    _allowDiscardOnExit = true;
-                    break;
-                }
-            }
-
-            while (!_allowDiscardOnExit)
-            {
-                var timerSaved = await _viewModel.Timer.FlushPendingSavesAsync();
-                if (timerSaved)
-                {
-                    break;
-                }
-
-                var timerChoice = MessageBox.Show(
+            var canExit = await ShutdownCoordinator.RunAsync(
+                hasUnsavedNotes: () => _viewModel.Notes.HasUnsavedChanges,
+                flushNotesAsync: () => _viewModel.Notes.FlushPendingSaveAsync(),
+                promptNotesFailure: () => PromptShutdownChoice(
+                    "Moxi could not save your Quick Notes locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved notes\nCancel: Keep Moxi open",
+                    "Unsaved Quick Notes"),
+                flushTimerAsync: () => _viewModel.Timer.FlushPendingSavesAsync(),
+                promptTimerFailure: () => PromptShutdownChoice(
                     "Moxi could not save your Focus Timer state locally.\n\nYes: Retry saving\nNo: Exit without saving timer state\nCancel: Keep Moxi open",
-                    "Unsaved Focus Timer",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
+                    "Unsaved Focus Timer"),
+                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown());
 
-                if (timerChoice == MessageBoxResult.Cancel)
-                {
-                    _viewModel.Timer.CancelShutdown();
-                    return;
-                }
-
-                if (timerChoice == MessageBoxResult.No)
-                {
-                    _allowDiscardOnExit = true;
-                    break;
-                }
+            if (!canExit)
+            {
+                return;
             }
 
             _isExiting = true;
@@ -1175,4 +1138,12 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    private static ShutdownFailureChoice PromptShutdownChoice(string message, string title) =>
+        MessageBox.Show(message, title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning) switch
+        {
+            MessageBoxResult.Yes => ShutdownFailureChoice.Retry,
+            MessageBoxResult.No => ShutdownFailureChoice.Discard,
+            _ => ShutdownFailureChoice.Cancel,
+        };
 }
