@@ -147,7 +147,7 @@ public sealed class CalendarViewModelTests
     public void NotchNavigationCatalog_ExposesPrimaryAndOverflowWidgetsCleanly()
     {
         var overflow = NotchNavigationCatalog.GetOverflowItems();
-        Assert.Equal([NotchTab.Clipboard, NotchTab.Shelf, NotchTab.Calendar], overflow.Select(i => i.Tab));
+        Assert.Equal([NotchTab.Clipboard, NotchTab.Shelf, NotchTab.Calendar, NotchTab.Monitor], overflow.Select(i => i.Tab));
         Assert.True(NotchNavigationCatalog.IsOverflow(NotchTab.Calendar));
         Assert.False(NotchNavigationCatalog.IsOverflow(NotchTab.Notes));
         Assert.True(NotchNavigationCatalog.SuppressesAutoMediaSwitch(NotchTab.Calendar));

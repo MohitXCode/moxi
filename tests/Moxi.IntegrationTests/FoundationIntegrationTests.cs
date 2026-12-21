@@ -5,6 +5,7 @@ using Moxi.Widgets.Calendar;
 using Moxi.Widgets.Clipboard;
 using Moxi.Widgets.Clock;
 using Moxi.Widgets.Media;
+using Moxi.Widgets.Monitoring;
 using Moxi.Widgets.Notes;
 using Moxi.Widgets.Shelf;
 using Moxi.Widgets.Timer;
@@ -70,11 +71,12 @@ public sealed class FoundationIntegrationTests : IDisposable
             new NotesWidgetDescriptor(),
             new TimerWidgetDescriptor(),
             new CalendarWidgetDescriptor(),
+            new SystemMonitorWidgetDescriptor(),
         ]);
 
         var all = registry.GetAll();
 
-        Assert.Equal(7, all.Count);
+        Assert.Equal(8, all.Count);
         Assert.Equal(MediaWidgetDescriptor.WidgetId, all[0].Id);
         Assert.Equal(ClockWidgetDescriptor.WidgetId, all[1].Id);
         Assert.Equal(ClipboardWidgetDescriptor.WidgetId, all[2].Id);
@@ -82,6 +84,7 @@ public sealed class FoundationIntegrationTests : IDisposable
         Assert.Equal(NotesWidgetDescriptor.WidgetId, all[4].Id);
         Assert.Equal(TimerWidgetDescriptor.WidgetId, all[5].Id);
         Assert.Equal(CalendarWidgetDescriptor.WidgetId, all[6].Id);
+        Assert.Equal(SystemMonitorWidgetDescriptor.WidgetId, all[7].Id);
     }
 
     public void Dispose()

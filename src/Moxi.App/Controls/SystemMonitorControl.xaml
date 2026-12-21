@@ -1,0 +1,225 @@
+<UserControl x:Class="Moxi.App.Controls.SystemMonitorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AutomationProperties.Name="System Monitor widget">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    <Style x:Key="MoxiMetricBarStyle" TargetType="ProgressBar">
+      <Setter Property="Height" Value="4" />
+      <Setter Property="Minimum" Value="0" />
+      <Setter Property="Maximum" Value="100" />
+      <Setter Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Border Background="{TemplateBinding Background}" CornerRadius="2" ClipToBounds="True">
+              <Grid x:Name="PART_Track">
+                <Border x:Name="PART_Indicator"
+                        HorizontalAlignment="Left"
+                        Background="{TemplateBinding Foreground}"
+                        CornerRadius="2" />
+              </Grid>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+
+  <Grid Margin="0,4,0,0" MouseLeftButtonUp="OnControlMouseLeftButtonUp">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <!-- Row 0: Primary utilization metrics (2 columns desktop, 3 columns laptop) -->
+    <Grid Grid.Row="0" Margin="0,4,0,12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <!-- CPU -->
+      <StackPanel Grid.Column="0" Margin="0,0,10,0">
+        <TextBlock Text="CPU"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="10.5"
+                   FontWeight="Medium"
+                   Foreground="{DynamicResource MoxiMutedTextBrush}" />
+        <TextBlock Text="{Binding CpuPercentText}"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="20"
+                   FontWeight="SemiBold"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                   Margin="0,2,0,5"
+                   AutomationProperties.Name="CPU utilization" />
+        <ProgressBar Style="{StaticResource MoxiMetricBarStyle}"
+                     Value="{Binding CpuPercentValue, Mode=OneWay}"
+                     Foreground="{Binding CpuAccentBrush}"
+                     AutomationProperties.Name="CPU usage bar" />
+        <TextBlock Text="{Binding CpuSubtitleText}"
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   FontSize="10"
+                   Margin="0,4,0,0"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+
+      <!-- Physical Memory -->
+      <StackPanel Grid.Column="1" Margin="0,0,10,0">
+        <TextBlock Text="Memory"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="10.5"
+                   FontWeight="Medium"
+                   Foreground="{DynamicResource MoxiMutedTextBrush}" />
+        <TextBlock Text="{Binding MemoryPercentText}"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="20"
+                   FontWeight="SemiBold"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                   Margin="0,2,0,5"
+                   AutomationProperties.Name="Physical memory utilization" />
+        <ProgressBar Style="{StaticResource MoxiMetricBarStyle}"
+                     Value="{Binding MemoryPercentValue, Mode=OneWay}"
+                     Foreground="{Binding MemoryAccentBrush}"
+                     AutomationProperties.Name="Memory usage bar" />
+        <TextBlock Text="{Binding MemoryDetailText}"
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   FontSize="10"
+                   Typography.NumeralAlignment="Tabular"
+                   Margin="0,4,0,0"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+
+      <!-- Battery (hidden on desktops without a system battery) -->
+      <StackPanel Grid.Column="2"
+                  Width="96"
+                  Visibility="{Binding HasBattery, Converter={StaticResource BoolToVis}}">
+        <TextBlock Text="Battery"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="10.5"
+                   FontWeight="Medium"
+                   Foreground="{DynamicResource MoxiMutedTextBrush}" />
+        <TextBlock Text="{Binding BatteryPercentText}"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="20"
+                   FontWeight="SemiBold"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                   Margin="0,2,0,5"
+                   AutomationProperties.Name="Battery percentage" />
+        <ProgressBar Style="{StaticResource MoxiMetricBarStyle}"
+                     Value="{Binding BatteryPercentValue, Mode=OneWay}"
+                     Foreground="{Binding BatteryAccentBrush}"
+                     AutomationProperties.Name="Battery level bar" />
+        <TextBlock Text="{Binding BatteryStatusText}"
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   FontSize="10"
+                   Margin="0,4,0,0"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Grid>
+
+    <!-- Row 1: Network throughput -->
+    <Border Grid.Row="1"
+            BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="0,10,0,10">
+      <StackPanel>
+        <DockPanel LastChildFill="False" Margin="0,0,0,6">
+          <TextBlock DockPanel.Dock="Left"
+                     Text="Network"
+                     FontFamily="{StaticResource MoxiFontFamily}"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+          <TextBlock DockPanel.Dock="Right"
+                     Text="{Binding NetworkStatusText}"
+                     Style="{StaticResource MoxiCaptionStyle}"
+                     FontSize="10" />
+        </DockPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0">
+            <TextBlock Text="Download" Style="{StaticResource MoxiCaptionStyle}" FontSize="10" />
+            <TextBlock Text="{Binding NetworkDownText}"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       Margin="0,1,0,0"
+                       AutomationProperties.Name="Network download throughput" />
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <TextBlock Text="Upload" Style="{StaticResource MoxiCaptionStyle}" FontSize="10" />
+            <TextBlock Text="{Binding NetworkUpText}"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       Margin="0,1,0,0"
+                       AutomationProperties.Name="Network upload throughput" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <!-- Row 2: Disk activity -->
+    <Border Grid.Row="2"
+            BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="0,10,0,0">
+      <StackPanel>
+        <DockPanel LastChildFill="False" Margin="0,0,0,6">
+          <TextBlock DockPanel.Dock="Left"
+                     Text="Disk activity"
+                     FontFamily="{StaticResource MoxiFontFamily}"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+          <TextBlock DockPanel.Dock="Right"
+                     Text="{Binding DiskStatusText}"
+                     Style="{StaticResource MoxiCaptionStyle}"
+                     FontSize="10" />
+        </DockPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0">
+            <TextBlock Text="Read" Style="{StaticResource MoxiCaptionStyle}" FontSize="10" />
+            <TextBlock Text="{Binding DiskReadText}"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       Margin="0,1,0,0"
+                       AutomationProperties.Name="Disk read throughput" />
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <TextBlock Text="Write" Style="{StaticResource MoxiCaptionStyle}" FontSize="10" />
+            <TextBlock Text="{Binding DiskWriteText}"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       Margin="0,1,0,0"
+                       AutomationProperties.Name="Disk write throughput" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

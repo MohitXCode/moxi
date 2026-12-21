@@ -19,6 +19,7 @@ public enum NotchTab
     Notes,
     Timer,
     Calendar,
+    Monitor,
 }
 
 /// <summary>
@@ -62,7 +63,8 @@ public sealed partial class NotchViewModel : ObservableObject
         ShelfViewModel shelfViewModel,
         NotesViewModel notesViewModel,
         TimerViewModel timerViewModel,
-        CalendarViewModel calendarViewModel)
+        CalendarViewModel calendarViewModel,
+        SystemMonitorViewModel monitorViewModel)
     {
         StateMachine = stateMachine;
         _windowService = windowService;
@@ -73,6 +75,7 @@ public sealed partial class NotchViewModel : ObservableObject
         Notes = notesViewModel;
         Timer = timerViewModel;
         Calendar = calendarViewModel;
+        Monitor = monitorViewModel;
 
         _settingsService.SettingsChanged += (_, settings) =>
         {
@@ -101,6 +104,8 @@ public sealed partial class NotchViewModel : ObservableObject
     public TimerViewModel Timer { get; }
 
     public CalendarViewModel Calendar { get; }
+
+    public SystemMonitorViewModel Monitor { get; }
 
     public bool ReduceMotion => _windowService.ShouldReduceMotion();
 
