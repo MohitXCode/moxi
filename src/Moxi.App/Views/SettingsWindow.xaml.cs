@@ -31,6 +31,7 @@ public partial class SettingsWindow : Window
         DataContext = _viewModel;
         Closing += OnWindowClosing;
         Deactivated += (_, _) => _viewModel.Shortcuts.CancelRecording();
+        SearchBox.GotKeyboardFocus += (_, _) => _viewModel.Shortcuts.CancelRecording();
         SourceInitialized += OnWindowSourceInitialized;
         if (_themeService is not null)
         {

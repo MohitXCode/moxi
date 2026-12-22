@@ -1527,6 +1527,11 @@ public partial class MainWindow : Window
 
     private void HandleShortcutAction(ShortcutAction action)
     {
+        if (_settingsWindowService.IsRecordingShortcut)
+        {
+            return;
+        }
+
         switch (action)
         {
             case ShortcutAction.ToggleExpand:

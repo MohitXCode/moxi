@@ -79,8 +79,13 @@ public sealed class SettingsWindowService : IDisposable
     public bool HasPendingChanges =>
         _currentWindow is { } window && window.ViewModel.HasPendingChanges;
 
+    public bool IsRecordingShortcut =>
+        _currentWindow is { } window && window.ViewModel.Shortcuts.IsRecording;
+
     public Task<bool> FlushPendingAsync() =>
         _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.FromResult(true);
+
+    public void DiscardPendingChanges() => _currentWindow?.ViewModel.DiscardPendingChanges();
 
     public void CloseIfOpen()
     {

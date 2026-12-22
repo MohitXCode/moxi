@@ -289,13 +289,41 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         var previousBinding = _currentSettings.GetBinding(action);
         var clearedBinding = new ShortcutBinding(action, null, IsEnabled: true);
-        _registrationService?.ApplyBinding(clearedBinding);
+        if (_registrationService is not null)
+        {
+            var clearStatus = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(clearedBinding)).ConfigureAwait(false);
+            if (!clearStatus.OperationSucceeded)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        GetItem(action).ErrorMessage = clearStatus.ErrorMessage;
+                    }
+                });
+                return false;
+            }
+        }
 
         var nextSettings = _currentSettings.WithBinding(clearedBinding);
         var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
-            _registrationService?.ApplyBinding(previousBinding);
+            if (_registrationService is not null)
+            {
+                var rollback = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previousBinding)).ConfigureAwait(false);
+                if (!rollback.OperationSucceeded)
+                {
+                    _uiDispatch(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            GetItem(action).ErrorMessage = "Could not save change and restoring the previous shortcut failed.";
+                        }
+                    });
+                }
+            }
+
             return false;
         }
 
@@ -384,11 +412,40 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
 
         var defaults = ShortcutSettings.CreateDefault();
-        var statuses = _registrationService?.ApplyAll(defaults);
+        var previousSettings = _currentSettings;
+        IReadOnlyList<ShortcutRegistrationStatus>? statuses = null;
+        if (_registrationService is not null)
+        {
+            statuses = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(defaults)).ConfigureAwait(false);
+            var failed = statuses.FirstOrDefault(s => !s.OperationSucceeded);
+            if (failed is not null)
+            {
+                // Restore previous working bindings after partial reset failure.
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(previousSettings)).ConfigureAwait(false);
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        foreach (var s in statuses.Where(x => !x.OperationSucceeded))
+                        {
+                            var item = GetItem(s.Action);
+                            item.ErrorMessage = s.ErrorMessage ?? "Default shortcut is unavailable.";
+                            item.IsUnavailable = !s.IsRegistered;
+                        }
+                    }
+                });
+                return false;
+            }
+        }
+
         var persisted = await PersistImmediateAsync(defaults).ConfigureAwait(false);
         if (!persisted)
         {
-            _registrationService?.ApplyAll(_currentSettings);
+            if (_registrationService is not null)
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(previousSettings)).ConfigureAwait(false);
+            }
+
             return false;
         }
 
@@ -397,14 +454,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             if (!_disposed)
             {
                 ApplySnapshot(defaults);
-                if (statuses is not null)
+                foreach (var item in Items)
                 {
-                    foreach (var s in statuses)
-                    {
-                        var item = GetItem(s.Action);
-                        item.ErrorMessage = s.ErrorMessage;
-                        item.IsUnavailable = !s.IsRegistered && !string.IsNullOrEmpty(s.ErrorMessage);
-                    }
+                    item.ErrorMessage = null;
+                    item.IsUnavailable = false;
                 }
             }
         });
@@ -414,6 +467,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     public async Task<bool> FlushPendingAsync()
     {
         Task prior;
+        ShortcutSettings? toRetry = null;
         lock (_stateSync)
         {
             prior = _activeWrites;
@@ -434,6 +488,31 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             {
                 return true;
             }
+
+            toRetry = _pendingSettings;
+        }
+
+        // Reconcile requested OS registration BEFORE committing pending preferences on retry.
+        if (_registrationService is not null && toRetry is not null)
+        {
+            var retryStatuses = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(toRetry)).ConfigureAwait(false);
+            if (retryStatuses.Any(s => !s.OperationSucceeded))
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(_currentSettings)).ConfigureAwait(false);
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        foreach (var s in retryStatuses.Where(x => !x.OperationSucceeded))
+                        {
+                            var item = GetItem(s.Action);
+                            item.ErrorMessage = s.ErrorMessage ?? "Could not re-register shortcut during retry.";
+                            item.IsUnavailable = !s.IsRegistered;
+                        }
+                    }
+                });
+                return false;
+            }
         }
 
         return await TrackWriteAsync(PersistPendingCoreAsync).ConfigureAwait(false);
@@ -441,9 +520,11 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     public void DiscardPendingChanges()
     {
+        ShortcutSettings authoritative;
         lock (_stateSync)
         {
-            _pendingSettings = _currentSettings;
+            authoritative = _currentSettings;
+            _pendingSettings = authoritative;
             _hasPending = false;
             _changeSeq++;
         }
@@ -452,8 +533,14 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             if (!_disposed)
             {
+                _registrationService?.ApplyAll(authoritative);
                 SaveError = null;
-                ApplySnapshot(_currentSettings);
+                ApplySnapshot(authoritative);
+                foreach (var item in Items)
+                {
+                    item.ErrorMessage = null;
+                    item.IsUnavailable = false;
+                }
             }
         });
     }

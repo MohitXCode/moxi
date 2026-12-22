@@ -143,9 +143,19 @@ public sealed class WindowsStartupService : IStartupService
         return true;
     }
 
-    public static bool IsOwnedByMoxi(StartupRegistryEntry entry, out string? registeredExecutable)
+    /// <summary>
+    /// Establishes conservative ownership: matches the canonical <paramref name="expectedExecutablePath"/>
+    /// (case-insensitive) and exact <c>--startup</c> argument. Unknown <c>Moxi.exe</c> copies at
+    /// unrelated paths are conservatively treated as ambiguous and left untouched.
+    /// </summary>
+    public static bool IsOwnedByMoxi(StartupRegistryEntry entry, string? expectedExecutablePath, out string? registeredExecutable)
     {
         registeredExecutable = null;
+        if (string.IsNullOrWhiteSpace(expectedExecutablePath))
+        {
+            return false;
+        }
+
         if (entry.ValueKind is not (RegistryValueKind.String or RegistryValueKind.ExpandString))
         {
             return false;
@@ -186,7 +196,19 @@ public sealed class WindowsStartupService : IStartupService
             }
         }
 
-        if (!string.Equals(Path.GetFileName(exePart), "Moxi.exe", StringComparison.OrdinalIgnoreCase))
+        string canonicalRegistered;
+        string canonicalExpected;
+        try
+        {
+            canonicalRegistered = Path.GetFullPath(exePart);
+            canonicalExpected = Path.GetFullPath(expectedExecutablePath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        if (!string.Equals(canonicalRegistered, canonicalExpected, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -198,7 +220,7 @@ public sealed class WindowsStartupService : IStartupService
             return false;
         }
 
-        registeredExecutable = exePart;
+        registeredExecutable = canonicalRegistered;
         return true;
     }
 
@@ -215,12 +237,13 @@ public sealed class WindowsStartupService : IStartupService
                 return new StartupRegistrationResult(true, StartupRegistrationState.Disabled, "Startup registration is off.");
             }
 
-            if (!IsOwnedByMoxi(entry, out _))
+            var currentExe = _executablePathProvider();
+            if (!IsOwnedByMoxi(entry, currentExe, out _))
             {
                 return new StartupRegistrationResult(
                     false,
                     StartupRegistrationState.OwnershipConflict,
-                    "Another application or modified entry uses the 'Moxi' startup name. Moxi will not overwrite or remove it.");
+                    "Another application or different installation uses the 'Moxi' startup entry. Moxi left it unchanged.");
             }
 
             if (IsDisabledByUserInStartupApproved())
@@ -231,7 +254,6 @@ public sealed class WindowsStartupService : IStartupService
                     "Disabled in Windows Startup Apps. Moxi will not override your Windows setting.");
             }
 
-            var currentExe = _executablePathProvider();
             if (!IsSafeExecutablePath(currentExe, out var reason))
             {
                 return new StartupRegistrationResult(false, StartupRegistrationState.MissingExecutable, reason ?? "Executable is missing.");
@@ -262,7 +284,8 @@ public sealed class WindowsStartupService : IStartupService
         try
         {
             var existing = _registry.ReadRunValue(ValueName);
-            if (existing is not null && !IsOwnedByMoxi(existing, out _))
+            var exePath = _executablePathProvider();
+            if (existing is not null && !IsOwnedByMoxi(existing, exePath, out _))
             {
                 return new StartupRegistrationResult(
                     false,
@@ -288,7 +311,6 @@ public sealed class WindowsStartupService : IStartupService
                     "Moxi is disabled in Windows Startup Apps. Re-enable it in Windows Settings first.");
             }
 
-            var exePath = _executablePathProvider();
             if (!IsSafeExecutablePath(exePath, out var reason))
             {
                 return new StartupRegistrationResult(

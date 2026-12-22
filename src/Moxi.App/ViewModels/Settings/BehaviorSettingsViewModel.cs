@@ -366,13 +366,19 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         IsResetConfirmationVisible = false;
 
-        // Remove startup registration cleanly if enabled, reporting errors honestly.
+        // Capture prior owned OS state before removing startup registration.
+        var priorOsEnabled = _startupService.GetState().State == StartupRegistrationState.Enabled;
         var startupResult = _startupService.SetEnabled(false);
         StartupState = startupResult.State;
         StartupStatusMessage = startupResult.Succeeded
             ? "Startup registration is off."
             : startupResult.Message;
         HasStartupError = !startupResult.Succeeded;
+
+        if (startupResult.Succeeded)
+        {
+            _rollbackStartupOsState ??= priorOsEnabled;
+        }
 
         var keepStartup = !startupResult.Succeeded && LaunchAtStartup;
 
@@ -466,9 +472,18 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _rollbackStartupOsState = null;
         }
 
+        StartupRegistrationResult? rollbackResult = null;
         if (osToRestore.HasValue)
         {
-            _ = _startupService.SetEnabled(osToRestore.Value);
+            rollbackResult = _startupService.SetEnabled(osToRestore.Value);
+            if (!rollbackResult.Succeeded)
+            {
+                // Preserve rollback intent so retry/UI reflects the failure honestly.
+                lock (_stateSync)
+                {
+                    _rollbackStartupOsState = osToRestore.Value;
+                }
+            }
         }
 
         var snapshot = _settingsService.Current;
@@ -476,9 +491,16 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         {
             if (!_disposed)
             {
-                SaveError = null;
+                SaveError = rollbackResult is { Succeeded: false }
+                    ? $"Could not restore Windows startup state: {rollbackResult.Message}"
+                    : null;
                 ApplySnapshot(snapshot);
                 RefreshStartupState();
+                if (rollbackResult is { Succeeded: false })
+                {
+                    HasStartupError = true;
+                    StartupStatusMessage = rollbackResult.Message;
+                }
             }
         });
     }

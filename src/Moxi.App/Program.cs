@@ -91,7 +91,17 @@ public static class Program
             app.InitializeComponent();
             var mainWindow = host.Services.GetRequiredService<MainWindow>();
             app.MainWindow = mainWindow;
-            mainWindow.Show();
+            var settingsSvcEarly = host.Services.GetRequiredService<MoxiSettingsService>();
+            var initialSettings = settingsSvcEarly.LoadAsync().GetAwaiter().GetResult();
+            if (!isPreview && initialSettings.Behavior.StartHiddenInTray)
+            {
+                // Create the native window handle for hotkeys/tray/power events without flashing the notch.
+                _ = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
+            }
+            else
+            {
+                mainWindow.Show();
+            }
 
 #if DEBUG
             if (isPreview)

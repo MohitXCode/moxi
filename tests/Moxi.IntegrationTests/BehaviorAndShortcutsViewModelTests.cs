@@ -218,6 +218,88 @@ public sealed class BehaviorAndShortcutsViewModelTests
     }
 
     [Fact]
+    public void WindowsHotkeyService_UnregisterFailure_KeepsPreviousIdReservedAndReportsError()
+    {
+        var allocated = new List<int>();
+        var failUnregister = false;
+        using var service = new WindowsHotkeyService(
+            registerFn: (_, id, _, _) =>
+            {
+                allocated.Add(id);
+                return (true, 0);
+            },
+            unregisterFn: (_, _) => !failUnregister);
+
+        service.AttachHandle(new IntPtr(0x1234), addHook: false);
+
+        var initial = ShortcutGesture.DefaultToggleExpand;
+        Assert.True(service.ApplyBinding(new ShortcutBinding(ShortcutAction.ToggleExpand, initial)).OperationSucceeded);
+
+        failUnregister = true;
+        var candidate = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4D);
+        var replace = service.ApplyBinding(new ShortcutBinding(ShortcutAction.ToggleExpand, candidate));
+
+        Assert.False(replace.OperationSucceeded);
+        Assert.True(replace.IsRegistered);
+        Assert.Equal(initial, replace.EffectiveGesture);
+        // Both previous ID and failed-cleanup candidate ID stay reserved so neither can be recycled prematurely.
+        Assert.Equal(2, service.ActiveIdCount);
+    }
+
+    [Fact]
+    public void WindowsStartupService_UnknownMoxiExeAtDifferentPath_IsOwnershipConflict()
+    {
+        var fakeReg = new InMemoryStartupRegistry
+        {
+            RunEntry = new StartupRegistryEntry("\"C:\\OtherLocation\\Moxi.exe\" --startup", RegistryValueKind.String),
+        };
+        var service = new WindowsStartupService(
+            executablePathProvider: () => @"C:\Program Files\Moxi\Moxi.exe",
+            registryStore: fakeReg,
+            fileExists: _ => true);
+
+        Assert.Equal(StartupRegistrationState.OwnershipConflict, service.GetState().State);
+        Assert.False(service.SetEnabled(true).Succeeded);
+        Assert.False(service.SetEnabled(false).Succeeded);
+        Assert.Equal("\"C:\\OtherLocation\\Moxi.exe\" --startup", fakeReg.RunEntry?.Value);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_ResetPartialFailure_RestoresPreviousBindings()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var reg = new FakeShortcutService { RejectAction = ShortcutAction.ToggleExpand };
+        using var vm = new ShortcutsSettingsViewModel(service, reg, a => a());
+
+        var ok = await vm.ConfirmResetShortcutsAsync();
+
+        Assert.False(ok);
+        Assert.True(vm.Items[0].HasError);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_RollbackFailureOnDiscard_ReportsErrorHonestly()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var startup = new FakeStartupService();
+        using var vm = new BehaviorSettingsViewModel(service, startup, new FakeWindowService(), a => a());
+
+        vm.LaunchAtStartup = true;
+        Assert.True(startup.Enabled);
+
+        startup.NextSetResult = new(false, StartupRegistrationState.Unavailable, "Registry locked.");
+        vm.DiscardPendingChanges();
+
+        Assert.True(vm.HasSaveError);
+        Assert.True(vm.HasStartupError);
+        Assert.Contains("Registry locked", vm.SaveError);
+    }
+
+    [Fact]
     public async Task ShortcutsViewModel_PersistenceFailure_RollsBackRegistration()
     {
         var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
@@ -295,12 +377,13 @@ public sealed class BehaviorAndShortcutsViewModelTests
     {
         public event EventHandler<ShortcutAction>? ShortcutPressed { add { } remove { } }
         public bool RejectNext { get; set; }
+        public ShortcutAction? RejectAction { get; set; }
         public ShortcutBinding? LastApplied { get; private set; }
         public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses { get; } = new Dictionary<ShortcutAction, ShortcutRegistrationStatus>();
 
         public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding)
         {
-            if (RejectNext)
+            if (RejectNext || RejectAction == binding.Action)
             {
                 return new ShortcutRegistrationStatus(
                     binding.Action,

@@ -119,7 +119,20 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         // Disabled or unassigned: release any existing binding cleanly.
         if (!binding.IsAssigned || binding.Gesture is null)
         {
-            UnregisterAction(binding.Action);
+            if (!UnregisterAction(binding.Action))
+            {
+                var unregFail = new ShortcutRegistrationStatus(
+                    binding.Action,
+                    OperationSucceeded: false,
+                    IsRegistered: _activeIds.ContainsKey(binding.Action),
+                    EffectiveGesture: existingGesture,
+                    RequestedGesture: null,
+                    NativeErrorCode: 0,
+                    ErrorMessage: "Windows could not unregister the existing shortcut.");
+                _statuses[binding.Action] = unregFail;
+                return unregFail;
+            }
+
             var cleared = new ShortcutRegistrationStatus(
                 binding.Action,
                 OperationSucceeded: true,
@@ -182,11 +195,34 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
             return conflict;
         }
 
-        // Candidate succeeded — safely release previous binding and recycle its ID.
+        // Candidate succeeded — safely release previous binding and recycle its ID ONLY if native unregister succeeds.
         if (_activeIds.TryGetValue(binding.Action, out var previousId))
         {
-            _unregisterFn(_windowHandle, previousId);
-            _allocatedIds.Remove(previousId);
+            if (_unregisterFn(_windowHandle, previousId))
+            {
+                _allocatedIds.Remove(previousId);
+            }
+            else
+            {
+                // Previous registration may still be active; keep its ID reserved so it is never recycled
+                // and roll back the newly registered candidate to keep bookkeeping consistent.
+                var cleanupOk = _unregisterFn(_windowHandle, candidateId);
+                if (cleanupOk)
+                {
+                    _allocatedIds.Remove(candidateId);
+                }
+
+                var unregFail = new ShortcutRegistrationStatus(
+                    binding.Action,
+                    OperationSucceeded: false,
+                    IsRegistered: true,
+                    EffectiveGesture: existingGesture,
+                    RequestedGesture: binding.Gesture,
+                    NativeErrorCode: 0,
+                    ErrorMessage: "Windows could not release the previous shortcut. The existing binding remains active.");
+                _statuses[binding.Action] = unregFail;
+                return unregFail;
+            }
         }
 
         _activeIds[binding.Action] = candidateId;
@@ -260,13 +296,14 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         return -1;
     }
 
-    private void UnregisterAction(ShortcutAction action)
+    private bool UnregisterAction(ShortcutAction action)
     {
         if (_activeIds.TryGetValue(action, out var id))
         {
-            if (_windowHandle != IntPtr.Zero)
+            if (_windowHandle != IntPtr.Zero && !_unregisterFn(_windowHandle, id))
             {
-                _unregisterFn(_windowHandle, id);
+                // Keep ID reserved when native unregister fails so it cannot be recycled prematurely.
+                return false;
             }
 
             _allocatedIds.Remove(id);
@@ -274,6 +311,7 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         }
 
         _activeGestures.Remove(action);
+        return true;
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
