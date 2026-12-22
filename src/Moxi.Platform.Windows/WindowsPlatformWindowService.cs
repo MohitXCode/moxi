@@ -83,6 +83,32 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
 
     public bool ShouldReduceMotion() => !SystemParameters.ClientAreaAnimation;
 
+    /// <summary>
+    /// Returns the device name of the monitor currently containing the pointer, or <c>null</c> if unavailable.
+    /// Used on new user interactions to avoid continuous monitor tracking.
+    /// </summary>
+    public static string? GetActiveMonitorDeviceName()
+    {
+        if (!NativeMethods.GetCursorPos(out var pt))
+        {
+            return null;
+        }
+
+        var hMon = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var info = new NativeMethods.MONITORINFOEX
+        {
+            Size = Marshal.SizeOf<NativeMethods.MONITORINFOEX>(),
+            DeviceName = string.Empty,
+        };
+
+        return NativeMethods.GetMonitorInfoW(hMon, ref info) ? info.DeviceName : null;
+    }
+
     public void Dispose()
     {
         if (_disposed)

@@ -6,6 +6,7 @@ using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
 #endif
 using Moxi.App.Views;
+using Moxi.Core.Behavior;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
@@ -13,14 +14,18 @@ using Moxi.Core.Notch;
 using Moxi.Core.Notes;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
+using Moxi.Core.Shortcuts;
 using Moxi.Core.Timer;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
+using Moxi.Platform.Windows.Display;
 using Moxi.Platform.Windows.Media;
 using Moxi.Platform.Windows.Monitoring;
 using Moxi.Platform.Windows.Notes;
 using Moxi.Platform.Windows.Shelf;
+using Moxi.Platform.Windows.Shortcuts;
+using Moxi.Platform.Windows.Startup;
 using Moxi.Platform.Windows.Timer;
 using Moxi.Widgets.Calendar;
 using Moxi.Widgets.Clipboard;
@@ -328,10 +333,16 @@ public static class Program
         });
         services.AddSingleton<MoxiSettingsService>();
         services.AddSingleton<ThemeService>();
+        services.AddSingleton<IStartupService, WindowsStartupService>();
+        services.AddSingleton<IFullscreenService, WindowsFullscreenService>();
+        services.AddSingleton<IShortcutRegistrationService, WindowsHotkeyService>();
         services.AddSingleton(provider => new SettingsWindowService(
             provider.GetRequiredService<MoxiSettingsService>(),
             provider.GetRequiredService<ThemeService>(),
-            provider.GetRequiredService<ClipboardViewModel>()));
+            provider.GetRequiredService<ClipboardViewModel>(),
+            provider.GetRequiredService<IStartupService>(),
+            provider.GetRequiredService<IPlatformWindowService>(),
+            provider.GetRequiredService<IShortcutRegistrationService>()));
 
 #if DEBUG
         if (isPreview)

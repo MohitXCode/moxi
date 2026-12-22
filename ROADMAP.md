@@ -40,9 +40,9 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 - [x] Light, dark, and system theme switching (Phase 10B: live `ThemeService`, custom accent/background hex, surface-only opacity, geometry bounds, motion intensity, live synthetic preview, DWM title bar)
 - [x] Configurable widget ordering and visibility (Phase 10C: **Widgets** Settings page, Primary/More/Hidden groups, live preview, default widget, `AutoShowActiveMedia`, transactional reset, schema v3 migration)
-- [ ] Startup launch preference (opt-in)
-- [ ] Customizable keyboard shortcuts
-- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A–10C: standalone `SettingsWindow`, `General`, `Appearance`, `Widgets`, `About`, local search, schema v3 migration & validation)
+- [x] Startup launch preference (opt-in) (Phase 10D: per-user `HKCU\...\Run` registration respecting `StartupApproved\Run`, Debug/temp/missing-exe guard, start hidden in tray with visible fallback)
+- [x] Customizable keyboard shortcuts (Phase 10D: **Shortcuts** Settings page, transactional `RegisterHotKey` for Toggle notch / Show-hide / Pin / Open Settings, live recording, conflict preservation, rollback on save failure)
+- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A–10D: standalone `SettingsWindow`, `General`, `Appearance`, `Widgets`, `Behavior`, `Shortcuts`, `About`, local search, schema v4 migration & validation)
 
 ## 5. Performance and Accessibility
 

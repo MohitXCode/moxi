@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = _viewModel;
         Closing += OnWindowClosing;
+        Deactivated += (_, _) => _viewModel.Shortcuts.CancelRecording();
         SourceInitialized += OnWindowSourceInitialized;
         if (_themeService is not null)
         {
@@ -61,6 +62,50 @@ public partial class SettingsWindow : Window
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_viewModel.Shortcuts.RecordingAction is { } recordingAction)
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.Escape)
+            {
+                _viewModel.Shortcuts.CancelRecording();
+                e.Handled = true;
+                return;
+            }
+
+            var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+            if (Moxi.Core.Shortcuts.ShortcutValidator.IsModifierVirtualKey(vk))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            var mods = Moxi.Core.Shortcuts.ShortcutModifiers.None;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Control;
+            }
+
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
+            {
+                mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Alt;
+            }
+
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+            {
+                mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Shift;
+            }
+
+            if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows)
+            {
+                mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Win;
+            }
+
+            var gesture = new Moxi.Core.Shortcuts.ShortcutGesture(mods, vk);
+            _ = _viewModel.Shortcuts.ApplyRecordedGestureAsync(recordingAction, gesture);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             SearchBox.Focus();

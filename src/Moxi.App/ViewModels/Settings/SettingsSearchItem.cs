@@ -5,6 +5,8 @@ public enum SettingsSectionId
     General,
     Appearance,
     Widgets,
+    Behavior,
+    Shortcuts,
     About,
 }
 
@@ -52,6 +54,17 @@ public static class SettingsSearchCatalog
         new("widgets-default", SettingsSectionId.Widgets, "Default widget", "Choose the preferred opening widget when expanding the notch.", ["default", "opening", "widget", "startup", "home"]),
         new("widgets-auto-media", SettingsSectionId.Widgets, "Automatically show active media", "Switch to Media when playback starts and you are not using another widget.", ["media", "auto", "switch", "playback", "automatic"]),
         new("widgets-reset", SettingsSectionId.Widgets, "Reset widget layout", "Restore default widget order, visibility, and opening preferences.", ["reset", "widgets", "layout", "default", "restore"]),
+        new("behavior-startup", SettingsSectionId.Behavior, "Launch with Windows", "Start Moxi automatically when you sign in to Windows (opt-in).", ["startup", "launch", "windows", "sign in", "boot", "autostart"]),
+        new("behavior-start-hidden", SettingsSectionId.Behavior, "Start hidden in tray", "Launch Moxi silently in the system tray without showing the notch.", ["hidden", "tray", "startup", "silent", "minimized"]),
+        new("behavior-monitor", SettingsSectionId.Behavior, "Display monitor", "Choose Primary, Active, or a specific connected display.", ["monitor", "display", "screen", "multi-monitor", "primary", "active"]),
+        new("behavior-position", SettingsSectionId.Behavior, "Notch position", "Align the notch Center, Left, or Right with optional horizontal offset.", ["position", "align", "left", "right", "center", "offset"]),
+        new("behavior-fullscreen", SettingsSectionId.Behavior, "Hide during fullscreen", "Automatically hide Moxi when a fullscreen app covers its monitor.", ["fullscreen", "game", "video", "hide", "suppress"]),
+        new("behavior-reset", SettingsSectionId.Behavior, "Reset behavior", "Restore startup, display, positioning, and fullscreen preferences.", ["reset", "behavior", "default", "restore"]),
+        new("shortcuts-toggle", SettingsSectionId.Shortcuts, "Toggle notch shortcut", "Customize the global keyboard shortcut that expands or collapses Moxi.", ["shortcut", "hotkey", "keyboard", "toggle", "expand", "ctrl", "alt", "space"]),
+        new("shortcuts-visibility", SettingsSectionId.Shortcuts, "Show or hide shortcut", "Assign a global shortcut to show or hide Moxi in the tray.", ["shortcut", "hotkey", "hide", "show", "visibility"]),
+        new("shortcuts-pin", SettingsSectionId.Shortcuts, "Toggle pin shortcut", "Assign a global shortcut to pin or unpin the notch.", ["shortcut", "hotkey", "pin", "unpin"]),
+        new("shortcuts-settings", SettingsSectionId.Shortcuts, "Open Settings shortcut", "Assign a global shortcut to open the Settings window.", ["shortcut", "hotkey", "settings", "preferences"]),
+        new("shortcuts-reset", SettingsSectionId.Shortcuts, "Reset shortcuts", "Restore default global keyboard shortcut assignments.", ["reset", "shortcuts", "hotkeys", "default", "restore"]),
         new("about-version", SettingsSectionId.About, "About Moxi", "Application version, license, repository, documentation, and issue tracker.", ["about", "version", "license", "mit", "github", "docs", "changelog", "issue", "notices"]),
     ];
 

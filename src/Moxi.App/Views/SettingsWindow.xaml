@@ -110,6 +110,28 @@
               <TextBlock Text="Widgets" VerticalAlignment="Center" />
             </StackPanel>
           </RadioButton>
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsBehaviorSelected}"
+                       AutomationProperties.Name="Behavior settings">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="M3,5H21V17H3V5M5,7V15H19V7H5M8,19H16V21H8V19Z" />
+              <TextBlock Text="Behavior" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsShortcutsSelected}"
+                       AutomationProperties.Name="Shortcuts settings">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="M4,6H20A2,2 0 0,1 22,8V16A2,2 0 0,1 20,18H4A2,2 0 0,1 2,16V8A2,2 0 0,1 4,6M4,8V16H20V8H4M6,10H8V12H6V10M10,10H12V12H10V10M14,10H16V12H14V10M7,13H17V15H7V13Z" />
+              <TextBlock Text="Shortcuts" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
         </StackPanel>
 
         <!-- Footer: About + Version -->
@@ -951,6 +973,250 @@
                     <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetLayoutCommand}" AutomationProperties.Name="Confirm reset widget layout" />
                   </StackPanel>
                   <TextBlock Text="Preferences and widget data will not be erased." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+                </DockPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- BEHAVIOR SECTION -->
+        <StackPanel DataContext="{Binding Behavior}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsBehaviorSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="Behavior" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Control startup registration, display selection, notch positioning, and fullscreen behavior." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
+
+          <!-- Recovery / error banners -->
+          <Border Margin="0,0,0,12" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsErrorBrush}" BorderThickness="1" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding RecoveryMessage}" FontSize="12" Foreground="{DynamicResource SettingsPrimaryTextBrush}" TextWrapping="Wrap" />
+          </Border>
+          <Border Margin="0,0,0,12" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsErrorBrush}" BorderThickness="1" Visibility="{Binding HasSaveError, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding SaveError}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Startup -->
+          <TextBlock Text="Startup" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <StackPanel>
+              <DockPanel Margin="16,14">
+                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding LaunchAtStartup}" VerticalAlignment="Center" AutomationProperties.Name="Launch Moxi when I sign in to Windows" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Launch Moxi when I sign in to Windows" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="{Binding StartupStatusMessage}" FontSize="11.5" Margin="0,2,0,0" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource SettingsSecondaryTextBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding HasStartupError}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource SettingsErrorBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </StackPanel>
+              </DockPanel>
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+              <DockPanel Margin="16,14">
+                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding StartHiddenInTray}" VerticalAlignment="Center" AutomationProperties.Name="Start Moxi hidden in the system tray" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Start Moxi hidden in the system tray" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Launches silently without flashing the notch. Tray icon and shortcuts remain available." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Display & Positioning -->
+          <TextBlock Text="Display &amp; Position" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <StackPanel>
+              <DockPanel Margin="16,14">
+                <ComboBox DockPanel.Dock="Right"
+                          Width="200"
+                          Style="{StaticResource SettingsComboBoxStyle}"
+                          ItemsSource="{Binding MonitorModeOptions}"
+                          SelectedValuePath="Mode"
+                          SelectedValue="{Binding MonitorMode}"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Monitor selection mode" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Display monitor" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Choose Primary, Active (pointer display), or a specific monitor." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <DockPanel Margin="16,0,16,14" Visibility="{Binding IsSpecificMonitorSelected, Converter={StaticResource BoolToVis}}">
+                <ComboBox DockPanel.Dock="Right"
+                          Width="260"
+                          Style="{StaticResource SettingsComboBoxStyle}"
+                          ItemsSource="{Binding MonitorOptions}"
+                          SelectedValuePath="DeviceName"
+                          SelectedValue="{Binding PreferredMonitorDeviceName}"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Preferred display monitor" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Preferred display" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Saved display is disconnected — falling back to Primary." FontSize="11" Foreground="{DynamicResource SettingsErrorBrush}" Visibility="{Binding IsPreferredMonitorMissing, Converter={StaticResource BoolToVis}}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <DockPanel Margin="16,14">
+                <ComboBox DockPanel.Dock="Right"
+                          Width="140"
+                          Style="{StaticResource SettingsComboBoxStyle}"
+                          ItemsSource="{Binding PositionOptions}"
+                          SelectedValuePath="Position"
+                          SelectedValue="{Binding HorizontalPosition}"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Horizontal notch position" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Horizontal alignment" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Align the notch along the top edge of the selected display." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <StackPanel Margin="16,0,16,14">
+                <DockPanel Margin="0,0,0,6">
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding HorizontalOffsetDisplay}" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
+                  <TextBlock Text="Horizontal offset" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                </DockPanel>
+                <Slider Minimum="-400" Maximum="400" TickFrequency="10" IsSnapToTickEnabled="True"
+                        Value="{Binding HorizontalOffsetDip}"
+                        AutomationProperties.Name="Horizontal notch offset" />
+                <!-- Compact synthetic display position preview -->
+                <Border Margin="0,10,0,0" Height="56" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1">
+                  <Canvas Width="264" Height="54" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border Width="60" Height="13" CornerRadius="0,0,6,6" Background="#0A0A0D" BorderBrush="{DynamicResource SettingsAccentBrush}" BorderThickness="1,0,1,1"
+                            Canvas.Left="{Binding PreviewOffsetX}" Canvas.Top="0" />
+                  </Canvas>
+                </Border>
+                <Button Content="Reset position" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ResetPositionCommand}" HorizontalAlignment="Right" Margin="0,8,0,0" AutomationProperties.Name="Reset notch position" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Fullscreen -->
+          <TextBlock Text="Fullscreen" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <DockPanel Margin="16,14">
+              <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding HideInFullscreen}" VerticalAlignment="Center" AutomationProperties.Name="Hide Moxi during fullscreen applications" />
+              <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="Hide Moxi during fullscreen applications" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                <TextBlock Text="Automatically suppresses the notch when a fullscreen app covers Moxi's monitor. Never reads window titles or captures frames." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <!-- Reset Behavior -->
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Padding="16,14">
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Reset behavior…" Style="{StaticResource SettingsButtonStyle}" Command="{Binding RequestResetBehaviorCommand}" VerticalAlignment="Center" AutomationProperties.Name="Reset behavior preferences" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Reset behavior" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Restores startup, monitor, position, and fullscreen preferences." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+              <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Visibility="{Binding IsResetConfirmationVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Cancel" Style="{StaticResource SettingsButtonStyle}" Command="{Binding CancelResetBehaviorCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetBehaviorCommand}" AutomationProperties.Name="Confirm reset behavior" />
+                  </StackPanel>
+                  <TextBlock Text="This turns off Windows startup registration and resets display position and fullscreen options. Widget data is preserved." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+                </DockPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- SHORTCUTS SECTION -->
+        <StackPanel DataContext="{Binding Shortcuts}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsShortcutsSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="Keyboard shortcuts" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Customize global Windows shortcuts. Moxi only captures keys while you click Record." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
+
+          <Border Margin="0,0,0,12" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsErrorBrush}" BorderThickness="1" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding RecoveryMessage}" FontSize="12" Foreground="{DynamicResource SettingsPrimaryTextBrush}" TextWrapping="Wrap" />
+          </Border>
+          <Border Margin="0,0,0,12" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsErrorBrush}" BorderThickness="1" Visibility="{Binding HasSaveError, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding SaveError}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <ItemsControl ItemsSource="{Binding Items}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="16,12">
+                    <DockPanel>
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Keycap / recording badge -->
+                        <Border Padding="8,4" Margin="0,0,8,0" CornerRadius="6" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1">
+                          <TextBlock Text="{Binding StatusDisplay}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                        </Border>
+                        <Button Content="Record" Padding="10,4" FontSize="11.5" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.BeginRecordingCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Action}" AutomationProperties.Name="{Binding Title, StringFormat='Record shortcut for {0}'}" />
+                        <Button Content="Clear" Padding="8,4" FontSize="11.5" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding HasGesture}" Command="{Binding DataContext.ClearBindingCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Action}" AutomationProperties.Name="{Binding Title, StringFormat='Clear shortcut for {0}'}" />
+                        <ToggleButton Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding DataContext.ToggleEnabledCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Action}" VerticalAlignment="Center" Margin="4,0,0,0" AutomationProperties.Name="{Binding Title, StringFormat='Enable shortcut for {0}'}" />
+                      </StackPanel>
+                      <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                        <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                      </StackPanel>
+                    </DockPanel>
+                    <TextBlock Text="{Binding ErrorMessage}" FontSize="11.5" Foreground="{DynamicResource SettingsErrorBrush}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+
+          <!-- Reset shortcuts -->
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Padding="16,14">
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Reset shortcuts…" Style="{StaticResource SettingsButtonStyle}" Command="{Binding RequestResetShortcutsCommand}" VerticalAlignment="Center" AutomationProperties.Name="Reset keyboard shortcuts" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Reset shortcuts" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Restores Ctrl+Alt+Space for Toggle notch and clears optional shortcuts." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+              <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Visibility="{Binding IsResetConfirmationVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Cancel" Style="{StaticResource SettingsButtonStyle}" Command="{Binding CancelResetShortcutsCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetShortcutsCommand}" AutomationProperties.Name="Confirm reset shortcuts" />
+                  </StackPanel>
+                  <TextBlock Text="Existing Moxi shortcuts will be replaced with defaults." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
                 </DockPanel>
               </Border>
             </StackPanel>
