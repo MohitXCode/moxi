@@ -38,11 +38,11 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 ## 4. Customization
 
-- [ ] Light, dark, and system theme switching
+- [x] Light, dark, and system theme switching (Phase 10B: live `ThemeService`, custom accent/background hex, surface-only opacity, geometry bounds, motion intensity, live synthetic preview, DWM title bar)
 - [ ] Configurable widget ordering and visibility
 - [ ] Startup launch preference (opt-in)
 - [ ] Customizable keyboard shortcuts
-- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A: standalone `SettingsWindow`, `General`, `About`, local search, schema migration & validation)
+- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A/10B: standalone `SettingsWindow`, `General`, `Appearance`, `About`, local search, schema v2 migration & validation)
 
 ## 5. Performance and Accessibility
 

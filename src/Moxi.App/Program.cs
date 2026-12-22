@@ -171,9 +171,12 @@ public static class Program
                 if (previewSettings)
                 {
                     var settingsSvc = host.Services.GetRequiredService<SettingsWindowService>();
-                    var section = string.Equals(previewSettingsSection, "about", StringComparison.OrdinalIgnoreCase)
-                        ? SettingsSectionId.About
-                        : SettingsSectionId.General;
+                    var section = previewSettingsSection?.Trim().ToLowerInvariant() switch
+                    {
+                        "about" => SettingsSectionId.About,
+                        "appearance" => SettingsSectionId.Appearance,
+                        _ => SettingsSectionId.General,
+                    };
                     var sw = settingsSvc.Show(section);
                     if (!string.IsNullOrEmpty(previewSettingsSearch))
                     {
@@ -201,6 +204,7 @@ public static class Program
             return new JsonSettingsStore(paths.SettingsFilePath);
         });
         services.AddSingleton<MoxiSettingsService>();
+        services.AddSingleton<ThemeService>();
         services.AddSingleton<SettingsWindowService>();
 
 #if DEBUG

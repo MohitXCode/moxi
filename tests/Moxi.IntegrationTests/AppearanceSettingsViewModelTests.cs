@@ -1,0 +1,197 @@
+using System.IO;
+using Moxi.App.ViewModels.Settings;
+using Moxi.Core.Configuration;
+using Xunit;
+
+namespace Moxi.IntegrationTests;
+
+public sealed class AppearanceSettingsViewModelTests
+{
+    private sealed class FakeSettingsStore : ISettingsStore
+    {
+        private MoxiSettings _settings;
+        public bool FailSaves { get; set; }
+
+        public FakeSettingsStore(MoxiSettings? initial = null)
+        {
+            _settings = initial ?? new MoxiSettings();
+        }
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(_settings);
+
+        public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
+        {
+            if (FailSaves)
+            {
+                throw new IOException("Simulated disk error");
+            }
+
+            _settings = settings;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task ThemeAndPresetChange_PersistsToAuthoritativeService()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+        vm.Theme = "Light";
+        vm.AccentHexInput = "#66D9B3";
+        vm.MotionMode = "Subtle";
+
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.Equal("Light", service.Current.Theme);
+        Assert.Equal("#66D9B3", service.Current.Appearance.AccentColorHex);
+        Assert.Equal("Subtle", service.Current.Appearance.MotionMode);
+    }
+
+    [Fact]
+    public async Task InvalidHexInput_ShowsErrorAndNeverCorruptsPersistedValue()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+        vm.AccentHexInput = "not-hex";
+        vm.BackgroundHexInput = "#12";
+
+        Assert.True(vm.HasAccentHexError);
+        Assert.True(vm.HasBackgroundHexError);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, vm.AccentColorHex);
+        Assert.Equal(AppearanceSettings.DefaultBackgroundHex, vm.NotchBackgroundHex);
+
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, service.Current.Appearance.AccentColorHex);
+        Assert.Equal(AppearanceSettings.DefaultBackgroundHex, service.Current.Appearance.NotchBackgroundHex);
+
+        vm.AccentHexInput = "6BB8FF";
+        Assert.False(vm.HasAccentHexError);
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.Equal("#6BB8FF", service.Current.Appearance.AccentColorHex);
+    }
+
+    [Fact]
+    public async Task FailedSliderSave_RetainsIntentAndSucceedsOnRetryWithoutReEdit()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        store.FailSaves = true;
+
+        vm.CollapsedWidth = 220;
+        vm.NotchBackgroundOpacity = 0.80;
+
+        Assert.False(await vm.FlushPendingAsync());
+        Assert.True(vm.HasSaveError);
+        Assert.Equal(AppearanceSettings.DefaultCollapsedWidth, service.Current.Appearance.CollapsedWidth);
+
+        store.FailSaves = false;
+        // Retry without reassigning CollapsedWidth or NotchBackgroundOpacity.
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasSaveError);
+        Assert.Equal(220, service.Current.Appearance.CollapsedWidth);
+        Assert.Equal(0.80, service.Current.Appearance.NotchBackgroundOpacity, precision: 3);
+    }
+
+    [Fact]
+    public async Task DiscardPendingChanges_RevertsToPersistedAndClearsErrors()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        store.FailSaves = true;
+        vm.CollapsedHeight = 44;
+        vm.AccentHexInput = "bad";
+        Assert.False(await vm.FlushPendingAsync());
+
+        vm.DiscardPendingChanges();
+
+        Assert.Equal(AppearanceSettings.DefaultCollapsedHeight, vm.CollapsedHeight);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, vm.AccentHexInput);
+        Assert.False(vm.HasSaveError);
+        Assert.False(vm.HasAccentHexError);
+        Assert.False(vm.HasPendingChanges);
+    }
+
+    [Fact]
+    public async Task ResetAppearance_ResetsOnlyThemeAndAppearance_PreservesUnrelatedSettings()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Theme = "Light",
+            HoverToExpand = false,
+            HoverDelayMs = 450,
+            CollapseDelayMs = 900,
+            RespectReducedMotion = false,
+            CalendarFirstDayOfWeek = "Sunday",
+            CalendarShowWeekNumbers = true,
+            Appearance = new AppearanceSettings
+            {
+                AccentColorHex = "#F08080",
+                NotchBackgroundHex = "#1A1A22",
+                NotchBackgroundOpacity = 0.72,
+                CollapsedWidth = 230,
+                CollapsedHeight = 42,
+                CollapsedCornerRadius = 20,
+                ExpandedCornerRadius = 32,
+                MotionMode = "Off",
+            },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+        await vm.ConfirmResetAppearanceAsync();
+
+        Assert.Equal(MoxiSettings.DefaultTheme, service.Current.Theme);
+        Assert.Equal(new AppearanceSettings(), service.Current.Appearance);
+
+        // Unrelated settings must remain untouched.
+        Assert.False(service.Current.HoverToExpand);
+        Assert.Equal(450, service.Current.HoverDelayMs);
+        Assert.Equal(900, service.Current.CollapseDelayMs);
+        Assert.False(service.Current.RespectReducedMotion);
+        Assert.Equal("Sunday", service.Current.CalendarFirstDayOfWeek);
+        Assert.True(service.Current.CalendarShowWeekNumbers);
+    }
+
+    [Fact]
+    public async Task ConcurrentGeneralAndAppearanceEdits_NeverOverwriteEachOther()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var settingsVm = new SettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        settingsVm.General.HoverDelayMs = 300;
+        settingsVm.Appearance.Theme = "Dark";
+        settingsVm.Appearance.CollapsedWidth = 212;
+        settingsVm.General.CalendarShowWeekNumbers = true;
+
+        Assert.True(await settingsVm.FlushPendingAsync());
+        Assert.Equal(300, service.Current.HoverDelayMs);
+        Assert.True(service.Current.CalendarShowWeekNumbers);
+        Assert.Equal("Dark", service.Current.Theme);
+        Assert.Equal(212, service.Current.Appearance.CollapsedWidth);
+    }
+
+    [Fact]
+    public void SettingsSearchCatalog_FindsAppearanceEntries()
+    {
+        Assert.Contains(SettingsSearchCatalog.Search("theme"), x => x.Section == SettingsSectionId.Appearance);
+        Assert.Contains(SettingsSearchCatalog.Search("accent"), x => x.Section == SettingsSectionId.Appearance);
+        Assert.Contains(SettingsSearchCatalog.Search("opacity"), x => x.Section == SettingsSectionId.Appearance);
+        Assert.Contains(SettingsSearchCatalog.Search("radius"), x => x.Section == SettingsSectionId.Appearance);
+        Assert.Contains(SettingsSearchCatalog.Search("reset"), x => x.Section == SettingsSectionId.Appearance);
+    }
+}

@@ -44,6 +44,8 @@ public partial class MainWindow : Window
     private readonly DisplayPowerMonitor _displayPowerMonitor;
     private readonly IClipboardService _clipboardService;
     private readonly SettingsWindowService _settingsWindowService;
+    private readonly ThemeService _themeService;
+    private readonly MoxiSettingsService _settingsService;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -81,7 +83,9 @@ public partial class MainWindow : Window
         GlobalHotkeyService hotkeyService,
         DisplayPowerMonitor displayPowerMonitor,
         IClipboardService clipboardService,
-        SettingsWindowService settingsWindowService)
+        SettingsWindowService settingsWindowService,
+        ThemeService themeService,
+        MoxiSettingsService settingsService)
     {
         _viewModel = viewModel;
         _windowService = windowService;
@@ -90,6 +94,8 @@ public partial class MainWindow : Window
         _displayPowerMonitor = displayPowerMonitor;
         _clipboardService = clipboardService;
         _settingsWindowService = settingsWindowService;
+        _themeService = themeService;
+        _settingsService = settingsService;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -116,6 +122,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged += OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged += OnMediaPropertyChanged;
         _viewModel.Timer.PropertyChanged += OnTimerPropertyChanged;
+        _settingsService.SettingsChanged += OnAppSettingsChanged;
         ClipboardPanel.CloseRequested += (_, _) => _viewModel.StateMachine.RequestCollapse();
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
@@ -141,6 +148,9 @@ public partial class MainWindow : Window
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         await _viewModel.LoadSettingsAsync();
+        _themeService.StartListening();
+        _themeService.Apply(_viewModel.CurrentSettings);
+        ApplyCurrentNotchGeometry();
         _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
         _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
 
@@ -195,6 +205,7 @@ public partial class MainWindow : Window
         _viewModel.PropertyChanged -= OnNotchViewModelPropertyChanged;
         _viewModel.Media.PropertyChanged -= OnMediaPropertyChanged;
         _viewModel.Timer.PropertyChanged -= OnTimerPropertyChanged;
+        _settingsService.SettingsChanged -= OnAppSettingsChanged;
         _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _windowService.SystemSuspended -= OnSystemSuspended;
         _windowService.SystemResumed -= OnSystemResumed;
@@ -203,6 +214,7 @@ public partial class MainWindow : Window
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
         _settingsWindowService.Dispose();
+        _themeService.Dispose();
         _viewModel.Monitor.Dispose();
         _viewModel.Timer.Dispose();
         _viewModel.Notes.Dispose();
@@ -475,13 +487,13 @@ public partial class MainWindow : Window
 
         if (state == NotchState.Expanding)
         {
-            AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), ExpandedRadius, expanding: true);
+            AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
             FadeContent(showExpanded: true);
         }
         else if (state == NotchState.Collapsing)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();
-            AnimateSurface(CollapsedWidth, CollapsedHeight, CollapsedRadius, expanding: false);
+            AnimateSurface(_viewModel.CollapsedWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
             FadeContent(showExpanded: false);
         }
         else if (state == NotchState.Pinned)
@@ -491,7 +503,7 @@ public partial class MainWindow : Window
             var targetHeight = GetTargetExpandedHeight();
             if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1)
             {
-                AnimateSurface(ExpandedWidth, targetHeight, ExpandedRadius, expanding: true);
+                AnimateSurface(ExpandedWidth, targetHeight, _viewModel.ExpandedCornerRadius, expanding: true);
                 FadeContent(showExpanded: true);
             }
         }
@@ -526,14 +538,47 @@ public partial class MainWindow : Window
         {
             UpdatePlaybackBarsAnimation();
         }
+        else if (e.PropertyName is nameof(NotchViewModel.CollapsedWidth)
+            or nameof(NotchViewModel.CollapsedHeight)
+            or nameof(NotchViewModel.CollapsedCornerRadius)
+            or nameof(NotchViewModel.ExpandedCornerRadius))
+        {
+            ApplyCurrentNotchGeometry();
+        }
         else if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
         {
             SyncMediaPresentation();
             if (_viewModel.StateMachine.IsExpandedOrExpanding)
             {
-                AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), ExpandedRadius, expanding: true);
+                AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
             }
         }
+    }
+
+    private void OnAppSettingsChanged(object? sender, MoxiSettings settings) =>
+        _themeService.Apply(settings);
+
+    private void ApplyCurrentNotchGeometry()
+    {
+        if (_animating)
+        {
+            return;
+        }
+
+        if (_viewModel.StateMachine.IsExpandedOrExpanding)
+        {
+            _currentWidth = ExpandedWidth;
+            _currentHeight = GetTargetExpandedHeight();
+            _currentRadius = _viewModel.ExpandedCornerRadius;
+        }
+        else
+        {
+            _currentWidth = _viewModel.CollapsedWidth;
+            _currentHeight = _viewModel.CollapsedHeight;
+            _currentRadius = _viewModel.CollapsedCornerRadius;
+        }
+
+        UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
     }
 
     private void OnMediaPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -946,7 +991,13 @@ public partial class MainWindow : Window
         _animToWidth = toWidth;
         _animToHeight = toHeight;
         _animToRadius = toRadius;
-        _animDuration = TimeSpan.FromMilliseconds(expanding ? 280 : 220);
+        var baseMs = expanding ? 280.0 : 220.0;
+        if (string.Equals(_viewModel.MotionMode, "Subtle", StringComparison.Ordinal))
+        {
+            baseMs *= 0.55;
+        }
+
+        _animDuration = TimeSpan.FromMilliseconds(baseMs);
         _animExpanding = expanding;
         _animStartUtc = DateTime.UtcNow;
 

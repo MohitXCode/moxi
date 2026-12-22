@@ -5,7 +5,7 @@ namespace Moxi.Core.Configuration;
 /// </summary>
 public sealed record MoxiSettings
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
     public const string DefaultTheme = "System";
     public const string DefaultMonitorMode = "Primary";
     public const int DefaultHoverDelayMs = 100;
@@ -50,4 +50,7 @@ public sealed record MoxiSettings
 
     /// <summary>Gets a value indicating whether ISO-8601 week numbers are displayed in the Calendar widget.</summary>
     public bool CalendarShowWeekNumbers { get; init; }
+
+    /// <summary>Gets appearance and personalization preferences.</summary>
+    public AppearanceSettings Appearance { get; init; } = new();
 }

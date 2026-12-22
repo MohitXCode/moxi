@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
+using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
 
 namespace Moxi.App.Views;
@@ -9,20 +10,27 @@ public partial class SettingsWindow : Window
 {
     private readonly SettingsViewModel _viewModel;
     private readonly Action<SettingsWindow> _onClosedCallback;
+    private readonly ThemeService? _themeService;
     private bool _allowClose;
     private bool _isFlushingOnClose;
 
-    public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback)
+    public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback, ThemeService? themeService = null)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(onClosedCallback);
 
         _viewModel = viewModel;
         _onClosedCallback = onClosedCallback;
+        _themeService = themeService;
 
         InitializeComponent();
         DataContext = _viewModel;
         Closing += OnWindowClosing;
+        SourceInitialized += OnWindowSourceInitialized;
+        if (_themeService is not null)
+        {
+            _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
+        }
     }
 
     public SettingsViewModel ViewModel => _viewModel;
@@ -66,7 +74,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!_viewModel.General.HasPendingChanges && !_viewModel.General.HasSaveError)
+        if (!_viewModel.HasPendingChanges && !_viewModel.HasSaveError)
         {
             return;
         }
@@ -101,7 +109,7 @@ public partial class SettingsWindow : Window
 
                 if (choice == MessageBoxResult.No)
                 {
-                    _viewModel.General.DiscardPendingChanges();
+                    _viewModel.DiscardPendingChanges();
                     break;
                 }
             }
@@ -116,9 +124,30 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnWindowSourceInitialized(object? sender, EventArgs e) =>
+        _themeService?.ApplyTitleBarTheme(this);
+
+    private void OnEffectiveThemeChanged(object? sender, bool isDark)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            _themeService?.ApplyTitleBarTheme(this);
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(() => _themeService?.ApplyTitleBarTheme(this));
+        }
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         Closing -= OnWindowClosing;
+        SourceInitialized -= OnWindowSourceInitialized;
+        if (_themeService is not null)
+        {
+            _themeService.EffectiveThemeChanged -= OnEffectiveThemeChanged;
+        }
+
         _viewModel.Dispose();
         DataContext = null;
         _onClosedCallback(this);

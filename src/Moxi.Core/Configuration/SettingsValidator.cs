@@ -11,12 +11,13 @@ public static class SettingsValidator
 
         return settings with
         {
-            SchemaVersion = settings.SchemaVersion <= 0 ? MoxiSettings.CurrentSchemaVersion : settings.SchemaVersion,
+            SchemaVersion = settings.SchemaVersion < MoxiSettings.CurrentSchemaVersion ? MoxiSettings.CurrentSchemaVersion : settings.SchemaVersion,
             Theme = NormalizeTheme(settings.Theme),
             MonitorMode = NormalizeMonitorMode(settings.MonitorMode),
             HoverDelayMs = Math.Clamp(settings.HoverDelayMs, MoxiSettings.MinHoverDelayMs, MoxiSettings.MaxHoverDelayMs),
             CollapseDelayMs = Math.Clamp(settings.CollapseDelayMs, MoxiSettings.MinCollapseDelayMs, MoxiSettings.MaxCollapseDelayMs),
             CalendarFirstDayOfWeek = NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek),
+            Appearance = AppearanceValidator.Normalize(settings.Appearance),
         };
     }
 

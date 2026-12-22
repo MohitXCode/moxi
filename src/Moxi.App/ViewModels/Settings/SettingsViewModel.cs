@@ -26,12 +26,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Action<Action>? uiDispatch = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
+        Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         About = new AboutSettingsViewModel();
     }
 
     public GeneralSettingsViewModel General { get; }
 
+    public AppearanceSettingsViewModel Appearance { get; }
+
     public AboutSettingsViewModel About { get; }
+
+    public bool HasPendingChanges => General.HasPendingChanges || Appearance.HasPendingChanges;
+
+    public bool HasSaveError => General.HasSaveError || Appearance.HasSaveError;
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -43,6 +50,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             if (value)
             {
                 SelectedSection = SettingsSectionId.General;
+            }
+        }
+    }
+
+    public bool IsAppearanceSelected
+    {
+        get => SelectedSection == SettingsSectionId.Appearance;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Appearance;
             }
         }
     }
@@ -68,6 +87,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnSelectedSectionChanged(SettingsSectionId value)
     {
         OnPropertyChanged(nameof(IsGeneralSelected));
+        OnPropertyChanged(nameof(IsAppearanceSelected));
         OnPropertyChanged(nameof(IsAboutSelected));
     }
 
@@ -108,7 +128,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public Task<bool> FlushPendingAsync() => General.FlushPendingAsync();
+    public async Task<bool> FlushPendingAsync()
+    {
+        var generalOk = await General.FlushPendingAsync().ConfigureAwait(false);
+        var appearanceOk = await Appearance.FlushPendingAsync().ConfigureAwait(false);
+        return generalOk && appearanceOk;
+    }
 
-    public void Dispose() => General.Dispose();
+    public void DiscardPendingChanges()
+    {
+        General.DiscardPendingChanges();
+        Appearance.DiscardPendingChanges();
+    }
+
+    public void Dispose()
+    {
+        General.Dispose();
+        Appearance.Dispose();
+    }
 }
