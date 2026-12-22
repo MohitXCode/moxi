@@ -21,10 +21,10 @@ public static class SettingsValidator
         };
     }
 
-    public static string NormalizeTheme(string? value) => value?.Trim() switch
+    public static string NormalizeTheme(string? value) => value?.Trim().ToLowerInvariant() switch
     {
-        "Dark" => "Dark",
-        "Light" => "Light",
+        "dark" => "Dark",
+        "light" => "Light",
         _ => MoxiSettings.DefaultTheme,
     };
 

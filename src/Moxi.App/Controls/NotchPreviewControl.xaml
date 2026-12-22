@@ -7,7 +7,7 @@
   </UserControl.Resources>
 
   <Border CornerRadius="10"
-          BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+          BorderBrush="{DynamicResource SettingsBorderBrush}"
           BorderThickness="1"
           ClipToBounds="True">
     <Border.Background>
@@ -24,15 +24,16 @@
                  VerticalAlignment="Top"
                  Fill="#33FFFFFF" />
 
-      <!-- COLLAPSED PREVIEW -->
+      <!-- COLLAPSED PREVIEW (uses shared ColorContrast palette + clamped radius) -->
       <Border VerticalAlignment="Top"
               HorizontalAlignment="Center"
               Width="{Binding CollapsedWidth}"
               Height="{Binding CollapsedHeight}"
               Background="{Binding PreviewBackgroundBrush}"
               CornerRadius="{Binding PreviewCollapsedCornerRadius}"
-              BorderBrush="#22FFFFFF"
-              BorderThickness="1,0,1,1">
+              BorderBrush="{Binding PreviewSubtleBorderBrush}"
+              BorderThickness="1,0,1,1"
+              ClipToBounds="True">
         <Border.Style>
           <Style TargetType="Border">
             <Setter Property="Visibility" Value="Visible" />
@@ -43,32 +44,34 @@
             </Style.Triggers>
           </Style>
         </Border.Style>
-        <Grid Margin="14,0">
-          <Ellipse Width="6"
-                   Height="6"
+        <Grid Margin="12,0">
+          <Ellipse Width="5.5"
+                   Height="5.5"
                    Fill="{Binding PreviewAccentBrush}"
                    HorizontalAlignment="Left"
                    VerticalAlignment="Center" />
           <TextBlock Text="09:41"
+                     FontFamily="{StaticResource MoxiFontFamily}"
                      FontSize="12"
                      FontWeight="SemiBold"
-                     Foreground="#F5F5F7"
+                     Foreground="{Binding PreviewPrimaryTextBrush}"
                      Typography.NumeralAlignment="Tabular"
                      HorizontalAlignment="Right"
                      VerticalAlignment="Center" />
         </Grid>
       </Border>
 
-      <!-- EXPANDED PREVIEW -->
+      <!-- EXPANDED PREVIEW (uses shared ColorContrast palette + clamped radius) -->
       <Border VerticalAlignment="Top"
               HorizontalAlignment="Center"
               Width="332"
               Height="104"
               Background="{Binding PreviewBackgroundBrush}"
               CornerRadius="{Binding PreviewExpandedCornerRadius}"
-              BorderBrush="#22FFFFFF"
+              BorderBrush="{Binding PreviewSubtleBorderBrush}"
               BorderThickness="1,0,1,1"
               Padding="14,12"
+              ClipToBounds="True"
               Visibility="{Binding IsPreviewExpanded, Converter={StaticResource BoolToVis}}">
         <Grid>
           <Grid.RowDefinitions>
@@ -80,30 +83,46 @@
           <!-- Mock header -->
           <DockPanel Grid.Row="0" Margin="0,0,0,8">
             <TextBlock Text="MEDIA PREVIEW"
+                       FontFamily="{StaticResource MoxiFontFamily}"
                        FontSize="9.5"
                        FontWeight="SemiBold"
-                       Foreground="#8E8E93"
+                       Foreground="{Binding PreviewMutedTextBrush}"
                        VerticalAlignment="Center" />
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
               <Border Width="6" Height="6" CornerRadius="3" Background="{Binding PreviewAccentBrush}" Margin="0,0,4,0" />
-              <TextBlock Text="09:41" FontSize="10" Foreground="#A1A1AA" Typography.NumeralAlignment="Tabular" />
+              <TextBlock Text="09:41"
+                         FontFamily="{StaticResource MoxiFontFamily}"
+                         FontSize="10"
+                         Foreground="{Binding PreviewSecondaryTextBrush}"
+                         Typography.NumeralAlignment="Tabular" />
             </StackPanel>
           </DockPanel>
 
           <!-- Mock track row -->
           <DockPanel Grid.Row="1" VerticalAlignment="Center">
-            <Border Width="34" Height="34" CornerRadius="8" Background="#252836" Margin="0,0,10,0">
-              <Ellipse Width="12" Height="12" Fill="{Binding PreviewAccentBrush}" Opacity="0.85" />
+            <Border Width="34"
+                    Height="34"
+                    CornerRadius="8"
+                    Background="{Binding PreviewSecondarySurfaceBrush}"
+                    Margin="0,0,10,0">
+              <Ellipse Width="12" Height="12" Fill="{Binding PreviewAccentBrush}" />
             </Border>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="Midnight Drive" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7" />
-              <TextBlock Text="Synthwave Echo" FontSize="10.5" Foreground="#A1A1AA" />
+              <TextBlock Text="Midnight Drive"
+                         FontFamily="{StaticResource MoxiFontFamily}"
+                         FontSize="12.5"
+                         FontWeight="SemiBold"
+                         Foreground="{Binding PreviewPrimaryTextBrush}" />
+              <TextBlock Text="Synthwave Echo"
+                         FontFamily="{StaticResource MoxiFontFamily}"
+                         FontSize="10.5"
+                         Foreground="{Binding PreviewSecondaryTextBrush}" />
             </StackPanel>
           </DockPanel>
 
           <!-- Mock progress bar -->
           <Grid Grid.Row="2" Margin="0,8,0,0">
-            <Border Height="3" CornerRadius="1.5" Background="#2CFFFFFF" />
+            <Border Height="3" CornerRadius="1.5" Background="{Binding PreviewSubtleBorderBrush}" />
             <Border Height="3" Width="138" HorizontalAlignment="Left" CornerRadius="1.5" Background="{Binding PreviewAccentBrush}" />
           </Grid>
         </Grid>
@@ -132,8 +151,9 @@
 
       <!-- Subtle synthetic label -->
       <TextBlock Text="Live preview · synthetic sample"
+                 FontFamily="{StaticResource MoxiFontFamily}"
                  FontSize="10"
-                 Foreground="#99F5F5F7"
+                 Foreground="#CCFFFFFF"
                  HorizontalAlignment="Left"
                  VerticalAlignment="Bottom"
                  Margin="12,0,0,13" />

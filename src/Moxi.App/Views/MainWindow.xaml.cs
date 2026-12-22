@@ -576,6 +576,8 @@ public partial class MainWindow : Window
             _currentWidth = _viewModel.CollapsedWidth;
             _currentHeight = _viewModel.CollapsedHeight;
             _currentRadius = _viewModel.CollapsedCornerRadius;
+            CollapsedLayer.Width = _currentWidth;
+            CollapsedLayer.Height = _currentHeight;
         }
 
         UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
@@ -972,6 +974,12 @@ public partial class MainWindow : Window
             _currentWidth = toWidth;
             _currentHeight = toHeight;
             _currentRadius = toRadius;
+            if (!expanding)
+            {
+                CollapsedLayer.Width = toWidth;
+                CollapsedLayer.Height = toHeight;
+            }
+
             UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
             if (expanding)
             {
@@ -991,6 +999,11 @@ public partial class MainWindow : Window
         _animToWidth = toWidth;
         _animToHeight = toHeight;
         _animToRadius = toRadius;
+        if (!expanding)
+        {
+            CollapsedLayer.Width = toWidth;
+            CollapsedLayer.Height = toHeight;
+        }
         var baseMs = expanding ? 280.0 : 220.0;
         if (string.Equals(_viewModel.MotionMode, "Subtle", StringComparison.Ordinal))
         {
@@ -1033,6 +1046,9 @@ public partial class MainWindow : Window
             {
                 _viewModel.StateMachine.CompleteCollapseAnimation();
             }
+
+            // Re-apply latest configured dimensions in case settings changed mid-animation.
+            ApplyCurrentNotchGeometry();
         }
     }
 

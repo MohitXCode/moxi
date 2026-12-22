@@ -194,4 +194,105 @@ public sealed class AppearanceSettingsViewModelTests
         Assert.Contains(SettingsSearchCatalog.Search("radius"), x => x.Section == SettingsSectionId.Appearance);
         Assert.Contains(SettingsSearchCatalog.Search("reset"), x => x.Section == SettingsSectionId.Appearance);
     }
+
+    [Fact]
+    public async Task FailedReset_RetainsPendingSlidersAndResetIntent_AndRetryCommitsDefaults()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Theme = "Light",
+            HoverDelayMs = 420,
+            Appearance = new AppearanceSettings { CollapsedWidth = 240, AccentColorHex = "#66D9B3" },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        store.FailSaves = true;
+
+        vm.CollapsedWidth = 252;
+        vm.Theme = "Dark";
+        Assert.False(await vm.ConfirmResetAppearanceAsync());
+        Assert.True(vm.HasSaveError);
+        Assert.True(vm.HasPendingChanges);
+        Assert.Equal(240, service.Current.Appearance.CollapsedWidth);
+        Assert.Equal("Light", service.Current.Theme);
+
+        // Restore storage and retry via FlushPendingAsync (exit/retry path) without re-clicking Reset.
+        store.FailSaves = false;
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasSaveError);
+        Assert.Equal(MoxiSettings.DefaultTheme, service.Current.Theme);
+        Assert.Equal(new AppearanceSettings(), service.Current.Appearance);
+        Assert.Equal(420, service.Current.HoverDelayMs);
+    }
+
+    [Fact]
+    public async Task InvalidHexDraft_FollowedBySuccessfulReset_ClearsErrorsAndRestoresDefaultHex()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Appearance = new AppearanceSettings { AccentColorHex = "#F08080", NotchBackgroundHex = "#FFFFFF" },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        vm.AccentHexInput = "not-a-hex";
+        Assert.True(vm.HasAccentHexError);
+
+        Assert.True(await vm.ConfirmResetAppearanceAsync());
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, vm.AccentHexInput);
+        Assert.Equal(AppearanceSettings.DefaultBackgroundHex, vm.BackgroundHexInput);
+    }
+
+    [Fact]
+    public void PreviewGeometry_ClampsCornerRadiusForMinHeightAndMaxRadius()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        vm.CollapsedWidth = AppearanceSettings.MinCollapsedWidth;
+        vm.CollapsedHeight = AppearanceSettings.MinCollapsedHeight;
+        vm.CollapsedCornerRadius = AppearanceSettings.MaxCollapsedCornerRadius;
+
+        Assert.True(vm.EffectiveCollapsedCornerRadius <= vm.CollapsedHeight - 4.0);
+        Assert.True(vm.EffectiveCollapsedCornerRadius <= vm.CollapsedWidth / 2.0);
+    }
+
+    [Fact]
+    public void PreviewPalette_MatchesDerivedContrastOnWhiteAndBlackNotchBackgrounds()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        vm.BackgroundHexInput = "#FFFFFF";
+        var lightInk = ((System.Windows.Media.SolidColorBrush)vm.PreviewPrimaryTextBrush).Color;
+        Assert.True(ColorContrast.GetContrastRatio((lightInk.R, lightInk.G, lightInk.B), (0xFF, 0xFF, 0xFF)) >= ColorContrast.NormalTextAaRatio);
+
+        vm.BackgroundHexInput = "#050505";
+        var darkInk = ((System.Windows.Media.SolidColorBrush)vm.PreviewPrimaryTextBrush).Color;
+        Assert.True(ColorContrast.GetContrastRatio((darkInk.R, darkInk.G, darkInk.B), (0x05, 0x05, 0x05)) >= ColorContrast.NormalTextAaRatio);
+    }
+
+    [Fact]
+    public async Task CancelledReset_LeavesPendingEditsUntouched()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        vm.CollapsedWidth = 224;
+        vm.RequestResetAppearanceCommand.Execute(null);
+        Assert.True(vm.IsResetConfirmationVisible);
+
+        vm.CancelResetAppearanceCommand.Execute(null);
+        Assert.False(vm.IsResetConfirmationVisible);
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.Equal(224, service.Current.Appearance.CollapsedWidth);
+    }
 }

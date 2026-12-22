@@ -124,7 +124,7 @@
               <Thumb>
                 <Thumb.Template>
                   <ControlTemplate TargetType="Thumb">
-                    <Border Background="#3AFFFFFF"
+                    <Border Background="{DynamicResource MoxiScrollThumbBrush}"
                             CornerRadius="3"
                             Margin="1,0" />
                   </ControlTemplate>

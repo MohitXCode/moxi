@@ -28,10 +28,10 @@ public static class AppearanceValidator
         };
     }
 
-    public static string NormalizeMotionMode(string? value) => value?.Trim() switch
+    public static string NormalizeMotionMode(string? value) => value?.Trim().ToLowerInvariant() switch
     {
-        "Subtle" => "Subtle",
-        "Off" => "Off",
+        "subtle" => "Subtle",
+        "off" => "Off",
         _ => AppearanceSettings.DefaultMotionMode,
     };
 

@@ -8,12 +8,29 @@ using Moxi.Core.Configuration;
 
 namespace Moxi.App.ViewModels.Settings;
 
-public sealed record AccentPresetOption(string Name, string Hex, Brush SwatchBrush);
+public sealed partial class AccentPresetOption : ObservableObject
+{
+    public AccentPresetOption(string name, string hex, Brush swatchBrush)
+    {
+        Name = name;
+        Hex = hex;
+        SwatchBrush = swatchBrush;
+    }
+
+    public string Name { get; }
+
+    public string Hex { get; }
+
+    public Brush SwatchBrush { get; }
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
 
 /// <summary>
 /// Manages Appearance &amp; Personalization settings bound to the authoritative <see cref="MoxiSettingsService"/>.
-/// Supports live theme switching, curated and validated custom hex colors, surface-only opacity,
-/// safe notch geometry bounds, motion intensity, live preview state, and isolated appearance reset.
+/// Uses shared <see cref="ColorContrast"/> palette derivation for preview accuracy, supports live instant
+/// preview callbacks independent of debounced disk writes, and performs transactional appearance resets.
 /// </summary>
 public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 {
@@ -31,14 +48,17 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private int? _pendingCollapsedRadius;
     private int? _pendingExpandedRadius;
 
+    private long _changeSeq;
     private long _opacityRev;
     private long _widthRev;
     private long _heightRev;
     private long _collapsedRadiusRev;
     private long _expandedRadiusRev;
 
+    private bool _pendingReset;
+    private long _resetRev;
+
     private readonly Dictionary<string, (Func<MoxiSettings, MoxiSettings> Apply, long Revision)> _pendingDiscrete = new(StringComparer.Ordinal);
-    private long _discreteRevision;
     private bool _applyingFromService;
     private bool _disposed;
 
@@ -93,6 +113,9 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     [ObservableProperty]
     private bool _isReadOnly;
 
+    [ObservableProperty]
+    private string? _recoveryMessage;
+
     public AppearanceSettingsViewModel(
         MoxiSettingsService settingsService,
         TimeSpan? debounceDelay = null,
@@ -113,7 +136,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             .ToArray();
 
         ApplySnapshot(_settingsService.Current);
-        IsReadOnly = _settingsService.IsReadOnly;
+        ApplyLoadState(_settingsService.LoadState);
         _settingsService.SettingsChanged += OnSettingsChanged;
         _settingsService.LoadStateChanged += OnLoadStateChanged;
     }
@@ -121,6 +144,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     public IReadOnlyList<AccentPresetOption> CuratedAccents { get; }
 
     public bool HasSaveError => !string.IsNullOrEmpty(SaveError);
+
+    public bool HasRecoveryBanner => !string.IsNullOrEmpty(RecoveryMessage);
 
     public bool HasAccentHexError => !string.IsNullOrEmpty(AccentHexError);
 
@@ -233,18 +258,25 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     public string ExpandedRadiusText => $"{ExpandedCornerRadius} px";
 
-    public CornerRadius PreviewCollapsedCornerRadius => new(0, 0, CollapsedCornerRadius, CollapsedCornerRadius);
+    public double EffectiveCollapsedCornerRadius =>
+        Math.Max(4.0, Math.Min(CollapsedCornerRadius, Math.Min(CollapsedHeight - 4.0, CollapsedWidth / 2.0)));
 
-    public CornerRadius PreviewExpandedCornerRadius => new(0, 0, ExpandedCornerRadius, ExpandedCornerRadius);
+    public double EffectiveExpandedCornerRadius =>
+        Math.Max(4.0, Math.Min(ExpandedCornerRadius, Math.Min(104.0 - 16.0, 332.0 / 2.0)));
+
+    public CornerRadius PreviewCollapsedCornerRadius => new(0, 0, EffectiveCollapsedCornerRadius, EffectiveCollapsedCornerRadius);
+
+    public CornerRadius PreviewExpandedCornerRadius => new(0, 0, EffectiveExpandedCornerRadius, EffectiveExpandedCornerRadius);
+
+    private NotchColorPalette CurrentPreviewPalette =>
+        ColorContrast.DeriveNotchPalette(NotchBackgroundHex, AccentColorHex);
 
     public Brush PreviewBackgroundBrush
     {
         get
         {
             var alpha = (byte)Math.Clamp(Math.Round(NotchBackgroundOpacity * 255.0), 0, 255);
-            var brush = new SolidColorBrush(ThemeService.CreateColorFromHex(NotchBackgroundHex, Color.FromRgb(0x05, 0x05, 0x05), alpha));
-            brush.Freeze();
-            return brush;
+            return FreezeBrush(ThemeService.CreateColorFromHex(NotchBackgroundHex, Color.FromRgb(0x05, 0x05, 0x05), alpha));
         }
     }
 
@@ -252,13 +284,59 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     {
         get
         {
-            var brush = new SolidColorBrush(ThemeService.CreateColorFromHex(AccentColorHex, Color.FromRgb(0x8B, 0x9C, 0xFF)));
-            brush.Freeze();
-            return brush;
+            var c = CurrentPreviewPalette.AccentOnSurface;
+            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+    }
+
+    public Brush PreviewPrimaryTextBrush
+    {
+        get
+        {
+            var c = CurrentPreviewPalette.PrimaryText;
+            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+    }
+
+    public Brush PreviewSecondaryTextBrush
+    {
+        get
+        {
+            var c = CurrentPreviewPalette.SecondaryText;
+            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+    }
+
+    public Brush PreviewMutedTextBrush
+    {
+        get
+        {
+            var c = CurrentPreviewPalette.MutedText;
+            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+    }
+
+    public Brush PreviewSecondarySurfaceBrush
+    {
+        get
+        {
+            var c = CurrentPreviewPalette.SecondarySurface;
+            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+    }
+
+    public Brush PreviewSubtleBorderBrush
+    {
+        get
+        {
+            var c = CurrentPreviewPalette.SubtleBorder;
+            return FreezeBrush(Color.FromArgb(c.A, c.R, c.G, c.B));
         }
     }
 
     partial void OnSaveErrorChanged(string? value) => OnPropertyChanged(nameof(HasSaveError));
+
+    partial void OnRecoveryMessageChanged(string? value) => OnPropertyChanged(nameof(HasRecoveryBanner));
 
     partial void OnAccentHexErrorChanged(string? value) => OnPropertyChanged(nameof(HasAccentHexError));
 
@@ -282,6 +360,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     partial void OnAccentColorHexChanged(string value)
     {
+        UpdateSelectedAccentSwatch(value);
         OnPropertyChanged(nameof(PreviewAccentBrush));
         if (!_applyingFromService)
         {
@@ -314,7 +393,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     partial void OnNotchBackgroundHexChanged(string value)
     {
-        OnPropertyChanged(nameof(PreviewBackgroundBrush));
+        NotifyPreviewPaletteChanged();
         if (!_applyingFromService)
         {
             var normalized = AppearanceValidator.TryNormalizeHex(value, out var hex) ? hex : AppearanceSettings.DefaultBackgroundHex;
@@ -357,7 +436,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             lock (_stateSync)
             {
                 _pendingOpacity = clamped;
-                _opacityRev++;
+                _opacityRev = ++_changeSeq;
             }
 
             ScheduleDebouncedPersist();
@@ -367,13 +446,15 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     partial void OnCollapsedWidthChanged(int value)
     {
         OnPropertyChanged(nameof(CollapsedWidthText));
+        OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
+        OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
         if (!_applyingFromService)
         {
             var clamped = Math.Clamp(value, AppearanceSettings.MinCollapsedWidth, AppearanceSettings.MaxCollapsedWidth);
             lock (_stateSync)
             {
                 _pendingCollapsedWidth = clamped;
-                _widthRev++;
+                _widthRev = ++_changeSeq;
             }
 
             ScheduleDebouncedPersist();
@@ -383,13 +464,15 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     partial void OnCollapsedHeightChanged(int value)
     {
         OnPropertyChanged(nameof(CollapsedHeightText));
+        OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
+        OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
         if (!_applyingFromService)
         {
             var clamped = Math.Clamp(value, AppearanceSettings.MinCollapsedHeight, AppearanceSettings.MaxCollapsedHeight);
             lock (_stateSync)
             {
                 _pendingCollapsedHeight = clamped;
-                _heightRev++;
+                _heightRev = ++_changeSeq;
             }
 
             ScheduleDebouncedPersist();
@@ -399,6 +482,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     partial void OnCollapsedCornerRadiusChanged(int value)
     {
         OnPropertyChanged(nameof(CollapsedRadiusText));
+        OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
         OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
         if (!_applyingFromService)
         {
@@ -406,7 +490,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             lock (_stateSync)
             {
                 _pendingCollapsedRadius = clamped;
-                _collapsedRadiusRev++;
+                _collapsedRadiusRev = ++_changeSeq;
             }
 
             ScheduleDebouncedPersist();
@@ -416,6 +500,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     partial void OnExpandedCornerRadiusChanged(int value)
     {
         OnPropertyChanged(nameof(ExpandedRadiusText));
+        OnPropertyChanged(nameof(EffectiveExpandedCornerRadius));
         OnPropertyChanged(nameof(PreviewExpandedCornerRadius));
         if (!_applyingFromService)
         {
@@ -423,7 +508,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             lock (_stateSync)
             {
                 _pendingExpandedRadius = clamped;
-                _expandedRadiusRev++;
+                _expandedRadiusRev = ++_changeSeq;
             }
 
             ScheduleDebouncedPersist();
@@ -458,60 +543,57 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private void CancelResetAppearance() => IsResetConfirmationVisible = false;
 
     [RelayCommand]
-    public async Task ConfirmResetAppearanceAsync()
+    private async Task RetryLoadAsync()
+    {
+        try
+        {
+            var loaded = await _settingsService.RetryLoadAsync().ConfigureAwait(false);
+            var state = _settingsService.LoadState;
+            _uiDispatch(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                ApplyLoadState(state);
+                ApplySnapshot(loaded);
+                if (!state.IsReadOnly && !HasAnyPendingEdits())
+                {
+                    SaveError = null;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = "Could not reload settings. Try again later.";
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// Transactionally resets only <c>Theme</c> and <c>Appearance</c> to defaults.
+    /// Pending edits remain intact if persistence fails, failed reset intent is retained for Retry,
+    /// and newer edits made after the reset request are preserved.
+    /// </summary>
+    [RelayCommand]
+    public async Task<bool> ConfirmResetAppearanceAsync()
     {
         IsResetConfirmationVisible = false;
         CancelDebounce();
 
-        // Clear any pending appearance-only edits before writing reset defaults so stale sliders cannot re-apply.
         lock (_stateSync)
         {
-            _pendingOpacity = null;
-            _pendingCollapsedWidth = null;
-            _pendingCollapsedHeight = null;
-            _pendingCollapsedRadius = null;
-            _pendingExpandedRadius = null;
-            _opacityRev++;
-            _widthRev++;
-            _heightRev++;
-            _collapsedRadiusRev++;
-            _expandedRadiusRev++;
-            _pendingDiscrete.Clear();
-            _discreteRevision++;
+            _pendingReset = true;
+            _resetRev = ++_changeSeq;
         }
 
-        _ = await TrackWriteAsync(async () =>
-        {
-            try
-            {
-                await _settingsService.UpdateAsync(s => s with
-                {
-                    Theme = MoxiSettings.DefaultTheme,
-                    Appearance = new AppearanceSettings(),
-                }).ConfigureAwait(false);
-
-                _uiDispatch(() =>
-                {
-                    if (!_disposed)
-                    {
-                        ApplySnapshot(_settingsService.Current);
-                        SaveError = null;
-                    }
-                });
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                _uiDispatch(() =>
-                {
-                    if (!_disposed)
-                    {
-                        SaveError = "Could not reset appearance settings. Try again later.";
-                    }
-                });
-                return false;
-            }
-        }).ConfigureAwait(false);
+        return await TrackWriteAsync(FlushPendingBatchCoreAsync).ConfigureAwait(false);
     }
 
     public void DiscardPendingChanges()
@@ -519,18 +601,20 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         CancelDebounce();
         lock (_stateSync)
         {
+            _pendingReset = false;
             _pendingOpacity = null;
             _pendingCollapsedWidth = null;
             _pendingCollapsedHeight = null;
             _pendingCollapsedRadius = null;
             _pendingExpandedRadius = null;
-            _opacityRev++;
-            _widthRev++;
-            _heightRev++;
-            _collapsedRadiusRev++;
-            _expandedRadiusRev++;
+            _changeSeq++;
+            _opacityRev = _changeSeq;
+            _widthRev = _changeSeq;
+            _heightRev = _changeSeq;
+            _collapsedRadiusRev = _changeSeq;
+            _expandedRadiusRev = _changeSeq;
+            _resetRev = _changeSeq;
             _pendingDiscrete.Clear();
-            _discreteRevision++;
         }
 
         var authoritative = _settingsService.Current;
@@ -564,7 +648,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
         catch
         {
-            // Prior write errors retain their pending edits for retry below.
+            // Prior write errors retain their pending edits/reset intent for retry below.
         }
 
         if (!HasAnyPendingEdits())
@@ -589,6 +673,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     private async Task<bool> FlushPendingBatchCoreAsync()
     {
+        bool doReset;
+        long resetRev;
         double? opacity;
         long opRev;
         int? width;
@@ -603,6 +689,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
         lock (_stateSync)
         {
+            doReset = _pendingReset;
+            resetRev = _resetRev;
             opacity = _pendingOpacity;
             opRev = _opacityRev;
             width = _pendingCollapsedWidth;
@@ -616,7 +704,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             discrete = _pendingDiscrete.Select(kv => (kv.Key, kv.Value.Apply, kv.Value.Revision)).ToList();
         }
 
-        if (!opacity.HasValue && !width.HasValue && !height.HasValue && !cRadius.HasValue && !eRadius.HasValue && discrete.Count == 0)
+        if (!doReset && !opacity.HasValue && !width.HasValue && !height.HasValue && !cRadius.HasValue && !eRadius.HasValue && discrete.Count == 0)
         {
             return true;
         }
@@ -626,33 +714,46 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             await _settingsService.UpdateAsync(s =>
             {
                 var next = s;
+                if (doReset)
+                {
+                    next = next with
+                    {
+                        Theme = MoxiSettings.DefaultTheme,
+                        Appearance = new AppearanceSettings(),
+                    };
+                }
+
+                // Apply only edits that are not superseded by a newer reset.
                 foreach (var entry in discrete)
                 {
-                    next = entry.Apply(next);
+                    if (!doReset || entry.Revision > resetRev)
+                    {
+                        next = entry.Apply(next);
+                    }
                 }
 
                 var app = next.Appearance;
-                if (opacity.HasValue)
+                if (opacity.HasValue && (!doReset || opRev > resetRev))
                 {
                     app = app with { NotchBackgroundOpacity = opacity.Value };
                 }
 
-                if (width.HasValue)
+                if (width.HasValue && (!doReset || wRev > resetRev))
                 {
                     app = app with { CollapsedWidth = width.Value };
                 }
 
-                if (height.HasValue)
+                if (height.HasValue && (!doReset || hRev > resetRev))
                 {
                     app = app with { CollapsedHeight = height.Value };
                 }
 
-                if (cRadius.HasValue)
+                if (cRadius.HasValue && (!doReset || crRev > resetRev))
                 {
                     app = app with { CollapsedCornerRadius = cRadius.Value };
                 }
 
-                if (eRadius.HasValue)
+                if (eRadius.HasValue && (!doReset || erRev > resetRev))
                 {
                     app = app with { ExpandedCornerRadius = eRadius.Value };
                 }
@@ -663,6 +764,11 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             bool anyRemaining;
             lock (_stateSync)
             {
+                if (doReset && _resetRev == resetRev)
+                {
+                    _pendingReset = false;
+                }
+
                 if (opacity.HasValue && _opacityRev == opRev)
                 {
                     _pendingOpacity = null;
@@ -696,16 +802,61 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
                     }
                 }
 
+                // Clear any older edits captured before the committed reset revision.
+                if (doReset)
+                {
+                    if (_opacityRev <= resetRev)
+                    {
+                        _pendingOpacity = null;
+                    }
+
+                    if (_widthRev <= resetRev)
+                    {
+                        _pendingCollapsedWidth = null;
+                    }
+
+                    if (_heightRev <= resetRev)
+                    {
+                        _pendingCollapsedHeight = null;
+                    }
+
+                    if (_collapsedRadiusRev <= resetRev)
+                    {
+                        _pendingCollapsedRadius = null;
+                    }
+
+                    if (_expandedRadiusRev <= resetRev)
+                    {
+                        _pendingExpandedRadius = null;
+                    }
+
+                    var staleKeys = _pendingDiscrete
+                        .Where(kv => kv.Value.Revision <= resetRev)
+                        .Select(kv => kv.Key)
+                        .ToArray();
+                    foreach (var k in staleKeys)
+                    {
+                        _pendingDiscrete.Remove(k);
+                    }
+                }
+
                 anyRemaining = HasAnyPendingEditsLocked();
             }
 
             if (!anyRemaining)
             {
+                var authoritative = _settingsService.Current;
                 _uiDispatch(() =>
                 {
                     if (!_disposed)
                     {
                         SaveError = null;
+                        if (doReset)
+                        {
+                            AccentHexError = null;
+                            BackgroundHexError = null;
+                            ApplySnapshot(authoritative);
+                        }
                     }
                 });
             }
@@ -716,7 +867,9 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             var message = ex is SettingsReadOnlyException
                 ? "Settings are in read-only recovery mode and cannot be saved."
-                : "Could not save appearance settings. Your changes are retained — retry or discard before closing.";
+                : doReset
+                    ? "Could not reset appearance settings. Your changes are retained — retry or discard before closing."
+                    : "Could not save appearance settings. Your changes are retained — retry or discard before closing.";
             _uiDispatch(() =>
             {
                 if (!_disposed)
@@ -773,7 +926,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
                 return;
             }
 
-            revision = ++_discreteRevision;
+            revision = ++_changeSeq;
             _pendingDiscrete[key] = (updater, revision);
         }
 
@@ -782,6 +935,14 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     private async Task<bool> PersistSingleDiscreteCoreAsync(string key, Func<MoxiSettings, MoxiSettings> updater, long revision)
     {
+        lock (_stateSync)
+        {
+            if (_pendingReset && revision <= _resetRev)
+            {
+                return true;
+            }
+        }
+
         try
         {
             await _settingsService.UpdateAsync(updater).ConfigureAwait(false);
@@ -850,7 +1011,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
         catch
         {
-            // Prior failure retained its pending edit.
+            // Prior failure retained its pending edit or reset intent.
         }
 
         return await operation().ConfigureAwait(false);
@@ -865,7 +1026,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     }
 
     private bool HasAnyPendingEditsLocked() =>
-        _pendingOpacity.HasValue
+        _pendingReset
+        || _pendingOpacity.HasValue
         || _pendingCollapsedWidth.HasValue
         || _pendingCollapsedHeight.HasValue
         || _pendingCollapsedRadius.HasValue
@@ -889,9 +1051,15 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             if (!_disposed)
             {
-                IsReadOnly = state.IsReadOnly;
+                ApplyLoadState(state);
             }
         });
+    }
+
+    private void ApplyLoadState(SettingsLoadState state)
+    {
+        IsReadOnly = state.IsReadOnly;
+        RecoveryMessage = state.Message;
     }
 
     private void ApplySnapshot(MoxiSettings settings)
@@ -900,15 +1068,15 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         bool keepTheme, keepAccent, keepBg, keepMotion, keepOpacity, keepWidth, keepHeight, keepCRadius, keepERadius;
         lock (_stateSync)
         {
-            keepTheme = _pendingDiscrete.ContainsKey(nameof(Theme));
-            keepAccent = _pendingDiscrete.ContainsKey(nameof(AccentColorHex));
-            keepBg = _pendingDiscrete.ContainsKey(nameof(NotchBackgroundHex));
-            keepMotion = _pendingDiscrete.ContainsKey(nameof(MotionMode));
-            keepOpacity = _pendingOpacity.HasValue;
-            keepWidth = _pendingCollapsedWidth.HasValue;
-            keepHeight = _pendingCollapsedHeight.HasValue;
-            keepCRadius = _pendingCollapsedRadius.HasValue;
-            keepERadius = _pendingExpandedRadius.HasValue;
+            keepTheme = _pendingDiscrete.ContainsKey(nameof(Theme)) || _pendingReset;
+            keepAccent = _pendingDiscrete.ContainsKey(nameof(AccentColorHex)) || _pendingReset;
+            keepBg = _pendingDiscrete.ContainsKey(nameof(NotchBackgroundHex)) || _pendingReset;
+            keepMotion = _pendingDiscrete.ContainsKey(nameof(MotionMode)) || _pendingReset;
+            keepOpacity = _pendingOpacity.HasValue || _pendingReset;
+            keepWidth = _pendingCollapsedWidth.HasValue || _pendingReset;
+            keepHeight = _pendingCollapsedHeight.HasValue || _pendingReset;
+            keepCRadius = _pendingCollapsedRadius.HasValue || _pendingReset;
+            keepERadius = _pendingExpandedRadius.HasValue || _pendingReset;
         }
 
         _applyingFromService = true;
@@ -971,6 +1139,32 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             _applyingFromService = false;
         }
+    }
+
+    private void NotifyPreviewPaletteChanged()
+    {
+        OnPropertyChanged(nameof(PreviewBackgroundBrush));
+        OnPropertyChanged(nameof(PreviewAccentBrush));
+        OnPropertyChanged(nameof(PreviewPrimaryTextBrush));
+        OnPropertyChanged(nameof(PreviewSecondaryTextBrush));
+        OnPropertyChanged(nameof(PreviewMutedTextBrush));
+        OnPropertyChanged(nameof(PreviewSecondarySurfaceBrush));
+        OnPropertyChanged(nameof(PreviewSubtleBorderBrush));
+    }
+
+    private void UpdateSelectedAccentSwatch(string normalizedHex)
+    {
+        foreach (var preset in CuratedAccents)
+        {
+            preset.IsSelected = string.Equals(preset.Hex, normalizedHex, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static SolidColorBrush FreezeBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     private void CancelDebounce()

@@ -16,7 +16,13 @@
   <SolidColorBrush x:Key="SettingsContentSurfaceBrush" Color="{StaticResource SettingsContentSurfaceColor}" />
   <SolidColorBrush x:Key="SettingsElevatedSurfaceBrush" Color="{StaticResource SettingsElevatedSurfaceColor}" />
   <SolidColorBrush x:Key="SettingsHoverSurfaceBrush" Color="{StaticResource SettingsHoverSurfaceColor}" />
+  <SolidColorBrush x:Key="SettingsPrimaryTextBrush" Color="#F5F5F7" />
+  <SolidColorBrush x:Key="SettingsSecondaryTextBrush" Color="#B4B4BE" />
   <SolidColorBrush x:Key="SettingsMutedTextBrush" Color="{StaticResource SettingsMutedTextColor}" />
+  <SolidColorBrush x:Key="SettingsBorderBrush" Color="#22FFFFFF" />
+  <SolidColorBrush x:Key="SettingsScrollThumbBrush" Color="#44FFFFFF" />
+  <SolidColorBrush x:Key="SettingsAccentBrush" Color="#8B9CFF" />
+  <SolidColorBrush x:Key="SettingsAccentInkBrush" Color="#121216" />
   <SolidColorBrush x:Key="SettingsErrorBrush" Color="{StaticResource SettingsErrorColor}" />
   <SolidColorBrush x:Key="SettingsErrorBgBrush" Color="{StaticResource SettingsErrorBgColor}" />
   <SolidColorBrush x:Key="SettingsSuccessBrush" Color="{StaticResource SettingsSuccessColor}" />
@@ -24,7 +30,7 @@
   <!-- Group surface -->
   <Style x:Key="SettingsGroupStyle" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource SettingsContentSurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource MoxiSubtleBorderBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Margin" Value="0,0,0,16" />
@@ -45,7 +51,7 @@
     <Setter Property="Height" Value="36" />
     <Setter Property="Padding" Value="12,0" />
     <Setter Property="Margin" Value="0,0,0,4" />
-    <Setter Property="Foreground" Value="{DynamicResource MoxiSecondaryTextBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsSecondaryTextBrush}" />
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
     <Setter Property="FontSize" Value="13" />
     <Setter Property="FontWeight" Value="Medium" />
@@ -63,7 +69,7 @@
                       Width="3"
                       Height="16"
                       CornerRadius="1.5"
-                      Background="{DynamicResource MoxiAccentBrush}"
+                      Background="{DynamicResource SettingsAccentBrush}"
                       HorizontalAlignment="Left"
                       Margin="-8,0,0,0"
                       Visibility="Collapsed" />
@@ -73,15 +79,15 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
-              <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
               <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
-              <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
               <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
             </Trigger>
           </ControlTemplate.Triggers>
@@ -104,23 +110,23 @@
                   Height="22"
                   CornerRadius="11"
                   Background="{DynamicResource SettingsHoverSurfaceBrush}"
-                  BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                  BorderBrush="{DynamicResource SettingsBorderBrush}"
                   BorderThickness="1">
             <Ellipse x:Name="Thumb"
                      Width="16"
                      Height="16"
-                     Fill="{DynamicResource MoxiPrimaryTextBrush}"
+                     Fill="{DynamicResource SettingsPrimaryTextBrush}"
                      HorizontalAlignment="Left"
                      Margin="2,0,0,0"
                      VerticalAlignment="Center" />
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Track" Property="Background" Value="{DynamicResource MoxiAccentBrush}" />
-              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+              <Setter TargetName="Track" Property="Background" Value="{DynamicResource SettingsAccentBrush}" />
+              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
               <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
               <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0" />
-              <Setter TargetName="Thumb" Property="Fill" Value="#0E0E10" />
+              <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource SettingsAccentInkBrush}" />
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Track" Property="Opacity" Value="0.9" />
@@ -129,7 +135,7 @@
               <Setter TargetName="Track" Property="Opacity" Value="0.4" />
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -140,8 +146,8 @@
   <!-- Action / link button -->
   <Style x:Key="SettingsButtonStyle" TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource MoxiSubtleBorderBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
     <Setter Property="FontSize" Value="12" />
@@ -165,7 +171,7 @@
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
@@ -179,9 +185,9 @@
   <!-- Search box -->
   <Style x:Key="SettingsSearchBoxStyle" TargetType="TextBox">
     <Setter Property="Background" Value="{DynamicResource SettingsContentSurfaceBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
-    <Setter Property="CaretBrush" Value="{DynamicResource MoxiAccentBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource MoxiSubtleBorderBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource SettingsAccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
     <Setter Property="FontSize" Value="12" />
@@ -198,7 +204,7 @@
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -208,7 +214,7 @@
 
   <!-- Segmented pill option -->
   <Style x:Key="SettingsPillOptionStyle" TargetType="RadioButton">
-    <Setter Property="Foreground" Value="{DynamicResource MoxiSecondaryTextBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsSecondaryTextBrush}" />
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="Medium" />
@@ -221,7 +227,7 @@
         <ControlTemplate TargetType="RadioButton">
           <Border x:Name="Bd"
                   Background="{DynamicResource SettingsElevatedSurfaceBrush}"
-                  BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                  BorderBrush="{DynamicResource SettingsBorderBrush}"
                   BorderThickness="1"
                   CornerRadius="6"
                   Padding="{TemplateBinding Padding}">
@@ -230,15 +236,15 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
-              <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MoxiAccentBrush}" />
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
-              <Setter Property="Foreground" Value="#0E0E10" />
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsAccentBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsAccentInkBrush}" />
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -251,7 +257,7 @@
     <Setter Property="Height" Value="20" />
     <Setter Property="Width" Value="160" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsAccentBrush}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Slider">
@@ -262,7 +268,7 @@
                 <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
                   <RepeatButton.Template>
                     <ControlTemplate TargetType="RepeatButton">
-                      <Border Height="4" CornerRadius="2" Background="{DynamicResource MoxiAccentBrush}" />
+                      <Border Height="4" CornerRadius="2" Background="{DynamicResource SettingsAccentBrush}" />
                     </ControlTemplate>
                   </RepeatButton.Template>
                 </RepeatButton>
@@ -280,8 +286,8 @@
                 <Thumb Width="14" Height="14">
                   <Thumb.Template>
                     <ControlTemplate TargetType="Thumb">
-                      <Ellipse Fill="{DynamicResource MoxiPrimaryTextBrush}"
-                               Stroke="{DynamicResource MoxiAccentBrush}"
+                      <Ellipse Fill="{DynamicResource SettingsContentSurfaceBrush}"
+                               Stroke="{DynamicResource SettingsAccentBrush}"
                                StrokeThickness="2" />
                     </ControlTemplate>
                   </Thumb.Template>
@@ -289,6 +295,33 @@
               </Track.Thumb>
             </Track>
           </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Theme-aware slim scrollbar for Settings -->
+  <Style x:Key="SettingsSlimScrollBarStyle" TargetType="ScrollBar">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="MinWidth" Value="8" />
+    <Setter Property="Margin" Value="2,4,2,4" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Track x:Name="PART_Track" IsDirectionReversed="True">
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType="Thumb">
+                    <Border Background="{DynamicResource SettingsScrollThumbBrush}"
+                            CornerRadius="3"
+                            Margin="1,0" />
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

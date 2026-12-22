@@ -68,6 +68,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Separated Settings window theme brushes (`Settings*`) from notch foreground brushes (`Moxi*`) via shared `ColorContrast.DeriveNotchPalette` (WCAG AA contrast targets on opaque backgrounds, zero hardcoded preview colors), fixing unreadable dark-on-dark notch text in Light/System-Light mode.
+- Synchronized `CollapsedLayer` dimensions with configured `CollapsedWidth`/`CollapsedHeight` (clipped to bounds and re-applied after active animations).
+- Made `ConfirmResetAppearanceAsync` transactional: preserves pending edits if reset persistence fails, retains failed reset intent for Retry, preserves edits made after the reset request, and clears invalid hex errors on success.
+- Added themed `SettingsSlimScrollBarStyle`, active accent swatch selection ring, `ThemeService` visual-key caching to skip unnecessary brush rebuilds, and case-insensitive `NormalizeTheme`/`NormalizeMotionMode`.
 - Expanded notch height (`204` → `224` DIP, host `240` → `256` DIP) to eliminate bottom clipping on media transport buttons.
 - Safe mouse-capture release, `LostMouseCapture` handling, `Esc` seek cancellation, and track-change-during-seek cancellation in `MediaPlayerControl` and `MediaViewModel`.
 - Marked `OnSeekMouseDown` and `OnSeekMouseUp` routed events handled before async continuations.
