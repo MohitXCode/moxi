@@ -51,6 +51,7 @@ public static class Program
         var previewSettings = args.Contains("--preview-settings", StringComparer.OrdinalIgnoreCase);
         var previewSettingsSection = GetArgValue(args, "--preview-settings-section");
         var previewSettingsSearch = GetArgValue(args, "--preview-settings-search");
+        var previewDiagFile = GetArgValue(args, "--preview-diag-file");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -66,9 +67,11 @@ public static class Program
         using var host = Host.CreateDefaultBuilder(args)
             .ConfigureServices(services => ConfigureServices(services, isPreview,
 #if DEBUG
+                args,
                 previewScenario,
                 previewMonitorScenario
 #else
+                null,
                 null,
                 null
 #endif
@@ -184,10 +187,31 @@ public static class Program
                     }
 
                     ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
-                    // Re-apply after OnWindowLoaded finishes LoadSettingsAsync so default settings do not overwrite preview flags.
                     mainWindow.Dispatcher.BeginInvoke(
                         System.Windows.Threading.DispatcherPriority.ApplicationIdle,
                         () => ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance));
+                }
+
+                if (!string.IsNullOrEmpty(previewDiagFile))
+                {
+                    var reqW = GetArgValue(args, "--preview-width") ?? "default";
+                    var reqH = GetArgValue(args, "--preview-height") ?? "default";
+                    var reqR = GetArgValue(args, "--preview-radius") ?? "default";
+                    mainWindow.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        () =>
+                        {
+                            try
+                            {
+                                mainWindow.UpdateLayout();
+                                var line = $"requested={reqW}x{reqH} r={reqR};{mainWindow.GetGeometryDiagnostics()}";
+                                System.IO.File.WriteAllText(previewDiagFile, line);
+                            }
+                            catch
+                            {
+                                // Debug-only diagnostic write.
+                            }
+                        });
                 }
             }
 #endif
@@ -200,7 +224,7 @@ public static class Program
         }
     }
 
-    private static void ConfigureServices(IServiceCollection services, bool isPreview, string? previewScenario, string? previewMonitorScenario)
+    private static void ConfigureServices(IServiceCollection services, bool isPreview, string[]? args, string? previewScenario, string? previewMonitorScenario)
     {
         services.AddSingleton<IAppPaths, WindowsAppPaths>();
         services.AddSingleton<IPlatformWindowService, WindowsPlatformWindowService>();
@@ -209,7 +233,7 @@ public static class Program
 #if DEBUG
             if (isPreview)
             {
-                return new PreviewSettingsStore();
+                return CreatePreviewSettingsStore(args ?? []);
             }
 #endif
             var paths = provider.GetRequiredService<IAppPaths>();
@@ -307,16 +331,89 @@ public static class Program
 #if DEBUG
     private sealed class PreviewSettingsStore : ISettingsStore
     {
-        private MoxiSettings _settings = new();
+        private MoxiSettings _settings;
+        private readonly bool _failSaves;
+        private readonly bool _readOnly;
 
-        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(_settings);
+        public PreviewSettingsStore(MoxiSettings initial, bool failSaves = false, bool readOnly = false)
+        {
+            _settings = initial;
+            _failSaves = failSaves;
+            _readOnly = readOnly;
+        }
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default)
+        {
+            if (_readOnly)
+            {
+                throw new UnsupportedSettingsSchemaException(999, MoxiSettings.CurrentSchemaVersion);
+            }
+
+            return Task.FromResult(_settings);
+        }
 
         public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
         {
+            if (_failSaves)
+            {
+                throw new System.IO.IOException("Simulated preview save failure");
+            }
+
             _settings = settings;
             return Task.CompletedTask;
         }
+    }
+
+    private static PreviewSettingsStore CreatePreviewSettingsStore(string[] args)
+    {
+        var baseSettings = new MoxiSettings();
+        var appearance = baseSettings.Appearance;
+
+        var theme = GetArgValue(args, "--preview-theme");
+        if (!string.IsNullOrEmpty(theme))
+        {
+            baseSettings = baseSettings with { Theme = SettingsValidator.NormalizeTheme(theme) };
+        }
+
+        var accent = GetArgValue(args, "--preview-accent");
+        if (!string.IsNullOrEmpty(accent) && AppearanceValidator.TryNormalizeHex(accent, out var normAccent))
+        {
+            appearance = appearance with { AccentColorHex = normAccent };
+        }
+
+        var bg = GetArgValue(args, "--preview-bg");
+        if (!string.IsNullOrEmpty(bg) && AppearanceValidator.TryNormalizeHex(bg, out var normBg))
+        {
+            appearance = appearance with { NotchBackgroundHex = normBg };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-width"), out var w))
+        {
+            appearance = appearance with { CollapsedWidth = w };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-height"), out var h))
+        {
+            appearance = appearance with { CollapsedHeight = h };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-radius"), out var r))
+        {
+            appearance = appearance with { CollapsedCornerRadius = r };
+        }
+
+        var motion = GetArgValue(args, "--preview-motion");
+        if (!string.IsNullOrEmpty(motion))
+        {
+            appearance = appearance with { MotionMode = AppearanceValidator.NormalizeMotionMode(motion) };
+        }
+
+        var failSaves = args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase);
+        var readOnly = args.Contains("--preview-readonly", StringComparer.OrdinalIgnoreCase);
+        return new PreviewSettingsStore(
+            SettingsValidator.Normalize(baseSettings with { Appearance = appearance }),
+            failSaves: failSaves,
+            readOnly: readOnly);
     }
 
     private static string? GetArgValue(string[] args, string key)

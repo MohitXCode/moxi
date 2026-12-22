@@ -295,4 +295,97 @@ public sealed class AppearanceSettingsViewModelTests
         Assert.True(await vm.FlushPendingAsync());
         Assert.Equal(224, service.Current.Appearance.CollapsedWidth);
     }
+
+    [Fact]
+    public async Task FailedReset_ThenNewerDiscreteEditsCommit_RetryResetPreservesNewerValues()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Theme = "Dark",
+            HoverDelayMs = 310,
+            Appearance = new AppearanceSettings
+            {
+                AccentColorHex = "#F08080",
+                NotchBackgroundHex = "#1A1A22",
+                CollapsedWidth = 240,
+                MotionMode = "Off",
+            },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+
+        // 1. Reset fails and remains pending.
+        store.FailSaves = true;
+        Assert.False(await vm.ConfirmResetAppearanceAsync());
+        Assert.True(vm.HasSaveError);
+        Assert.True(vm.HasPendingChanges);
+
+        // 2. Storage recovers; user makes newer discrete edits that commit immediately.
+        store.FailSaves = false;
+        vm.AccentHexInput = "#66D9B3";
+        vm.Theme = "Light";
+        vm.BackgroundHexInput = "#FFFFFF";
+        vm.MotionMode = "Subtle";
+        vm.CollapsedWidth = 212;
+
+        // 3. Retry pending reset during close/shutdown.
+        Assert.True(await vm.FlushPendingAsync());
+
+        // Newer edits made after the failed reset MUST survive; older pre-reset values must NOT remain.
+        Assert.Equal("#66D9B3", service.Current.Appearance.AccentColorHex);
+        Assert.Equal("Light", service.Current.Theme);
+        Assert.Equal("#FFFFFF", service.Current.Appearance.NotchBackgroundHex);
+        Assert.Equal("Subtle", service.Current.Appearance.MotionMode);
+        Assert.Equal(212, service.Current.Appearance.CollapsedWidth);
+        Assert.Equal(310, service.Current.HoverDelayMs);
+    }
+
+    [Fact]
+    public async Task FailedReset_ThenSecondReset_CommitsDefaults()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Theme = "Light",
+            Appearance = new AppearanceSettings { AccentColorHex = "#F08080", CollapsedWidth = 250 },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        store.FailSaves = true;
+        Assert.False(await vm.ConfirmResetAppearanceAsync());
+
+        store.FailSaves = false;
+        vm.AccentHexInput = "#66D9B3";
+        Assert.True(await vm.ConfirmResetAppearanceAsync());
+
+        Assert.Equal(MoxiSettings.DefaultTheme, service.Current.Theme);
+        Assert.Equal(new AppearanceSettings(), service.Current.Appearance);
+    }
+
+    [Fact]
+    public async Task FailedReset_ThenExplicitDiscard_RevertsWithoutResettingPersistedSettings()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Theme = "Light",
+            Appearance = new AppearanceSettings { AccentColorHex = "#F08080", CollapsedWidth = 230 },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(500), action => action());
+        store.FailSaves = true;
+        Assert.False(await vm.ConfirmResetAppearanceAsync());
+
+        vm.DiscardPendingChanges();
+
+        Assert.False(vm.HasSaveError);
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal("Light", service.Current.Theme);
+        Assert.Equal("#F08080", service.Current.Appearance.AccentColorHex);
+        Assert.Equal(230, service.Current.Appearance.CollapsedWidth);
+    }
 }

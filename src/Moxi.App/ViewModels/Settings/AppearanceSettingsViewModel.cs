@@ -59,6 +59,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private long _resetRev;
 
     private readonly Dictionary<string, (Func<MoxiSettings, MoxiSettings> Apply, long Revision)> _pendingDiscrete = new(StringComparer.Ordinal);
+    // Retains discrete edits that committed after a failed reset so retrying the older reset never overwrites them.
+    private readonly Dictionary<string, (Func<MoxiSettings, MoxiSettings> Apply, long Revision)> _committedAfterReset = new(StringComparer.Ordinal);
     private bool _applyingFromService;
     private bool _disposed;
 
@@ -591,6 +593,14 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             _pendingReset = true;
             _resetRev = ++_changeSeq;
+            var superseded = _committedAfterReset
+                .Where(kv => kv.Value.Revision <= _resetRev)
+                .Select(kv => kv.Key)
+                .ToArray();
+            foreach (var k in superseded)
+            {
+                _committedAfterReset.Remove(k);
+            }
         }
 
         return await TrackWriteAsync(FlushPendingBatchCoreAsync).ConfigureAwait(false);
@@ -615,6 +625,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             _expandedRadiusRev = _changeSeq;
             _resetRev = _changeSeq;
             _pendingDiscrete.Clear();
+            _committedAfterReset.Clear();
         }
 
         var authoritative = _settingsService.Current;
@@ -686,6 +697,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         int? eRadius;
         long erRev;
         List<(string Key, Func<MoxiSettings, MoxiSettings> Apply, long Revision)> discrete;
+        List<(string Key, Func<MoxiSettings, MoxiSettings> Apply, long Revision)> committedAfterReset;
 
         lock (_stateSync)
         {
@@ -702,6 +714,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             eRadius = _pendingExpandedRadius;
             erRev = _expandedRadiusRev;
             discrete = _pendingDiscrete.Select(kv => (kv.Key, kv.Value.Apply, kv.Value.Revision)).ToList();
+            committedAfterReset = _committedAfterReset.Select(kv => (kv.Key, kv.Value.Apply, kv.Value.Revision)).ToList();
         }
 
         if (!doReset && !opacity.HasValue && !width.HasValue && !height.HasValue && !cRadius.HasValue && !eRadius.HasValue && discrete.Count == 0)
@@ -721,10 +734,19 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
                         Theme = MoxiSettings.DefaultTheme,
                         Appearance = new AppearanceSettings(),
                     };
+
+                    // Re-apply discrete/slider edits that already committed after the failed reset.
+                    foreach (var committed in committedAfterReset.OrderBy(e => e.Revision))
+                    {
+                        if (committed.Revision > resetRev)
+                        {
+                            next = committed.Apply(next);
+                        }
+                    }
                 }
 
                 // Apply only edits that are not superseded by a newer reset.
-                foreach (var entry in discrete)
+                foreach (var entry in discrete.OrderBy(e => e.Revision))
                 {
                     if (!doReset || entry.Revision > resetRev)
                     {
@@ -767,6 +789,48 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
                 if (doReset && _resetRev == resetRev)
                 {
                     _pendingReset = false;
+                    _committedAfterReset.Clear();
+                }
+                else if (_pendingReset && !doReset)
+                {
+                    // Record committed slider values so a subsequent retry of an older failed reset preserves them.
+                    if (opacity.HasValue && opRev > _resetRev)
+                    {
+                        var val = opacity.Value;
+                        _committedAfterReset[nameof(NotchBackgroundOpacity)] = (s => s with { Appearance = s.Appearance with { NotchBackgroundOpacity = val } }, opRev);
+                    }
+
+                    if (width.HasValue && wRev > _resetRev)
+                    {
+                        var val = width.Value;
+                        _committedAfterReset[nameof(CollapsedWidth)] = (s => s with { Appearance = s.Appearance with { CollapsedWidth = val } }, wRev);
+                    }
+
+                    if (height.HasValue && hRev > _resetRev)
+                    {
+                        var val = height.Value;
+                        _committedAfterReset[nameof(CollapsedHeight)] = (s => s with { Appearance = s.Appearance with { CollapsedHeight = val } }, hRev);
+                    }
+
+                    if (cRadius.HasValue && crRev > _resetRev)
+                    {
+                        var val = cRadius.Value;
+                        _committedAfterReset[nameof(CollapsedCornerRadius)] = (s => s with { Appearance = s.Appearance with { CollapsedCornerRadius = val } }, crRev);
+                    }
+
+                    if (eRadius.HasValue && erRev > _resetRev)
+                    {
+                        var val = eRadius.Value;
+                        _committedAfterReset[nameof(ExpandedCornerRadius)] = (s => s with { Appearance = s.Appearance with { ExpandedCornerRadius = val } }, erRev);
+                    }
+
+                    foreach (var entry in discrete)
+                    {
+                        if (entry.Revision > _resetRev)
+                        {
+                            _committedAfterReset[entry.Key] = (entry.Apply, entry.Revision);
+                        }
+                    }
                 }
 
                 if (opacity.HasValue && _opacityRev == opRev)
@@ -953,6 +1017,11 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
                 if (_pendingDiscrete.TryGetValue(key, out var current) && current.Revision == revision)
                 {
                     _pendingDiscrete.Remove(key);
+                }
+
+                if (_pendingReset && revision > _resetRev)
+                {
+                    _committedAfterReset[key] = (updater, revision);
                 }
 
                 anyRemaining = HasAnyPendingEditsLocked();

@@ -862,6 +862,22 @@ public partial class MainWindow : Window
         }
     }
 
+#if DEBUG
+    internal string GetGeometryDiagnostics()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var bounds = NotchSurface.Data?.Bounds ?? Rect.Empty;
+        return $"persisted={_viewModel.CurrentSettings.Appearance.CollapsedWidth}x{_viewModel.CurrentSettings.Appearance.CollapsedHeight};"
+            + $"vm={_viewModel.CollapsedWidth}x{_viewModel.CollapsedHeight};"
+            + $"surface={bounds.Width:0.#}x{bounds.Height:0.#};"
+            + $"collapsedLayer={CollapsedLayer.ActualWidth:0.#}x{CollapsedLayer.ActualHeight:0.#};"
+            + $"current={_currentWidth:0.#}x{_currentHeight:0.#};"
+            + $"state={_viewModel.StateMachine.CurrentState};"
+            + $"animating={_animating};"
+            + $"dpi={dpi.DpiScaleX:0.##}x{dpi.DpiScaleY:0.##}";
+    }
+#endif
+
     private static SineEase CreateFrozenSineEase()
     {
         var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
