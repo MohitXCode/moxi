@@ -259,6 +259,44 @@ public sealed class SettingsViewModelTests
         Assert.Equal(2, settingsAttempts);
     }
 
+    [Fact]
+    public async Task ShutdownCoordinator_RechecksSettingsEditedDuringTimerFlush()
+    {
+        var settingsFlushes = 0;
+        var hasDirtySettings = false;
+        var timerFlushes = 0;
+
+        var canExit = await ShutdownCoordinator.RunAsync(
+            hasUnsavedNotes: () => false,
+            flushNotesAsync: () => Task.FromResult(true),
+            promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+            flushTimerAsync: () =>
+            {
+                timerFlushes++;
+                if (timerFlushes == 1)
+                {
+                    // Simulate user modifying Settings while Focus Timer persistence is running.
+                    hasDirtySettings = true;
+                }
+
+                return Task.FromResult(true);
+            },
+            promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+            cancelTimerShutdown: () => { },
+            flushSettingsAsync: () =>
+            {
+                settingsFlushes++;
+                hasDirtySettings = false;
+                return Task.FromResult(true);
+            },
+            promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+            hasUnsavedSettings: () => hasDirtySettings);
+
+        Assert.True(canExit);
+        Assert.Equal(2, settingsFlushes);
+        Assert.False(hasDirtySettings);
+    }
+
     private static async Task WaitForAsync(Func<bool> condition, int timeoutMs = 2000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

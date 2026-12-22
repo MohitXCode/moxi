@@ -25,7 +25,8 @@ public static class ShutdownCoordinator
         Func<ShutdownFailureChoice> promptTimerFailure,
         Action cancelTimerShutdown,
         Func<Task<bool>>? flushSettingsAsync = null,
-        Func<ShutdownFailureChoice>? promptSettingsFailure = null)
+        Func<ShutdownFailureChoice>? promptSettingsFailure = null,
+        Func<bool>? hasUnsavedSettings = null)
     {
         ArgumentNullException.ThrowIfNull(hasUnsavedNotes);
         ArgumentNullException.ThrowIfNull(flushNotesAsync);
@@ -118,9 +119,15 @@ public static class ShutdownCoordinator
                 }
             }
 
-            // Recheck notes after async settings/timer persistence in case new edits arrived during flush.
+            // Recheck notes and settings after async flushes in case new edits arrived during timer persistence.
             if (!allowDiscardNotes && hasUnsavedNotes())
             {
+                continue;
+            }
+
+            if (!allowDiscardSettings && hasUnsavedSettings is not null && hasUnsavedSettings())
+            {
+                settingsFlushed = false;
                 continue;
             }
 

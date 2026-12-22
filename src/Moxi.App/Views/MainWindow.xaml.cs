@@ -1203,7 +1203,8 @@ public partial class MainWindow : Window
                 flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
                 promptSettingsFailure: () => PromptShutdownChoice(
                     "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
-                    "Unsaved Settings"));
+                    "Unsaved Settings"),
+                hasUnsavedSettings: () => _settingsWindowService.HasPendingChanges);
 
             if (!canExit)
             {
