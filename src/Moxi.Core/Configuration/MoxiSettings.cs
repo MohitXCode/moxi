@@ -1,3 +1,5 @@
+using Moxi.Core.Widgets;
+
 namespace Moxi.Core.Configuration;
 
 /// <summary>
@@ -5,7 +7,7 @@ namespace Moxi.Core.Configuration;
 /// </summary>
 public sealed record MoxiSettings
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
     public const string DefaultTheme = "System";
     public const string DefaultMonitorMode = "Primary";
     public const int DefaultHoverDelayMs = 100;
@@ -53,4 +55,7 @@ public sealed record MoxiSettings
 
     /// <summary>Gets appearance and personalization preferences.</summary>
     public AppearanceSettings Appearance { get; init; } = new();
+
+    /// <summary>Gets widget navigation layout and opening preferences.</summary>
+    public WidgetLayoutSettings Widgets { get; init; } = new();
 }

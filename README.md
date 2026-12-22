@@ -41,13 +41,13 @@ Core priorities:
 - **Offline monthly Calendar & scalable `More` navigation:** 6×7 monthly grid with today/selected highlights, relative date distance, localized headers, configurable first day of week (`System`/`Monday`/`Sunday`), optional ISO-8601 week numbers, midnight rollover, and keyboard navigation (`Arrows`, `PageUp`/`PageDown`, `Home`, `Esc`). Accessed via the compact `More` (`⋯`) overflow menu alongside `Clipboard`, `File Shelf`, and `System Monitor`.
 - **Minimal live clock & date:** Displayed cleanly when no media session is active.
 - **Native Windows integration:** `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlay styles, multi-monitor enumeration with Per-Monitor V2 DPI awareness, display/resume repositioning, monochrome system tray menu, `Ctrl+Alt+Space` global shortcut, single-instance guard, and reduced-motion support.
-- **Native Settings window (Phase 10A–10B):** Single-instance, lazy-created `780×560` WPF window (`Settings…` from Tray, Notch context menu, or `More` menu) with **General** (live hover/collapse delays, reduced-motion toggle, synced Calendar preferences), **Appearance** (live System/Dark/Light themes, DWM title bar, curated + custom hex accents, surface-only opacity, safe notch geometry sliders, motion intensity, live synthetic Collapsed/Expanded preview, isolated reset), **About** (version, license, official links), metadata-driven search (`Ctrl+F`), schema v2 migration, and corrupt-file backup preservation.
+- **Native Settings window (Phase 10A–10C):** Single-instance, lazy-created `780×560` WPF window (`Settings…` from Tray, Notch context menu, or `More` menu) with **General**, **Appearance** (live System/Dark/Light themes, DWM title bar, accents, opacity, geometry, motion, synthetic preview), **Widgets** (Primary/More/Hidden placement, reordering, live navigation preview, default widget, auto-media toggle, isolated reset), **About**, local search (`Ctrl+F`), and schema v3 migration.
 - **Local configuration & testing:** Atomic JSON settings store (`%LOCALAPPDATA%\Moxi\settings.json`) with serialized `MoxiSettingsService`, widget registry, unit & integration test suites (230 tests), and PowerShell build/test/package scripts (framework-dependent and self-contained `win-x64`).
 
 ### Planned Features (Not Yet Implemented)
 
 - Optional weather integration
-- Remaining Settings pages (Widgets, Shortcuts, Privacy & Data, Performance)
+- Remaining Settings pages (Shortcuts, Privacy & Data, Performance)
 - Customizable keyboard shortcuts & startup preference toggle
 - Optional automatic update checks
 

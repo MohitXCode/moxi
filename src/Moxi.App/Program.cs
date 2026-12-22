@@ -178,6 +178,7 @@ public static class Program
                     {
                         "about" => SettingsSectionId.About,
                         "appearance" => SettingsSectionId.Appearance,
+                        "widgets" => SettingsSectionId.Widgets,
                         _ => SettingsSectionId.General,
                     };
                     var sw = settingsSvc.Show(section);

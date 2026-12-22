@@ -39,10 +39,10 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 ## 4. Customization
 
 - [x] Light, dark, and system theme switching (Phase 10B: live `ThemeService`, custom accent/background hex, surface-only opacity, geometry bounds, motion intensity, live synthetic preview, DWM title bar)
-- [ ] Configurable widget ordering and visibility
+- [x] Configurable widget ordering and visibility (Phase 10C: **Widgets** Settings page, Primary/More/Hidden groups, live preview, default widget, `AutoShowActiveMedia`, transactional reset, schema v3 migration)
 - [ ] Startup launch preference (opt-in)
 - [ ] Customizable keyboard shortcuts
-- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A/10B: standalone `SettingsWindow`, `General`, `Appearance`, `About`, local search, schema v2 migration & validation)
+- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A–10C: standalone `SettingsWindow`, `General`, `Appearance`, `Widgets`, `About`, local search, schema v3 migration & validation)
 
 ## 5. Performance and Accessibility
 
@@ -58,7 +58,7 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Clipboard contention and password-manager exclusion marker compatibility testing
 - [ ] Physical drag-and-drop compatibility across external apps, removable-drive ejection, cloud-placeholder validation, and async rejection behavior
 - [ ] Disk-full and read-only storage recovery, Windows shutdown with pending note saves, and long-duration note editing stability
-- [ ] Extended memory stability testing
+- [ ] Active Settings-open 60s performance matrix (General / About / Appearance / Expanded preview idle / repeated theme & geometry churn / post-close idle)
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
