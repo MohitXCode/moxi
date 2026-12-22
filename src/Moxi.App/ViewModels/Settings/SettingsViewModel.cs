@@ -23,10 +23,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public SettingsViewModel(
         MoxiSettingsService settingsService,
         TimeSpan? debounceDelay = null,
-        Action<Action>? uiDispatch = null)
+        Action<Action>? uiDispatch = null,
+        ClipboardViewModel? clipboardViewModel = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
+        Widgets = new WidgetsSettingsViewModel(settingsService, uiDispatch, clipboardViewModel);
         About = new AboutSettingsViewModel();
     }
 
@@ -34,11 +36,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public AppearanceSettingsViewModel Appearance { get; }
 
+    public WidgetsSettingsViewModel Widgets { get; }
+
     public AboutSettingsViewModel About { get; }
 
-    public bool HasPendingChanges => General.HasPendingChanges || Appearance.HasPendingChanges;
+    public bool HasPendingChanges => General.HasPendingChanges || Appearance.HasPendingChanges || Widgets.HasPendingChanges;
 
-    public bool HasSaveError => General.HasSaveError || Appearance.HasSaveError;
+    public bool HasSaveError => General.HasSaveError || Appearance.HasSaveError || Widgets.HasSaveError;
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -66,6 +70,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsWidgetsSelected
+    {
+        get => SelectedSection == SettingsSectionId.Widgets;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Widgets;
+            }
+        }
+    }
+
     public bool IsAboutSelected
     {
         get => SelectedSection == SettingsSectionId.About;
@@ -88,6 +104,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsGeneralSelected));
         OnPropertyChanged(nameof(IsAppearanceSelected));
+        OnPropertyChanged(nameof(IsWidgetsSelected));
         OnPropertyChanged(nameof(IsAboutSelected));
     }
 
@@ -132,18 +149,21 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         var generalOk = await General.FlushPendingAsync().ConfigureAwait(false);
         var appearanceOk = await Appearance.FlushPendingAsync().ConfigureAwait(false);
-        return generalOk && appearanceOk;
+        var widgetsOk = await Widgets.FlushPendingAsync().ConfigureAwait(false);
+        return generalOk && appearanceOk && widgetsOk;
     }
 
     public void DiscardPendingChanges()
     {
         General.DiscardPendingChanges();
         Appearance.DiscardPendingChanges();
+        Widgets.DiscardPendingChanges();
     }
 
     public void Dispose()
     {
         General.Dispose();
         Appearance.Dispose();
+        Widgets.Dispose();
     }
 }

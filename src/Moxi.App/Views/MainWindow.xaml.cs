@@ -14,6 +14,7 @@ using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
+using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 
@@ -57,6 +58,11 @@ public partial class MainWindow : Window
     private bool _barsAnimating;
     private bool _isSystemSuspended;
     private readonly FileDragSession<NotchTab> _dragSession = new();
+
+    private readonly Dictionary<NotchTab, Button> _primaryButtons = [];
+    private readonly NotchNavigationCoordinator _navCoordinator = new();
+    private string? _lastPrimaryLayoutSignature;
+    private long _hideFallbackRevision;
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -151,6 +157,7 @@ public partial class MainWindow : Window
         _themeService.StartListening();
         _themeService.Apply(_viewModel.CurrentSettings);
         ApplyCurrentNotchGeometry();
+        RebuildWidgetNavigation(_viewModel.CurrentSettings.Widgets);
         _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
         _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
 
@@ -432,7 +439,8 @@ public partial class MainWindow : Window
     }
 
     private bool IsEligibleFileDrop(DragEventArgs e) =>
-        FileDragPolicy.IsEligibleDrop(
+        NotchNavigationCoordinator.CanAcceptFileDrop(_viewModel.CurrentSettings.Widgets)
+        && FileDragPolicy.IsEligibleDrop(
             isSelfDrag: ShelfPanel.IsDraggingOut,
             hasFileDropData: e.Data.GetDataPresent(DataFormats.FileDrop),
             allowsCopy: e.AllowedEffects.HasFlag(DragDropEffects.Copy));
@@ -451,7 +459,9 @@ public partial class MainWindow : Window
         var (shouldRestoreTab, previousTab, shouldCollapse) = _dragSession.Cancel(_viewModel.StateMachine.IsPinned);
         if (shouldRestoreTab)
         {
-            _viewModel.ActiveTab = previousTab;
+            var prevId = NotchNavigationCatalog.Get(previousTab).WidgetId;
+            var safeId = NotchNavigationCoordinator.RevalidateRestoredWidget(_viewModel.CurrentSettings.Widgets, prevId);
+            _viewModel.ActiveTab = NotchNavigationCatalog.FindByWidgetId(safeId)?.Tab ?? NotchTab.Home;
         }
 
         if (shouldCollapse)
@@ -487,6 +497,16 @@ public partial class MainWindow : Window
 
         if (state == NotchState.Expanding)
         {
+            var resolvedId = _navCoordinator.EnsureExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
+            if (resolvedId is not null && !_dragSession.IsActive)
+            {
+                var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
+                if (resolvedItem is not null)
+                {
+                    _viewModel.ActiveTab = resolvedItem.Tab;
+                }
+            }
+
             AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
             FadeContent(showExpanded: true);
         }
@@ -498,6 +518,16 @@ public partial class MainWindow : Window
         }
         else if (state == NotchState.Pinned)
         {
+            var resolvedId = _navCoordinator.EnsureExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
+            if (resolvedId is not null && !_dragSession.IsActive)
+            {
+                var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
+                if (resolvedItem is not null)
+                {
+                    _viewModel.ActiveTab = resolvedItem.Tab;
+                }
+            }
+
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
             StateCaption.Text = "Pinned open";
             var targetHeight = GetTargetExpandedHeight();
@@ -514,6 +544,7 @@ public partial class MainWindow : Window
         }
         else if (state == NotchState.Collapsed)
         {
+            _navCoordinator.EndExpandedSession();
             PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
             OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
         }
@@ -555,8 +586,130 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnAppSettingsChanged(object? sender, MoxiSettings settings) =>
+    private void OnAppSettingsChanged(object? sender, MoxiSettings settings)
+    {
         _themeService.Apply(settings);
+        void ApplyNav()
+        {
+            var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
+            var signature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+            if (!string.Equals(signature, _lastPrimaryLayoutSignature, StringComparison.Ordinal))
+            {
+                RebuildWidgetNavigation(settings.Widgets);
+            }
+
+            if (!NotchNavigationCoordinator.CanAcceptFileDrop(settings.Widgets) && _dragSession.IsActive)
+            {
+                ClearFileDragState(restoreTab: true);
+            }
+
+            var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
+            var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(settings.Widgets, activeId);
+            if (!string.Equals(fallbackId, activeId, StringComparison.OrdinalIgnoreCase))
+            {
+                if (_viewModel.ActiveTab == NotchTab.Notes)
+                {
+                    var rev = ++_hideFallbackRevision;
+                    _ = HandleHiddenNotesFallbackAsync(rev);
+                }
+                else
+                {
+                    ActivateTab(NotchTab.Home, isManualSelection: false);
+                }
+            }
+
+            SyncMediaPresentation();
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ApplyNav();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(ApplyNav);
+        }
+    }
+
+    private async Task HandleHiddenNotesFallbackAsync(long revision)
+    {
+        var saved = await _viewModel.Notes.FlushPendingSaveAsync();
+        if (!saved || _viewModel.Notes.HasUnsavedChanges)
+        {
+            return;
+        }
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_isExiting || revision != _hideFallbackRevision || _viewModel.ActiveTab != NotchTab.Notes)
+            {
+                return;
+            }
+
+            // Re-check placement and draft state in case Quick Notes was restored or edited while saving.
+            if (_viewModel.Notes.HasUnsavedChanges)
+            {
+                return;
+            }
+
+            var placement = WidgetLayoutValidator.GetPlacement(_viewModel.CurrentSettings.Widgets, WidgetLayoutSettings.NotesWidgetId);
+            if (placement == WidgetPlacement.Hidden)
+            {
+                ActivateTab(NotchTab.Home, isManualSelection: false);
+            }
+        });
+    }
+
+    private bool IsUserInteractingOrFocused() =>
+        _dragSession.IsActive
+        || MoreWidgetsMenu.IsOpen
+        || SessionMenu.IsOpen
+        || NotchContextMenu.IsOpen
+        || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase;
+
+    private void RebuildWidgetNavigation(WidgetLayoutSettings layout)
+    {
+        var primaryItems = NotchNavigationCatalog.GetGroup(layout, WidgetPlacement.Primary);
+        _lastPrimaryLayoutSignature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+
+        PrimaryNavPanel.Children.Clear();
+        _primaryButtons.Clear();
+
+        foreach (var item in primaryItems)
+        {
+            var iconPath = new System.Windows.Shapes.Path
+            {
+                Width = 12,
+                Height = 12,
+                Stretch = Stretch.Uniform,
+                Data = NotchNavigationCatalog.GetFrozenIconGeometry(item.WidgetId),
+            };
+
+            var button = new Button
+            {
+                Style = (Style)FindResource("MoxiIconButtonStyle"),
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(0, 0, 2, 0),
+                ToolTip = item.DisplayName,
+                Content = iconPath,
+            };
+            iconPath.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding(nameof(Button.Foreground))
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1),
+            });
+            System.Windows.Automation.AutomationProperties.SetName(button, item.AccessibleName);
+            var tab = item.Tab;
+            button.Click += (_, e) =>
+            {
+                e.Handled = true;
+                ActivateTab(tab, isManualSelection: true);
+            };
+
+            _primaryButtons[item.Tab] = button;
+            PrimaryNavPanel.Children.Add(button);
+        }
+    }
 
     private void ApplyCurrentNotchGeometry()
     {
@@ -594,10 +747,19 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
-                // Never interrupt active secondary/productivity widgets with incoming media events.
-                if (!NotchNavigationCatalog.SuppressesAutoMediaSwitch(_viewModel.ActiveTab))
+                var layout = _viewModel.CurrentSettings.Widgets;
+                var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
+                if (_navCoordinator.ShouldAutoSwitchToMedia(
+                        layout,
+                        _viewModel.Media.HasActiveMedia,
+                        activeId,
+                        isDraggingOrFocused: IsUserInteractingOrFocused()))
                 {
-                    _viewModel.ActiveTab = _viewModel.Media.HasActiveMedia ? NotchTab.Media : NotchTab.Home;
+                    _viewModel.ActiveTab = NotchTab.Media;
+                }
+                else if (!_viewModel.Media.HasActiveMedia && _viewModel.ActiveTab == NotchTab.Media)
+                {
+                    _viewModel.ActiveTab = NotchTab.Home;
                 }
             }
 
@@ -617,12 +779,15 @@ public partial class MainWindow : Window
 
     private void UpdateMonitorSampling()
     {
+        var activeItem = NotchNavigationCatalog.Get(_viewModel.ActiveTab);
         var shouldSample = Moxi.Core.Monitoring.SystemMonitorOptions.ShouldSample(
-            _viewModel.ActiveTab == NotchTab.Monitor,
+            _viewModel.ActiveTab == NotchTab.Monitor
+                && WidgetLayoutValidator.GetPlacement(_viewModel.CurrentSettings.Widgets, WidgetLayoutSettings.MonitorWidgetId) != WidgetPlacement.Hidden,
             _viewModel.StateMachine.IsExpandedOrExpanding,
             IsVisible,
             _displayPowerMonitor.IsDisplayOn,
             _isSystemSuspended);
+        _ = activeItem;
 
         _viewModel.Monitor.SetActive(shouldSample);
     }
@@ -653,8 +818,14 @@ public partial class MainWindow : Window
             ? ClipboardExpandedHeight
             : ExpandedHeight;
 
-    private void ActivateTab(NotchTab tab)
+    private void ActivateTab(NotchTab tab, bool isManualSelection = true)
     {
+        if (isManualSelection)
+        {
+            _hideFallbackRevision++;
+            _navCoordinator.RecordManualSelection();
+        }
+
         if (tab != NotchTab.Notes)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();
@@ -725,22 +896,38 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         var active = _viewModel.ActiveTab;
-        foreach (var item in NotchNavigationCatalog.GetOverflowItems())
+        var overflowItems = NotchNavigationCatalog.GetOverflowItems(layout: _viewModel.CurrentSettings.Widgets);
+        MoreWidgetsMenu.Items.Clear();
+
+        foreach (var item in overflowItems)
         {
-            var menuItem = item.Tab switch
+            var menuItem = new MenuItem
             {
-                NotchTab.Clipboard => MenuClipboardWidget,
-                NotchTab.Shelf => MenuShelfWidget,
-                NotchTab.Calendar => MenuCalendarWidget,
-                NotchTab.Monitor => MenuMonitorWidget,
-                _ => null,
+                Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName,
+                Style = (Style)FindResource("MoxiMenuItemStyle"),
             };
-            if (menuItem is not null)
+            System.Windows.Automation.AutomationProperties.SetName(menuItem, item.AccessibleName);
+            var tab = item.Tab;
+            menuItem.Click += (_, args) =>
             {
-                menuItem.Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName;
-                System.Windows.Automation.AutomationProperties.SetName(menuItem, item.AccessibleName);
-            }
+                args.Handled = true;
+                ActivateTab(tab);
+            };
+            MoreWidgetsMenu.Items.Add(menuItem);
         }
+
+        if (overflowItems.Count > 0)
+        {
+            MoreWidgetsMenu.Items.Add(new Separator { Background = (Brush)FindResource("MoxiSubtleBorderBrush") });
+        }
+
+        var settingsItem = new MenuItem
+        {
+            Header = "Settings…",
+            Style = (Style)FindResource("MoxiMenuItemStyle"),
+        };
+        settingsItem.Click += OnMenuSettingsClick;
+        MoreWidgetsMenu.Items.Add(settingsItem);
 
         MoreWidgetsMenu.PlacementTarget = NavMoreButton;
         MoreWidgetsMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -775,15 +962,23 @@ public partial class MainWindow : Window
         MonitorPanel.Visibility = activeTab == NotchTab.Monitor ? Visibility.Visible : Visibility.Collapsed;
         ExpandedContentFrame.Height = GetTargetExpandedHeight();
 
-        var isSecondaryActive = NotchNavigationCatalog.IsOverflow(activeTab);
+        var layout = _viewModel.CurrentSettings.Widgets;
+        var isSecondaryActive = NotchNavigationCatalog.IsOverflow(activeTab, layout);
         var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
         var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
-        NavHomeButton.Style = activeTab == NotchTab.Home ? activeStyle : normalStyle;
-        NavMediaButton.Style = activeTab == NotchTab.Media ? activeStyle : normalStyle;
-        NavNotesButton.Style = activeTab == NotchTab.Notes ? activeStyle : normalStyle;
-        NavTimerButton.Style = activeTab == NotchTab.Timer ? activeStyle : normalStyle;
+        foreach (var pair in _primaryButtons)
+        {
+            pair.Value.Style = activeTab == pair.Key ? activeStyle : normalStyle;
+            if (pair.Key == NotchTab.Media)
+            {
+                pair.Value.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
         NavMoreButton.Style = isSecondaryActive ? activeStyle : normalStyle;
-        NavMediaButton.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+        NavMoreButton.Visibility = NotchNavigationCatalog.GetOverflowItems(layout: layout).Count > 0 || true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         if (activeTab == NotchTab.Media && hasMedia)
         {

@@ -4,6 +4,7 @@ public enum SettingsSectionId
 {
     General,
     Appearance,
+    Widgets,
     About,
 }
 
@@ -47,6 +48,10 @@ public static class SettingsSearchCatalog
         new("appearance-geometry", SettingsSectionId.Appearance, "Notch geometry", "Adjust collapsed width, height, and corner radius bounds.", ["width", "height", "size", "radius", "corner", "geometry", "shape"]),
         new("appearance-motion", SettingsSectionId.Appearance, "Motion intensity", "Choose Default, Subtle, or Off animations for the notch.", ["motion", "animation", "subtle", "off", "speed", "transitions"]),
         new("appearance-reset", SettingsSectionId.Appearance, "Reset appearance", "Restore theme, colors, opacity, geometry, and motion to defaults.", ["reset", "default", "restore", "appearance"]),
+        new("widgets-layout", SettingsSectionId.Widgets, "Widget navigation layout", "Reorder widgets and move them between Primary, More, and Hidden.", ["widgets", "navigation", "layout", "reorder", "hide", "restore", "primary", "more", "customize"]),
+        new("widgets-default", SettingsSectionId.Widgets, "Default widget", "Choose the preferred opening widget when expanding the notch.", ["default", "opening", "widget", "startup", "home"]),
+        new("widgets-auto-media", SettingsSectionId.Widgets, "Automatically show active media", "Switch to Media when playback starts and you are not using another widget.", ["media", "auto", "switch", "playback", "automatic"]),
+        new("widgets-reset", SettingsSectionId.Widgets, "Reset widget layout", "Restore default widget order, visibility, and opening preferences.", ["reset", "widgets", "layout", "default", "restore"]),
         new("about-version", SettingsSectionId.About, "About Moxi", "Application version, license, repository, documentation, and issue tracker.", ["about", "version", "license", "mit", "github", "docs", "changelog", "issue", "notices"]),
     ];
 

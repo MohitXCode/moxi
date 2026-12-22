@@ -21,6 +21,7 @@
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
     <Geometry x:Key="IconGeneral">M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z</Geometry>
     <Geometry x:Key="IconAppearance">M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z</Geometry>
+    <Geometry x:Key="IconWidgets">M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3</Geometry>
     <Geometry x:Key="IconAbout">M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z</Geometry>
   </Window.Resources>
 
@@ -96,6 +97,17 @@
                     Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                     Data="{StaticResource IconAppearance}" />
               <TextBlock Text="Appearance" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsWidgetsSelected}"
+                       AutomationProperties.Name="Widgets settings">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="{StaticResource IconWidgets}" />
+              <TextBlock Text="Widgets" VerticalAlignment="Center" />
             </StackPanel>
           </RadioButton>
         </StackPanel>
@@ -616,6 +628,329 @@
                     <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetAppearanceCommand}" AutomationProperties.Name="Confirm reset appearance" />
                   </StackPanel>
                   <TextBlock Text="Other preferences and user data will not be changed." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+                </DockPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- WIDGETS SECTION -->
+        <StackPanel DataContext="{Binding Widgets}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsWidgetsSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="Widgets" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Customize which tools appear in your notch and how navigation behaves." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap" />
+
+          <!-- Recovery / read-only banner -->
+          <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}}">
+            <DockPanel LastChildFill="True">
+              <Button DockPanel.Dock="Right" Content="Retry" Style="{StaticResource SettingsButtonStyle}" Command="{Binding RetryLoadCommand}" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Retry loading settings" />
+              <TextBlock Text="{Binding RecoveryMessage}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <!-- Inline error banner -->
+          <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasSaveError, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding SaveError}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Live navigation preview -->
+          <controls:WidgetNavigationPreview Margin="0,0,0,16" />
+
+          <!-- Inline status / capacity hint -->
+          <Border CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Padding="12,8" Margin="0,0,0,14" Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding StatusMessage}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Primary navigation group -->
+          <DockPanel Margin="2,0,2,8">
+            <TextBlock Text="Primary navigation" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
+            <TextBlock DockPanel.Dock="Right" Text="{Binding PrimaryCapacityText}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" HorizontalAlignment="Right" />
+          </DockPanel>
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  IsEnabled="{Binding CanEdit}"
+                  AllowDrop="True"
+                  Tag="Primary"
+                  DragOver="OnWidgetGroupDragOver"
+                  Drop="OnWidgetGroupDrop">
+            <ItemsControl ItemsSource="{Binding PrimaryItems}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="12,10"
+                          AllowDrop="True"
+                          DragOver="OnWidgetRowDragOver"
+                          DragLeave="OnWidgetRowDragLeave"
+                          Drop="OnWidgetRowDrop">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <Border x:Name="InsertBeforeLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Top" Margin="0,-6,0,0" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                      <Border x:Name="InsertAfterLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-6" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Border Grid.Column="0"
+                            Width="18"
+                            Height="24"
+                            Margin="0,0,6,0"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="Drag to reorder"
+                            PreviewMouseLeftButtonDown="OnWidgetDragHandleDown"
+                            PreviewMouseMove="OnWidgetDragHandleMove">
+                      <Path Width="10" Height="14" Stretch="Uniform"
+                            Fill="{DynamicResource SettingsMutedTextBrush}"
+                            Data="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15Z">
+                        <Path.Style>
+                          <Style TargetType="Path">
+                            <Setter Property="Opacity" Value="0.7" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsHome}" Value="True">
+                                <Setter Property="Opacity" Value="0.18" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Path.Style>
+                      </Path>
+                    </Border>
+                    <Path Grid.Column="1" Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                      <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button Content="↑" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveUp}" Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move up" AutomationProperties.Name="Move widget up" />
+                      <Button Content="↓" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveDown}" Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move down" AutomationProperties.Name="Move widget down" />
+                      <Button Content="More" Padding="8,3" FontSize="11" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanMoveToMore, Converter={StaticResource BoolToVis}}" Command="{Binding DataContext.MoveToMoreCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move to More menu" AutomationProperties.Name="Move widget to More menu" />
+                      <Button Content="Hide" Padding="8,3" FontSize="11" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanHide, Converter={StaticResource BoolToVis}}" Command="{Binding DataContext.HideWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Hide widget (preserves data)" AutomationProperties.Name="Hide widget" />
+                      <TextBlock Text="Pinned" FontSize="10.5" Foreground="{DynamicResource SettingsMutedTextBrush}" VerticalAlignment="Center" Margin="6,0,2,0">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsHome}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+
+          <!-- More menu group -->
+          <TextBlock Text="More widgets" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  IsEnabled="{Binding CanEdit}"
+                  Visibility="{Binding HasMoreItems, Converter={StaticResource BoolToVis}}"
+                  AllowDrop="True"
+                  Tag="More"
+                  DragOver="OnWidgetGroupDragOver"
+                  Drop="OnWidgetGroupDrop">
+            <ItemsControl ItemsSource="{Binding MoreItems}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="12,10"
+                          AllowDrop="True"
+                          DragOver="OnWidgetRowDragOver"
+                          DragLeave="OnWidgetRowDragLeave"
+                          Drop="OnWidgetRowDrop">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <Border x:Name="InsertBeforeLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Top" Margin="0,-6,0,0" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                      <Border x:Name="InsertAfterLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-6" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Border Grid.Column="0"
+                            Width="18"
+                            Height="24"
+                            Margin="0,0,6,0"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="Drag to reorder"
+                            PreviewMouseLeftButtonDown="OnWidgetDragHandleDown"
+                            PreviewMouseMove="OnWidgetDragHandleMove">
+                      <Path Width="10" Height="14" Stretch="Uniform"
+                            Fill="{DynamicResource SettingsMutedTextBrush}"
+                            Opacity="0.7"
+                            Data="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15Z" />
+                    </Border>
+                    <Path Grid.Column="1" Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                      <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button Content="↑" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveUp}" Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move up" />
+                      <Button Content="↓" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveDown}" Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move down" />
+                      <Button Content="Primary" Padding="8,3" FontSize="11" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.MoveToPrimaryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move to primary navigation" />
+                      <Button Content="Hide" Padding="8,3" FontSize="11" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.HideWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Hide widget (preserves data)" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+
+          <!-- Hidden widgets group (drop target for hiding) -->
+          <TextBlock Text="Hidden widgets" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  IsEnabled="{Binding CanEdit}"
+                  AllowDrop="True"
+                  Tag="Hidden"
+                  DragOver="OnWidgetGroupDragOver"
+                  Drop="OnWidgetGroupDrop">
+            <StackPanel>
+              <TextBlock Text="Drag a widget here or click Hide. Hidden widgets keep their data."
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SettingsMutedTextBrush}"
+                         Margin="14,12"
+                         TextWrapping="Wrap">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding HasHiddenItems}" Value="True">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <ItemsControl ItemsSource="{Binding HiddenItems}" Visibility="{Binding HasHiddenItems, Converter={StaticResource BoolToVis}}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Margin="12,10">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <Border Grid.Column="0"
+                              Width="18"
+                              Height="24"
+                              Margin="0,0,6,0"
+                              Background="Transparent"
+                              Cursor="SizeNS"
+                              ToolTip="Drag to restore"
+                              PreviewMouseLeftButtonDown="OnWidgetDragHandleDown"
+                              PreviewMouseMove="OnWidgetDragHandleMove">
+                        <Path Width="10" Height="14" Stretch="Uniform"
+                              Fill="{DynamicResource SettingsMutedTextBrush}"
+                              Opacity="0.6"
+                              Data="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15Z" />
+                      </Border>
+                      <Path Grid.Column="1" Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0.82">
+                        <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                        <TextBlock Text="Hidden from notch navigation (data preserved)." FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="3" Content="Restore" Padding="10,3" FontSize="11" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.RestoreWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Restore widget to More menu" VerticalAlignment="Center" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <!-- Hidden Clipboard Privacy Controls -->
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  Padding="16,14"
+                  Visibility="{Binding IsClipboardHidden, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Button Content="Pause" Padding="8,3" FontSize="11" Margin="0,0,6,0" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanPauseClipboard, Converter={StaticResource BoolToVis}}" Command="{Binding PauseClipboardCommand}" AutomationProperties.Name="Pause clipboard monitoring" />
+                  <Button Content="Resume" Padding="8,3" FontSize="11" Margin="0,0,6,0" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanResumeClipboard, Converter={StaticResource BoolToVis}}" Command="{Binding ResumeClipboardCommand}" AutomationProperties.Name="Resume clipboard monitoring" />
+                  <Button Content="Disable &amp; erase…" Padding="8,3" FontSize="11" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanDisableClipboard, Converter={StaticResource BoolToVis}}" Command="{Binding RequestDisableClipboardCommand}" AutomationProperties.Name="Disable clipboard monitoring and erase history" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="{Binding ClipboardMonitoringStatus, StringFormat='Clipboard monitoring: {0}'}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Clipboard is hidden; history contents are never shown here." FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+              <Border Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Visibility="{Binding IsClipboardEraseConfirmVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Cancel" Style="{StaticResource SettingsButtonStyle}" Command="{Binding CancelDisableClipboardCommand}" Margin="0,0,6,0" />
+                    <Button Content="Disable &amp; erase" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmDisableClipboardCommand}" />
+                  </StackPanel>
+                  <TextBlock Text="Stops monitoring and erases all memory-only history." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="Wrap" />
+                </DockPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <!-- Behavior group -->
+          <TextBlock Text="Behavior" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <StackPanel>
+              <DockPanel Margin="16,14">
+                <ComboBox DockPanel.Dock="Right"
+                          Width="196"
+                          Style="{StaticResource SettingsComboBoxStyle}"
+                          ItemsSource="{Binding DefaultWidgetOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="WidgetId"
+                          SelectedValue="{Binding DefaultWidgetId}"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Default opening widget" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Default widget" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Preferred tab when opening the notch. Sensitive widgets never auto-open." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <DockPanel Margin="16,14">
+                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding AutoShowActiveMedia}" VerticalAlignment="Center" AutomationProperties.Name="Automatically show active media" />
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="Automatically show active media" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Switch to Media when playback starts and you are on Home." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Reset widget layout -->
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Padding="16,14">
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Reset layout…" Style="{StaticResource SettingsButtonStyle}" Command="{Binding RequestResetLayoutCommand}" VerticalAlignment="Center" AutomationProperties.Name="Reset widget layout to defaults" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Reset widget layout" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Restores order, visibility, default widget, and auto-media only." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <Border Margin="0,12,0,0" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Visibility="{Binding IsResetConfirmationVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Cancel" Style="{StaticResource SettingsButtonStyle}" Command="{Binding CancelResetLayoutCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetLayoutCommand}" AutomationProperties.Name="Confirm reset widget layout" />
+                  </StackPanel>
+                  <TextBlock Text="Preferences and widget data will not be erased." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
                 </DockPanel>
               </Border>
             </StackPanel>

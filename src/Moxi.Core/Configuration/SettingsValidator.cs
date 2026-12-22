@@ -1,3 +1,5 @@
+using Moxi.Core.Widgets;
+
 namespace Moxi.Core.Configuration;
 
 /// <summary>
@@ -18,6 +20,7 @@ public static class SettingsValidator
             CollapseDelayMs = Math.Clamp(settings.CollapseDelayMs, MoxiSettings.MinCollapseDelayMs, MoxiSettings.MaxCollapseDelayMs),
             CalendarFirstDayOfWeek = NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek),
             Appearance = AppearanceValidator.Normalize(settings.Appearance),
+            Widgets = WidgetLayoutValidator.Normalize(settings.Widgets),
         };
     }
 

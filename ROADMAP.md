@@ -39,10 +39,10 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 ## 4. Customization
 
 - [x] Light, dark, and system theme switching (Phase 10B: live `ThemeService`, custom accent/background hex, surface-only opacity, geometry bounds, motion intensity, live synthetic preview, DWM title bar)
-- [ ] Configurable widget ordering and visibility
+- [x] Configurable widget ordering and visibility (Phase 10C: **Widgets** Settings page, Primary/More/Hidden groups, live preview, default widget, `AutoShowActiveMedia`, transactional reset, schema v3 migration)
 - [ ] Startup launch preference (opt-in)
 - [ ] Customizable keyboard shortcuts
-- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A/10B: standalone `SettingsWindow`, `General`, `Appearance`, `About`, local search, schema v2 migration & validation)
+- [x] Settings UI backed by `JsonSettingsStore` (Phase 10A–10C: standalone `SettingsWindow`, `General`, `Appearance`, `Widgets`, `About`, local search, schema v3 migration & validation)
 
 ## 5. Performance and Accessibility
 
@@ -58,7 +58,21 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Clipboard contention and password-manager exclusion marker compatibility testing
 - [ ] Physical drag-and-drop compatibility across external apps, removable-drive ejection, cloud-placeholder validation, and async rejection behavior
 - [ ] Disk-full and read-only storage recovery, Windows shutdown with pending note saves, and long-duration note editing stability
-- [ ] Extended memory stability testing
+- [ ] Active Settings-open 60s performance matrix:
+  - Settings General idle
+  - Settings About idle
+  - Appearance idle
+  - Expanded preview idle
+  - Repeated theme switching
+  - Repeated geometry adjustments
+  - Post-Settings idle
+  - Phase 11 performance follow-ups (observed during 60s Phase 10C Release benchmarks; not classified as confirmed leaks without longer-duration profiling):
+    - Sustained actual notch widget switching
+    - Private memory growth during the 60s real notch widget switching run (`75.47 MB` → `132.33 MB`)
+    - Managed allocations during rapid real notch widget switching (`~93.56 MB`)
+    - Managed allocations during repeated widget reordering (`~145.57 MB`)
+    - Managed allocations during repeated visibility changes (`~143.39 MB`)
+    - Longer-duration resource stabilization testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
