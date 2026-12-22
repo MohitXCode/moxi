@@ -1,3 +1,5 @@
+using Moxi.Core.Behavior;
+using Moxi.Core.Shortcuts;
 using Moxi.Core.Widgets;
 
 namespace Moxi.Core.Configuration;
@@ -21,6 +23,8 @@ public static class SettingsValidator
             CalendarFirstDayOfWeek = NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek),
             Appearance = AppearanceValidator.Normalize(settings.Appearance),
             Widgets = WidgetLayoutValidator.Normalize(settings.Widgets),
+            Behavior = BehaviorValidator.Normalize(settings.Behavior),
+            Shortcuts = ShortcutValidator.Normalize(settings.Shortcuts),
         };
     }
 
@@ -33,8 +37,9 @@ public static class SettingsValidator
 
     public static string NormalizeMonitorMode(string? value) => value?.Trim() switch
     {
-        "Active" => "Active",
-        _ => MoxiSettings.DefaultMonitorMode,
+        "Active" => DisplaySelectionPolicy.ModeActive,
+        "Specific" => DisplaySelectionPolicy.ModeSpecific,
+        _ => DisplaySelectionPolicy.ModePrimary,
     };
 
     public static string NormalizeCalendarFirstDay(string? value) => value?.Trim() switch

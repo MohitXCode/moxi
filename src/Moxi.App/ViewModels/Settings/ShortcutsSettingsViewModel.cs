@@ -1,0 +1,835 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Moxi.Core.Configuration;
+using Moxi.Core.Shortcuts;
+
+namespace Moxi.App.ViewModels.Settings;
+
+/// <summary>
+/// Presentation row for a single configurable global keyboard shortcut.
+/// </summary>
+public sealed partial class ShortcutItemViewModel : ObservableObject
+{
+    [ObservableProperty]
+    private ShortcutGesture? _gesture;
+
+    [ObservableProperty]
+    private bool _isEnabled;
+
+    [ObservableProperty]
+    private bool _isRecording;
+
+    [ObservableProperty]
+    private string? _errorMessage;
+
+    [ObservableProperty]
+    private bool _isUnavailable;
+
+    public ShortcutItemViewModel(ShortcutAction action, string title, string description, ShortcutGesture? gesture, bool isEnabled)
+    {
+        Action = action;
+        Title = title;
+        Description = description;
+        _gesture = gesture;
+        _isEnabled = isEnabled;
+    }
+
+    public ShortcutAction Action { get; }
+
+    public string Title { get; }
+
+    public string Description { get; }
+
+    public bool HasGesture => Gesture is not null;
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
+
+    public IReadOnlyList<string> KeyParts => Gesture is not null ? Gesture.KeyParts : [];
+
+    public string StatusDisplay => IsRecording
+        ? "Press a shortcut…"
+        : !IsEnabled
+            ? "Disabled"
+            : Gesture is not null
+                ? Gesture.DisplayText
+                : "Not assigned";
+
+    partial void OnGestureChanged(ShortcutGesture? value)
+    {
+        OnPropertyChanged(nameof(HasGesture));
+        OnPropertyChanged(nameof(KeyParts));
+        OnPropertyChanged(nameof(StatusDisplay));
+    }
+
+    partial void OnIsEnabledChanged(bool value) => OnPropertyChanged(nameof(StatusDisplay));
+
+    partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(StatusDisplay));
+
+    partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+}
+
+/// <summary>
+/// Manages global keyboard shortcut recording, internal validation, transactional OS registration,
+/// conflict feedback, rollback on persistence failure, and independent reset.
+/// </summary>
+public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisposable
+{
+    private readonly MoxiSettingsService _settingsService;
+    private readonly IShortcutRegistrationService? _registrationService;
+    private readonly Action<Action> _uiDispatch;
+    private readonly object _stateSync = new();
+
+    private ShortcutSettings _currentSettings;
+    private ShortcutSettings _pendingSettings;
+    private bool _hasPending;
+    private bool _hasUnresolvedRollback;
+    private long _changeSeq;
+    private Task _activeWrites = Task.CompletedTask;
+    private bool _disposed;
+
+    [ObservableProperty]
+    private ShortcutAction? _recordingAction;
+
+    [ObservableProperty]
+    private string? _saveError;
+
+    [ObservableProperty]
+    private string? _recoveryMessage;
+
+    [ObservableProperty]
+    private bool _isReadOnly;
+
+    [ObservableProperty]
+    private bool _isResetConfirmationVisible;
+
+    public ShortcutsSettingsViewModel(
+        MoxiSettingsService settingsService,
+        IShortcutRegistrationService? registrationService = null,
+        Action<Action>? uiDispatch = null)
+    {
+        ArgumentNullException.ThrowIfNull(settingsService);
+        _settingsService = settingsService;
+        _registrationService = registrationService;
+        _uiDispatch = uiDispatch ?? DefaultUiDispatch;
+
+        _currentSettings = ShortcutValidator.Normalize(_settingsService.Current.Shortcuts);
+        _pendingSettings = _currentSettings;
+
+        Items =
+        [
+            CreateItem(ShortcutAction.ToggleExpand, "Toggle notch", "Expand or collapse the Moxi notch from anywhere."),
+            CreateItem(ShortcutAction.ToggleVisibility, "Show or hide Moxi", "Temporarily hide Moxi to the tray or restore it."),
+            CreateItem(ShortcutAction.TogglePin, "Toggle pin", "Keep the notch open or return it to auto-collapse."),
+            CreateItem(ShortcutAction.OpenSettings, "Open Settings", "Bring the Moxi Settings window to the front."),
+        ];
+
+        ApplyLoadState(_settingsService.LoadState);
+        SyncRegistrationStatuses();
+
+        _settingsService.SettingsChanged += OnSettingsChanged;
+        _settingsService.LoadStateChanged += OnLoadStateChanged;
+    }
+
+    public ObservableCollection<ShortcutItemViewModel> Items { get; }
+
+    public bool IsRecording => RecordingAction.HasValue;
+
+    public bool CanEdit => !IsReadOnly;
+
+    public bool HasSaveError => !string.IsNullOrEmpty(SaveError);
+
+    public bool HasRecoveryBanner => !string.IsNullOrEmpty(RecoveryMessage);
+
+    public bool HasPendingChanges
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                return _hasPending || _hasUnresolvedRollback || !_activeWrites.IsCompleted;
+            }
+        }
+    }
+
+    partial void OnRecordingActionChanged(ShortcutAction? value) => OnPropertyChanged(nameof(IsRecording));
+
+    partial void OnSaveErrorChanged(string? value) => OnPropertyChanged(nameof(HasSaveError));
+
+    partial void OnRecoveryMessageChanged(string? value) => OnPropertyChanged(nameof(HasRecoveryBanner));
+
+    partial void OnIsReadOnlyChanged(bool value) => OnPropertyChanged(nameof(CanEdit));
+
+    [RelayCommand]
+    public void BeginRecording(ShortcutAction action)
+    {
+        if (IsReadOnly)
+        {
+            return;
+        }
+
+        foreach (var item in Items)
+        {
+            item.IsRecording = item.Action == action;
+            if (item.Action == action)
+            {
+                item.ErrorMessage = null;
+            }
+        }
+
+        RecordingAction = action;
+    }
+
+    [RelayCommand]
+    public void CancelRecording()
+    {
+        foreach (var item in Items)
+        {
+            item.IsRecording = false;
+        }
+
+        RecordingAction = null;
+    }
+
+    /// <summary>
+    /// Validates and transactionally applies a captured shortcut gesture for <paramref name="action"/>.
+    /// Rolls back the OS registration if persistence fails.
+    /// </summary>
+    public async Task<bool> ApplyRecordedGestureAsync(ShortcutAction action, ShortcutGesture gesture)
+    {
+        ArgumentNullException.ThrowIfNull(gesture);
+        CancelRecording();
+
+        var item = GetItem(action);
+        if (IsReadOnly)
+        {
+            item.ErrorMessage = "Settings are in read-only recovery mode.";
+            return false;
+        }
+
+        var validation = ShortcutValidator.ValidateBinding(action, gesture, _currentSettings);
+        if (!validation.IsValid)
+        {
+            item.ErrorMessage = validation.ErrorMessage;
+            return false;
+        }
+
+        var previousBinding = _currentSettings.GetBinding(action);
+        var nextBinding = new ShortcutBinding(action, gesture, IsEnabled: true);
+
+        if (_registrationService is not null)
+        {
+            var status = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(nextBinding)).ConfigureAwait(false);
+            if (!status.OperationSucceeded)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = status.ErrorMessage ?? "Could not register this shortcut.";
+                        item.IsUnavailable = !status.IsRegistered;
+                    }
+                });
+                return false;
+            }
+        }
+
+        var nextSettings = _currentSettings.WithBinding(nextBinding);
+        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        if (!persisted)
+        {
+            // Roll back OS registration on the owning HWND dispatcher thread.
+            if (_registrationService is not null)
+            {
+                var rollback = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previousBinding)).ConfigureAwait(false);
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = rollback.OperationSucceeded
+                            ? "Could not save shortcut. Previous binding was restored."
+                            : "Could not save shortcut and rollback failed. Verify active shortcut.";
+                    }
+                });
+            }
+            else
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = "Could not save shortcut. Previous binding was restored.";
+                    }
+                });
+            }
+
+            return false;
+        }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                item.ErrorMessage = null;
+                item.IsUnavailable = false;
+                ApplySnapshot(nextSettings);
+            }
+        });
+        return true;
+    }
+
+    [RelayCommand]
+    public async Task<bool> ClearBindingAsync(ShortcutAction action)
+    {
+        CancelRecording();
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        var previousBinding = _currentSettings.GetBinding(action);
+        var clearedBinding = new ShortcutBinding(action, null, IsEnabled: true);
+        if (_registrationService is not null)
+        {
+            var clearStatus = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(clearedBinding)).ConfigureAwait(false);
+            if (!clearStatus.OperationSucceeded)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        GetItem(action).ErrorMessage = clearStatus.ErrorMessage;
+                    }
+                });
+                return false;
+            }
+        }
+
+        var nextSettings = _currentSettings.WithBinding(clearedBinding);
+        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        if (!persisted)
+        {
+            if (_registrationService is not null)
+            {
+                var rollback = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previousBinding)).ConfigureAwait(false);
+                if (!rollback.OperationSucceeded)
+                {
+                    _uiDispatch(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            GetItem(action).ErrorMessage = "Could not save change and restoring the previous shortcut failed.";
+                        }
+                    });
+                }
+            }
+
+            return false;
+        }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                var item = GetItem(action);
+                item.ErrorMessage = null;
+                item.IsUnavailable = false;
+                ApplySnapshot(nextSettings);
+            }
+        });
+        return true;
+    }
+
+    [RelayCommand]
+    public async Task<bool> ToggleEnabledAsync(ShortcutAction action)
+    {
+        CancelRecording();
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        var previous = _currentSettings.GetBinding(action);
+        var toggled = previous with { IsEnabled = !previous.IsEnabled };
+
+        if (_registrationService is not null)
+        {
+            var status = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(toggled)).ConfigureAwait(false);
+            if (toggled.IsAssigned && !status.OperationSucceeded)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        GetItem(action).ErrorMessage = status.ErrorMessage;
+                        GetItem(action).IsUnavailable = !status.IsRegistered;
+                    }
+                });
+                return false;
+            }
+        }
+
+        var nextSettings = _currentSettings.WithBinding(toggled);
+        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        if (!persisted)
+        {
+            if (_registrationService is not null)
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previous)).ConfigureAwait(false);
+            }
+
+            return false;
+        }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                var item = GetItem(action);
+                item.ErrorMessage = null;
+                item.IsUnavailable = false;
+                ApplySnapshot(nextSettings);
+            }
+        });
+        return true;
+    }
+
+    [RelayCommand]
+    private void RequestResetShortcuts() => IsResetConfirmationVisible = true;
+
+    [RelayCommand]
+    private void CancelResetShortcuts() => IsResetConfirmationVisible = false;
+
+    [RelayCommand]
+    public async Task<bool> ConfirmResetShortcutsAsync()
+    {
+        CancelRecording();
+        IsResetConfirmationVisible = false;
+
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        var defaults = ShortcutSettings.CreateDefault();
+        var previousSettings = _currentSettings;
+        IReadOnlyList<ShortcutRegistrationStatus>? statuses = null;
+        if (_registrationService is not null)
+        {
+            statuses = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(defaults)).ConfigureAwait(false);
+            var failed = statuses.FirstOrDefault(s => !s.OperationSucceeded);
+            if (failed is not null)
+            {
+                // Restore previous working bindings after partial reset failure.
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(previousSettings)).ConfigureAwait(false);
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        foreach (var s in statuses.Where(x => !x.OperationSucceeded))
+                        {
+                            var item = GetItem(s.Action);
+                            item.ErrorMessage = s.ErrorMessage ?? "Default shortcut is unavailable.";
+                            item.IsUnavailable = !s.IsRegistered;
+                        }
+                    }
+                });
+                return false;
+            }
+        }
+
+        var persisted = await PersistImmediateAsync(defaults).ConfigureAwait(false);
+        if (!persisted)
+        {
+            if (_registrationService is not null)
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(previousSettings)).ConfigureAwait(false);
+            }
+
+            return false;
+        }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                ApplySnapshot(defaults);
+                foreach (var item in Items)
+                {
+                    item.ErrorMessage = null;
+                    item.IsUnavailable = false;
+                }
+            }
+        });
+        return true;
+    }
+
+    public async Task<bool> FlushPendingAsync()
+    {
+        Task prior;
+        ShortcutSettings? toRetry = null;
+        lock (_stateSync)
+        {
+            prior = _activeWrites;
+        }
+
+        try
+        {
+            await prior.ConfigureAwait(false);
+        }
+        catch
+        {
+            // Retained pending state retries below.
+        }
+
+        lock (_stateSync)
+        {
+            if (!_hasPending)
+            {
+                if (!_hasUnresolvedRollback)
+                {
+                    return true;
+                }
+
+                // Reconcile unresolved shortcut rollback before allowing closure/shutdown.
+                return DiscardPendingChanges().Succeeded;
+            }
+
+            toRetry = _pendingSettings;
+        }
+
+        // Reconcile requested OS registration BEFORE committing pending preferences on retry.
+        if (_registrationService is not null && toRetry is not null)
+        {
+            var retryStatuses = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(toRetry)).ConfigureAwait(false);
+            if (retryStatuses.Any(s => !s.OperationSucceeded))
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyAll(_currentSettings)).ConfigureAwait(false);
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        foreach (var s in retryStatuses.Where(x => !x.OperationSucceeded))
+                        {
+                            var item = GetItem(s.Action);
+                            item.ErrorMessage = s.ErrorMessage ?? "Could not re-register shortcut during retry.";
+                            item.IsUnavailable = !s.IsRegistered;
+                        }
+                    }
+                });
+                return false;
+            }
+        }
+
+        return await TrackWriteAsync(PersistPendingCoreAsync).ConfigureAwait(false);
+    }
+
+    public SettingsReconciliationResult DiscardPendingChanges()
+    {
+        ShortcutSettings authoritative;
+        lock (_stateSync)
+        {
+            authoritative = _currentSettings;
+            _pendingSettings = authoritative;
+            _hasPending = false;
+            _changeSeq++;
+        }
+
+        IReadOnlyList<ShortcutRegistrationStatus>? statuses = null;
+        string? failedSummary = null;
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                ApplySnapshot(authoritative);
+                statuses = _registrationService?.ApplyAll(authoritative);
+                if (statuses is not null)
+                {
+                    var failedActions = new List<string>();
+                    foreach (var status in statuses)
+                    {
+                        var item = GetItem(status.Action);
+                        if (status.OperationSucceeded)
+                        {
+                            item.ErrorMessage = null;
+                            item.IsUnavailable = false;
+                        }
+                        else
+                        {
+                            failedActions.Add($"{ShortcutValidator.GetActionDisplayName(status.Action)} ({status.ErrorMessage ?? "registration failed"})");
+                            item.ErrorMessage = status.ErrorMessage ?? "Could not restore previous shortcut.";
+                            item.IsUnavailable = !status.IsRegistered;
+                        }
+                    }
+
+                    if (failedActions.Count > 0)
+                    {
+                        lock (_stateSync)
+                        {
+                            _hasUnresolvedRollback = true;
+                        }
+
+                        failedSummary = $"Keyboard shortcuts: {string.Join("; ", failedActions)}";
+                        SaveError = "Some previous shortcuts could not be restored with Windows.";
+                    }
+                    else
+                    {
+                        lock (_stateSync)
+                        {
+                            _hasUnresolvedRollback = false;
+                        }
+
+                        SaveError = null;
+                    }
+                }
+                else
+                {
+                    lock (_stateSync)
+                    {
+                        _hasUnresolvedRollback = false;
+                    }
+
+                    SaveError = null;
+                    foreach (var item in Items)
+                    {
+                        item.ErrorMessage = null;
+                        item.IsUnavailable = false;
+                    }
+                }
+            }
+        });
+
+        return failedSummary is not null
+            ? SettingsReconciliationResult.Fail(failedSummary)
+            : SettingsReconciliationResult.Ok;
+    }
+
+    public void AcknowledgeRollbackFailure()
+    {
+        lock (_stateSync)
+        {
+            _hasUnresolvedRollback = false;
+        }
+    }
+
+    public void SyncRegistrationStatuses()
+    {
+        if (_registrationService is null)
+        {
+            return;
+        }
+
+        foreach (var item in Items)
+        {
+            if (_registrationService.Statuses.TryGetValue(item.Action, out var status))
+            {
+                item.IsUnavailable = !status.IsRegistered && !string.IsNullOrEmpty(status.ErrorMessage);
+                item.ErrorMessage = status.ErrorMessage;
+            }
+        }
+    }
+
+    private Task<bool> PersistImmediateAsync(ShortcutSettings next)
+    {
+        lock (_stateSync)
+        {
+            _pendingSettings = next;
+            _hasPending = true;
+            _changeSeq++;
+        }
+
+        return TrackWriteAsync(PersistPendingCoreAsync);
+    }
+
+    private async Task<bool> PersistPendingCoreAsync()
+    {
+        ShortcutSettings snapshot;
+        long seq;
+        lock (_stateSync)
+        {
+            if (!_hasPending)
+            {
+                return true;
+            }
+
+            snapshot = _pendingSettings;
+            seq = _changeSeq;
+        }
+
+        try
+        {
+            await _settingsService.UpdateAsync(s => s with { Shortcuts = snapshot }).ConfigureAwait(false);
+
+            lock (_stateSync)
+            {
+                _currentSettings = snapshot;
+                _hasUnresolvedRollback = false;
+                if (_changeSeq == seq)
+                {
+                    _hasPending = false;
+                }
+            }
+
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = null;
+                }
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            var msg = ex is SettingsReadOnlyException
+                ? "Settings are in read-only recovery mode and cannot be saved."
+                : "Could not save shortcuts. Try again or discard changes.";
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = msg;
+                }
+            });
+            return false;
+        }
+    }
+
+    private Task<bool> TrackWriteAsync(Func<Task<bool>> operation)
+    {
+        lock (_stateSync)
+        {
+            if (_disposed)
+            {
+                return Task.FromResult(!_hasPending);
+            }
+
+            var prior = _activeWrites;
+            var next = RunAfterAsync(prior, operation);
+            _activeWrites = next;
+            return next;
+        }
+    }
+
+    private static async Task<bool> RunAfterAsync(Task prior, Func<Task<bool>> operation)
+    {
+        try
+        {
+            await prior.ConfigureAwait(false);
+        }
+        catch
+        {
+            // Retained pending state retries below.
+        }
+
+        return await operation().ConfigureAwait(false);
+    }
+
+    private ShortcutItemViewModel CreateItem(ShortcutAction action, string title, string description)
+    {
+        var binding = _currentSettings.GetBinding(action);
+        return new ShortcutItemViewModel(action, title, description, binding.Gesture, binding.IsEnabled);
+    }
+
+    private ShortcutItemViewModel GetItem(ShortcutAction action) => Items.First(i => i.Action == action);
+
+    private void ApplySnapshot(ShortcutSettings settings)
+    {
+        _currentSettings = ShortcutValidator.Normalize(settings);
+        foreach (var item in Items)
+        {
+            var binding = _currentSettings.GetBinding(item.Action);
+            item.Gesture = binding.Gesture;
+            item.IsEnabled = binding.IsEnabled;
+        }
+    }
+
+    private void ApplyLoadState(SettingsLoadState state)
+    {
+        IsReadOnly = state.IsReadOnly;
+        RecoveryMessage = state.Message;
+        if (state.IsReadOnly)
+        {
+            CancelRecording();
+        }
+    }
+
+    private Task<T> InvokeOnDispatcherAsync<T>(Func<T> func)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _uiDispatch(() =>
+        {
+            try
+            {
+                tcs.SetResult(func());
+            }
+            catch (Exception ex)
+            {
+                tcs.SetException(ex);
+            }
+        });
+        return tcs.Task;
+    }
+
+    private void OnSettingsChanged(object? sender, MoxiSettings settings)
+    {
+        lock (_stateSync)
+        {
+            if (_hasPending)
+            {
+                return;
+            }
+        }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                ApplySnapshot(settings.Shortcuts);
+            }
+        });
+    }
+
+    private void OnLoadStateChanged(object? sender, SettingsLoadState state)
+    {
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                ApplyLoadState(state);
+            }
+        });
+    }
+
+    public void Dispose()
+    {
+        lock (_stateSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+        }
+
+        CancelRecording();
+        _settingsService.SettingsChanged -= OnSettingsChanged;
+        _settingsService.LoadStateChanged -= OnLoadStateChanged;
+    }
+
+    private static void DefaultUiDispatch(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _ = dispatcher.BeginInvoke(action);
+        }
+    }
+}

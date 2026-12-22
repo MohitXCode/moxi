@@ -1,3 +1,5 @@
+using Moxi.Core.Behavior;
+using Moxi.Core.Shortcuts;
 using Moxi.Core.Widgets;
 
 namespace Moxi.Core.Configuration;
@@ -7,7 +9,7 @@ namespace Moxi.Core.Configuration;
 /// </summary>
 public sealed record MoxiSettings
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
     public const string DefaultTheme = "System";
     public const string DefaultMonitorMode = "Primary";
     public const int DefaultHoverDelayMs = 100;
@@ -58,4 +60,10 @@ public sealed record MoxiSettings
 
     /// <summary>Gets widget navigation layout and opening preferences.</summary>
     public WidgetLayoutSettings Widgets { get; init; } = new();
+
+    /// <summary>Gets startup, display positioning, and fullscreen behavior preferences.</summary>
+    public BehaviorSettings Behavior { get; init; } = new();
+
+    /// <summary>Gets customizable global keyboard shortcut bindings.</summary>
+    public ShortcutSettings Shortcuts { get; init; } = ShortcutSettings.CreateDefault();
 }

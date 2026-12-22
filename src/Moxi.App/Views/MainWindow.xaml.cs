@@ -8,15 +8,18 @@ using System.Windows.Threading;
 using Moxi.App.Services;
 using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
+using Moxi.Core.Behavior;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
+using Moxi.Core.Shortcuts;
 using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
+using Moxi.Platform.Windows.Shortcuts;
 
 namespace Moxi.App.Views;
 
@@ -47,6 +50,13 @@ public partial class MainWindow : Window
     private readonly SettingsWindowService _settingsWindowService;
     private readonly ThemeService _themeService;
     private readonly MoxiSettingsService _settingsService;
+    private readonly IShortcutRegistrationService? _shortcutService;
+    private readonly IFullscreenService? _fullscreenService;
+    private readonly VisibilityPolicy _visibilityPolicy = new();
+    private string? _lastMonitorDeviceName;
+    private bool _fullscreenMonitoringEnabled;
+    private string? _lastPositionSignature;
+    private Task? _initializationTask;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -91,7 +101,9 @@ public partial class MainWindow : Window
         IClipboardService clipboardService,
         SettingsWindowService settingsWindowService,
         ThemeService themeService,
-        MoxiSettingsService settingsService)
+        MoxiSettingsService settingsService,
+        IShortcutRegistrationService? shortcutService = null,
+        IFullscreenService? fullscreenService = null)
     {
         _viewModel = viewModel;
         _windowService = windowService;
@@ -102,6 +114,8 @@ public partial class MainWindow : Window
         _settingsWindowService = settingsWindowService;
         _themeService = themeService;
         _settingsService = settingsService;
+        _shortcutService = shortcutService;
+        _fullscreenService = fullscreenService;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -146,12 +160,38 @@ public partial class MainWindow : Window
         _trayIconService.AboutRequested += (_, _) => Dispatcher.Invoke(() => _settingsWindowService.Show(SettingsSectionId.About));
         _trayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(ExitApplication);
 
-        _hotkeyService.HotkeyPressed += (_, _) => Dispatcher.Invoke(HandleGlobalHotkey);
+        if (_shortcutService is not null)
+        {
+            _shortcutService.ShortcutPressed += (_, action) => Dispatcher.Invoke(() => HandleShortcutAction(action));
+        }
+        else
+        {
+            _hotkeyService.HotkeyPressed += (_, _) => Dispatcher.Invoke(HandleGlobalHotkey);
+        }
+
+        if (_fullscreenService is not null)
+        {
+            _fullscreenService.FullscreenChanged += OnFullscreenChanged;
+        }
 
         UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        await EnsureInitializedAsync();
+    }
+
+    /// <summary>
+    /// Idempotent startup initialization safe to invoke both from <c>Loaded</c> and directly
+    /// during zero-flash hidden startup (after <c>EnsureHandle</c>, without calling <c>Show</c>).
+    /// </summary>
+    public Task EnsureInitializedAsync()
+    {
+        return _initializationTask ??= InitializeCoreAsync();
+    }
+
+    private async Task InitializeCoreAsync()
     {
         await _viewModel.LoadSettingsAsync();
         _themeService.StartListening();
@@ -172,13 +212,39 @@ public partial class MainWindow : Window
             winClipboard.Attach(this);
         }
 
-        var registered = _hotkeyService.Register(this);
-        _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
+        if (_shortcutService is WindowsHotkeyService winHotkeys)
+        {
+            winHotkeys.AttachWindow(this);
+            _ = winHotkeys.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+            SyncShortcutHint();
+        }
+        else if (_shortcutService is not null)
+        {
+            _ = _shortcutService.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+            SyncShortcutHint();
+        }
+        else
+        {
+            var registered = _hotkeyService.Register(this);
+            _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
+        }
 
-        _trayIconService.Initialize(
+        var trayAvailable = _trayIconService.Initialize(
             isVisible: IsVisible,
             isPinned: _viewModel.StateMachine.IsPinned,
             hoverToExpand: _viewModel.HoverToExpand);
+
+        // Apply StartHiddenInTray only after confirming the real tray recovery path is available.
+        _visibilityPolicy.InitializeStartup(
+            _viewModel.CurrentSettings.Behavior.StartHiddenInTray,
+            trayAvailable: trayAvailable);
+        ApplyEffectiveVisibility();
+
+        if (_fullscreenService is not null && _viewModel.CurrentSettings.Behavior.HideInFullscreen)
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+        }
 
         SyncMenuLabels();
         ScheduleNextMinuteTick();
@@ -220,6 +286,13 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        if (_fullscreenService is not null)
+        {
+            _fullscreenService.FullscreenChanged -= OnFullscreenChanged;
+            _fullscreenService.Dispose();
+        }
+
+        _shortcutService?.Dispose();
         _settingsWindowService.Dispose();
         _themeService.Dispose();
         _viewModel.Monitor.Dispose();
@@ -615,6 +688,30 @@ public partial class MainWindow : Window
                 else
                 {
                     ActivateTab(NotchTab.Home, isManualSelection: false);
+                }
+            }
+
+            SyncShortcutHint();
+            var posSignature = $"{settings.MonitorMode}|{settings.PreferredMonitorDeviceName}|{settings.Behavior.HorizontalPosition}|{settings.Behavior.HorizontalOffsetDip}";
+            if (!string.Equals(posSignature, _lastPositionSignature, StringComparison.Ordinal))
+            {
+                _lastPositionSignature = posSignature;
+                RepositionOnSelectedMonitor();
+            }
+
+            if (_fullscreenService is not null && settings.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
+            {
+                if (settings.Behavior.HideInFullscreen)
+                {
+                    var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                    _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+                }
+                else
+                {
+                    _fullscreenService.StopMonitoring();
+                    _fullscreenMonitoringEnabled = false;
+                    _visibilityPolicy.SetFullscreenSuppressed(false);
+                    ApplyEffectiveVisibility();
                 }
             }
 
@@ -1380,13 +1477,116 @@ public partial class MainWindow : Window
     private void RepositionOnSelectedMonitor()
     {
         var displays = _windowService.GetDisplays();
-        var monitor = NotchPlacementCalculator.SelectMonitor(displays, _viewModel.CurrentSettings.PreferredMonitorDeviceName);
+        var activeDeviceName = _windowService is WindowsPlatformWindowService
+            ? WindowsPlatformWindowService.GetActiveMonitorDeviceName()
+            : null;
+        var settings = _viewModel.CurrentSettings;
+        var monitor = DisplaySelectionPolicy.ResolveDisplay(
+            displays,
+            settings.MonitorMode,
+            settings.PreferredMonitorDeviceName,
+            activeDeviceName);
         if (monitor is null)
         {
             return;
         }
 
-        OverlayWindowHelper.PositionTopCenter(this, monitor, HostWidthDip, HostHeightDip);
+        _lastMonitorDeviceName = monitor.DeviceName;
+        _fullscreenService?.UpdateTargetMonitor(_lastMonitorDeviceName);
+
+        var placement = DisplaySelectionPolicy.CalculatePlacement(
+            monitor,
+            HostWidthDip,
+            HostHeightDip,
+            settings.Behavior.HorizontalPosition,
+            settings.Behavior.HorizontalOffsetDip);
+        Left = placement.Left;
+        Top = placement.Top;
+        Width = placement.Width;
+        Height = placement.Height;
+    }
+
+    private void SyncShortcutHint()
+    {
+        if (_shortcutService is not null)
+        {
+            var gesture = _shortcutService.GetDisplayGesture(ShortcutAction.ToggleExpand);
+            _viewModel.ShortcutHintText = string.IsNullOrEmpty(gesture) ? "Shortcut unassigned" : gesture;
+        }
+    }
+
+    private void OnFullscreenChanged(object? sender, bool isFullscreen)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isExiting)
+            {
+                return;
+            }
+
+            _visibilityPolicy.SetFullscreenSuppressed(isFullscreen && _viewModel.CurrentSettings.Behavior.HideInFullscreen);
+            ApplyEffectiveVisibility();
+        });
+    }
+
+    private void ApplyEffectiveVisibility()
+    {
+        var shouldShow = _visibilityPolicy.ShouldBeVisible;
+        if (shouldShow && !IsVisible)
+        {
+            Show();
+        }
+        else if (!shouldShow && IsVisible)
+        {
+            Hide();
+        }
+
+        _trayIconService.UpdateState(shouldShow, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);
+    }
+
+    private void HandleShortcutAction(ShortcutAction action)
+    {
+        if (_settingsWindowService.IsRecordingShortcut)
+        {
+            return;
+        }
+
+        switch (action)
+        {
+            case ShortcutAction.ToggleExpand:
+                if (!IsVisible)
+                {
+                    _visibilityPolicy.RequestExplicitShow();
+                    ApplyEffectiveVisibility();
+                }
+
+                HandleGlobalHotkey();
+                break;
+            case ShortcutAction.ToggleVisibility:
+                if (_visibilityPolicy.ShouldBeVisible)
+                {
+                    _visibilityPolicy.SetUserHidden(true);
+                }
+                else
+                {
+                    _visibilityPolicy.RequestExplicitShow();
+                }
+
+                ApplyEffectiveVisibility();
+                break;
+            case ShortcutAction.TogglePin:
+                if (!IsVisible)
+                {
+                    _visibilityPolicy.RequestExplicitShow();
+                    ApplyEffectiveVisibility();
+                }
+
+                _viewModel.StateMachine.TogglePin();
+                break;
+            case ShortcutAction.OpenSettings:
+                _settingsWindowService.Show(SettingsSectionId.General);
+                break;
+        }
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -1481,9 +1681,36 @@ public partial class MainWindow : Window
                     "Unsaved Focus Timer"),
                 cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown(),
                 flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
-                promptSettingsFailure: () => PromptShutdownChoice(
-                    "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
-                    "Unsaved Settings"),
+                promptSettingsFailure: () =>
+                {
+                    var choice = PromptShutdownChoice(
+                        "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
+                        "Unsaved Settings");
+                    if (choice == ShutdownFailureChoice.Discard)
+                    {
+                        var reconcile = _settingsWindowService.DiscardPendingChanges();
+                        while (!reconcile.Succeeded)
+                        {
+                            var rbChoice = PromptShutdownChoice(
+                                $"Moxi could not restore all operating-system settings:\n\n{reconcile.ErrorMessage}\n\nYes: Retry restoring\nNo: Exit anyway\nCancel: Keep Moxi open",
+                                "Rollback Failed");
+                            if (rbChoice == ShutdownFailureChoice.Cancel)
+                            {
+                                return ShutdownFailureChoice.Cancel;
+                            }
+
+                            if (rbChoice == ShutdownFailureChoice.Discard)
+                            {
+                                _settingsWindowService.AcknowledgeRollbackFailure();
+                                return ShutdownFailureChoice.Discard;
+                            }
+
+                            reconcile = _settingsWindowService.DiscardPendingChanges();
+                        }
+                    }
+
+                    return choice;
+                },
                 hasUnsavedSettings: () => _settingsWindowService.HasPendingChanges);
 
             if (!canExit)

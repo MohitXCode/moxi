@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
+using Moxi.Core.Platform;
+using Moxi.Core.Shortcuts;
 
 namespace Moxi.App.ViewModels.Settings;
 
@@ -24,11 +27,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MoxiSettingsService settingsService,
         TimeSpan? debounceDelay = null,
         Action<Action>? uiDispatch = null,
-        ClipboardViewModel? clipboardViewModel = null)
+        ClipboardViewModel? clipboardViewModel = null,
+        IStartupService? startupService = null,
+        IPlatformWindowService? windowService = null,
+        IShortcutRegistrationService? shortcutRegistrationService = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Widgets = new WidgetsSettingsViewModel(settingsService, uiDispatch, clipboardViewModel);
+        Behavior = startupService is not null && windowService is not null
+            ? new BehaviorSettingsViewModel(settingsService, startupService, windowService, uiDispatch)
+            : null;
+        Shortcuts = new ShortcutsSettingsViewModel(settingsService, shortcutRegistrationService, uiDispatch);
         About = new AboutSettingsViewModel();
     }
 
@@ -38,11 +48,25 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public WidgetsSettingsViewModel Widgets { get; }
 
+    public BehaviorSettingsViewModel? Behavior { get; }
+
+    public ShortcutsSettingsViewModel Shortcuts { get; }
+
     public AboutSettingsViewModel About { get; }
 
-    public bool HasPendingChanges => General.HasPendingChanges || Appearance.HasPendingChanges || Widgets.HasPendingChanges;
+    public bool HasPendingChanges =>
+        General.HasPendingChanges
+        || Appearance.HasPendingChanges
+        || Widgets.HasPendingChanges
+        || (Behavior?.HasPendingChanges ?? false)
+        || Shortcuts.HasPendingChanges;
 
-    public bool HasSaveError => General.HasSaveError || Appearance.HasSaveError || Widgets.HasSaveError;
+    public bool HasSaveError =>
+        General.HasSaveError
+        || Appearance.HasSaveError
+        || Widgets.HasSaveError
+        || (Behavior?.HasSaveError ?? false)
+        || Shortcuts.HasSaveError;
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -82,6 +106,30 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsBehaviorSelected
+    {
+        get => SelectedSection == SettingsSectionId.Behavior;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Behavior;
+            }
+        }
+    }
+
+    public bool IsShortcutsSelected
+    {
+        get => SelectedSection == SettingsSectionId.Shortcuts;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Shortcuts;
+            }
+        }
+    }
+
     public bool IsAboutSelected
     {
         get => SelectedSection == SettingsSectionId.About;
@@ -102,9 +150,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedSectionChanged(SettingsSectionId value)
     {
+        Shortcuts.CancelRecording();
         OnPropertyChanged(nameof(IsGeneralSelected));
         OnPropertyChanged(nameof(IsAppearanceSelected));
         OnPropertyChanged(nameof(IsWidgetsSelected));
+        OnPropertyChanged(nameof(IsBehaviorSelected));
+        OnPropertyChanged(nameof(IsShortcutsSelected));
         OnPropertyChanged(nameof(IsAboutSelected));
     }
 
@@ -150,14 +201,39 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var generalOk = await General.FlushPendingAsync().ConfigureAwait(false);
         var appearanceOk = await Appearance.FlushPendingAsync().ConfigureAwait(false);
         var widgetsOk = await Widgets.FlushPendingAsync().ConfigureAwait(false);
-        return generalOk && appearanceOk && widgetsOk;
+        var behaviorOk = Behavior is null || await Behavior.FlushPendingAsync().ConfigureAwait(false);
+        var shortcutsOk = await Shortcuts.FlushPendingAsync().ConfigureAwait(false);
+        return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk;
     }
 
-    public void DiscardPendingChanges()
+    public SettingsReconciliationResult DiscardPendingChanges()
     {
         General.DiscardPendingChanges();
         Appearance.DiscardPendingChanges();
         Widgets.DiscardPendingChanges();
+
+        var errors = new List<string>();
+        var behaviorResult = Behavior?.DiscardPendingChanges();
+        if (behaviorResult is { Succeeded: false, ErrorMessage: not null })
+        {
+            errors.Add(behaviorResult.ErrorMessage);
+        }
+
+        var shortcutsResult = Shortcuts.DiscardPendingChanges();
+        if (!shortcutsResult.Succeeded && shortcutsResult.ErrorMessage is not null)
+        {
+            errors.Add(shortcutsResult.ErrorMessage);
+        }
+
+        return errors.Count == 0
+            ? SettingsReconciliationResult.Ok
+            : SettingsReconciliationResult.Fail(string.Join("\n", errors));
+    }
+
+    public void AcknowledgeRollbackFailure()
+    {
+        Behavior?.AcknowledgeRollbackFailure();
+        Shortcuts.AcknowledgeRollbackFailure();
     }
 
     public void Dispose()
@@ -165,5 +241,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         General.Dispose();
         Appearance.Dispose();
         Widgets.Dispose();
+        Behavior?.Dispose();
+        Shortcuts.Dispose();
     }
 }
