@@ -41,6 +41,20 @@ public partial class SettingsWindow : Window
         Close();
     }
 
+#if DEBUG
+    internal void ScrollContentToBottom()
+    {
+        UpdateLayout();
+        ContentScrollViewer.ScrollToBottom();
+    }
+
+    internal void FocusSearchBoxForPreview()
+    {
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+#endif
+
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)

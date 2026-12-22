@@ -189,7 +189,25 @@ public static class Program
                     ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
                     mainWindow.Dispatcher.BeginInvoke(
                         System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-                        () => ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance));
+                        () =>
+                        {
+                            ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
+                            if (args.Contains("--preview-reset-confirm", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.ScrollContentToBottom();
+                            }
+
+                            if (args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.ViewModel.Appearance.CollapsedWidth = 220;
+                                _ = sw.ViewModel.Appearance.FlushPendingAsync();
+                            }
+
+                            if (args.Contains("--preview-focus", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.FocusSearchBoxForPreview();
+                            }
+                        });
                 }
 
                 if (!string.IsNullOrEmpty(previewDiagFile))
@@ -197,21 +215,39 @@ public static class Program
                     var reqW = GetArgValue(args, "--preview-width") ?? "default";
                     var reqH = GetArgValue(args, "--preview-height") ?? "default";
                     var reqR = GetArgValue(args, "--preview-radius") ?? "default";
+                    var expectExpanded = previewExpand || previewPin;
+                    var deadline = DateTime.UtcNow.AddSeconds(5);
+                    void WriteWhenSettled()
+                    {
+                        var settled = !mainWindow.IsAnimating
+                            && (!expectExpanded || vm.StateMachine.IsExpandedOrExpanding && vm.StateMachine.CurrentState is NotchState.Expanded or NotchState.Pinned);
+                        if (!settled && DateTime.UtcNow < deadline)
+                        {
+                            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+                            timer.Tick += (_, _) =>
+                            {
+                                timer.Stop();
+                                WriteWhenSettled();
+                            };
+                            timer.Start();
+                            return;
+                        }
+
+                        try
+                        {
+                            mainWindow.UpdateLayout();
+                            var line = $"requested={reqW}x{reqH} r={reqR};{mainWindow.GetGeometryDiagnostics()}";
+                            System.IO.File.WriteAllText(previewDiagFile, line);
+                        }
+                        catch
+                        {
+                            // Debug-only diagnostic write.
+                        }
+                    }
+
                     mainWindow.Dispatcher.BeginInvoke(
                         System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-                        () =>
-                        {
-                            try
-                            {
-                                mainWindow.UpdateLayout();
-                                var line = $"requested={reqW}x{reqH} r={reqR};{mainWindow.GetGeometryDiagnostics()}";
-                                System.IO.File.WriteAllText(previewDiagFile, line);
-                            }
-                            catch
-                            {
-                                // Debug-only diagnostic write.
-                            }
-                        });
+                        WriteWhenSettled);
                 }
             }
 #endif
@@ -333,24 +369,15 @@ public static class Program
     {
         private MoxiSettings _settings;
         private readonly bool _failSaves;
-        private readonly bool _readOnly;
 
-        public PreviewSettingsStore(MoxiSettings initial, bool failSaves = false, bool readOnly = false)
+        public PreviewSettingsStore(MoxiSettings initial, bool failSaves = false)
         {
             _settings = initial;
             _failSaves = failSaves;
-            _readOnly = readOnly;
         }
 
-        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default)
-        {
-            if (_readOnly)
-            {
-                throw new UnsupportedSettingsSchemaException(999, MoxiSettings.CurrentSchemaVersion);
-            }
-
-            return Task.FromResult(_settings);
-        }
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(_settings);
 
         public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
         {
@@ -364,8 +391,18 @@ public static class Program
         }
     }
 
-    private static PreviewSettingsStore CreatePreviewSettingsStore(string[] args)
+    private static ISettingsStore CreatePreviewSettingsStore(string[] args)
     {
+        if (args.Contains("--preview-readonly", StringComparer.OrdinalIgnoreCase))
+        {
+            // Exercise the real production JsonSettingsStore.LastLoadState future-schema read-only recovery path.
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "moxi-preview-readonly");
+            System.IO.Directory.CreateDirectory(tempDir);
+            var tempPath = System.IO.Path.Combine(tempDir, "settings.json");
+            System.IO.File.WriteAllText(tempPath, "{\"SchemaVersion\": 999, \"Theme\": \"Dark\"}");
+            return new JsonSettingsStore(tempPath);
+        }
+
         var baseSettings = new MoxiSettings();
         var appearance = baseSettings.Appearance;
 
@@ -409,11 +446,9 @@ public static class Program
         }
 
         var failSaves = args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase);
-        var readOnly = args.Contains("--preview-readonly", StringComparer.OrdinalIgnoreCase);
         return new PreviewSettingsStore(
             SettingsValidator.Normalize(baseSettings with { Appearance = appearance }),
-            failSaves: failSaves,
-            readOnly: readOnly);
+            failSaves: failSaves);
     }
 
     private static string? GetArgValue(string[] args, string key)

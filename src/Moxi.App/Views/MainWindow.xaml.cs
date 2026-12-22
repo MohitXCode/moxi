@@ -863,6 +863,8 @@ public partial class MainWindow : Window
     }
 
 #if DEBUG
+    internal bool IsAnimating => _animating;
+
     internal string GetGeometryDiagnostics()
     {
         var dpi = VisualTreeHelper.GetDpi(this);
