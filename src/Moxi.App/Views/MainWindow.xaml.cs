@@ -62,6 +62,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<NotchTab, Button> _primaryButtons = [];
     private readonly NotchNavigationCoordinator _navCoordinator = new();
     private string? _lastPrimaryLayoutSignature;
+    private long _hideFallbackRevision;
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -458,7 +459,9 @@ public partial class MainWindow : Window
         var (shouldRestoreTab, previousTab, shouldCollapse) = _dragSession.Cancel(_viewModel.StateMachine.IsPinned);
         if (shouldRestoreTab)
         {
-            _viewModel.ActiveTab = previousTab;
+            var prevId = NotchNavigationCatalog.Get(previousTab).WidgetId;
+            var safeId = NotchNavigationCoordinator.RevalidateRestoredWidget(_viewModel.CurrentSettings.Widgets, prevId);
+            _viewModel.ActiveTab = NotchNavigationCatalog.FindByWidgetId(safeId)?.Tab ?? NotchTab.Home;
         }
 
         if (shouldCollapse)
@@ -494,11 +497,14 @@ public partial class MainWindow : Window
 
         if (state == NotchState.Expanding)
         {
-            var resolvedId = _navCoordinator.BeginExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
-            var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
-            if (resolvedItem is not null && !_dragSession.IsActive)
+            var resolvedId = _navCoordinator.EnsureExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
+            if (resolvedId is not null && !_dragSession.IsActive)
             {
-                _viewModel.ActiveTab = resolvedItem.Tab;
+                var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
+                if (resolvedItem is not null)
+                {
+                    _viewModel.ActiveTab = resolvedItem.Tab;
+                }
             }
 
             AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
@@ -512,6 +518,16 @@ public partial class MainWindow : Window
         }
         else if (state == NotchState.Pinned)
         {
+            var resolvedId = _navCoordinator.EnsureExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
+            if (resolvedId is not null && !_dragSession.IsActive)
+            {
+                var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
+                if (resolvedItem is not null)
+                {
+                    _viewModel.ActiveTab = resolvedItem.Tab;
+                }
+            }
+
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
             StateCaption.Text = "Pinned open";
             var targetHeight = GetTargetExpandedHeight();
@@ -591,9 +607,10 @@ public partial class MainWindow : Window
             var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(settings.Widgets, activeId);
             if (!string.Equals(fallbackId, activeId, StringComparison.OrdinalIgnoreCase))
             {
-                if (_viewModel.ActiveTab == NotchTab.Notes && _viewModel.Notes.HasUnsavedChanges)
+                if (_viewModel.ActiveTab == NotchTab.Notes)
                 {
-                    _ = _viewModel.Notes.FlushPendingSaveAsync();
+                    var rev = ++_hideFallbackRevision;
+                    _ = HandleHiddenNotesFallbackAsync(rev);
                 }
                 else
                 {
@@ -613,6 +630,37 @@ public partial class MainWindow : Window
             _ = Dispatcher.BeginInvoke(ApplyNav);
         }
     }
+
+    private async Task HandleHiddenNotesFallbackAsync(long revision)
+    {
+        var saved = await _viewModel.Notes.FlushPendingSaveAsync();
+        if (!saved || _viewModel.Notes.HasUnsavedChanges)
+        {
+            return;
+        }
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (revision != _hideFallbackRevision || _viewModel.ActiveTab != NotchTab.Notes)
+            {
+                return;
+            }
+
+            // Re-check placement in case Quick Notes was restored while saving.
+            var placement = WidgetLayoutValidator.GetPlacement(_viewModel.CurrentSettings.Widgets, WidgetLayoutSettings.NotesWidgetId);
+            if (placement == WidgetPlacement.Hidden)
+            {
+                ActivateTab(NotchTab.Home, isManualSelection: false);
+            }
+        });
+    }
+
+    private bool IsUserInteractingOrFocused() =>
+        _dragSession.IsActive
+        || MoreWidgetsMenu.IsOpen
+        || SessionMenu.IsOpen
+        || NotchContextMenu.IsOpen
+        || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase;
 
     private void RebuildWidgetNavigation(WidgetLayoutSettings layout)
     {
@@ -700,7 +748,7 @@ public partial class MainWindow : Window
                         layout,
                         _viewModel.Media.HasActiveMedia,
                         activeId,
-                        isDraggingOrFocused: _dragSession.IsActive))
+                        isDraggingOrFocused: IsUserInteractingOrFocused()))
                 {
                     _viewModel.ActiveTab = NotchTab.Media;
                 }

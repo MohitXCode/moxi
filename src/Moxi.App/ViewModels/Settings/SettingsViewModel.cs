@@ -23,11 +23,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public SettingsViewModel(
         MoxiSettingsService settingsService,
         TimeSpan? debounceDelay = null,
-        Action<Action>? uiDispatch = null)
+        Action<Action>? uiDispatch = null,
+        ClipboardViewModel? clipboardViewModel = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
-        Widgets = new WidgetsSettingsViewModel(settingsService, uiDispatch);
+        Widgets = new WidgetsSettingsViewModel(settingsService, uiDispatch, clipboardViewModel);
         About = new AboutSettingsViewModel();
     }
 

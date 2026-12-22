@@ -84,4 +84,33 @@ public sealed class NotchNavigationCoordinatorTests
         var primaryAfterUp = WidgetLayoutValidator.GetGroup(afterUp, WidgetPlacement.Primary);
         Assert.Equal(WidgetLayoutSettings.MediaWidgetId, primaryAfterUp[1].WidgetId);
     }
+
+    [Fact]
+    public void EnsureExpandedSession_DoesNotResetOnAnimationReversalOrPin()
+    {
+        var coordinator = new NotchNavigationCoordinator();
+        var layout = new WidgetLayoutSettings { DefaultWidgetId = WidgetLayoutSettings.CalendarWidgetId };
+
+        Assert.Equal(WidgetLayoutSettings.CalendarWidgetId, coordinator.EnsureExpandedSession(layout, hasActiveMedia: true));
+        coordinator.RecordManualSelection();
+
+        // Direct pin or reversing incomplete collapse keeps existing session & manual selection.
+        Assert.Null(coordinator.EnsureExpandedSession(layout, hasActiveMedia: true));
+        Assert.True(coordinator.UserManuallySelectedInSession);
+
+        // Full collapse ends the session so next expansion resolves the default again.
+        coordinator.EndExpandedSession();
+        Assert.Equal(WidgetLayoutSettings.CalendarWidgetId, coordinator.EnsureExpandedSession(layout, hasActiveMedia: true));
+        Assert.False(coordinator.UserManuallySelectedInSession);
+    }
+
+    [Fact]
+    public void RevalidateRestoredWidget_FallsBackToHomeWhenHidden()
+    {
+        var (_, hiddenCalendar) = WidgetNavigationPolicy.TryMoveToPlacement(
+            new WidgetLayoutSettings(), WidgetLayoutSettings.CalendarWidgetId, WidgetPlacement.Hidden);
+
+        Assert.Equal(WidgetLayoutSettings.HomeWidgetId, NotchNavigationCoordinator.RevalidateRestoredWidget(hiddenCalendar, WidgetLayoutSettings.CalendarWidgetId));
+        Assert.Equal(WidgetLayoutSettings.NotesWidgetId, NotchNavigationCoordinator.RevalidateRestoredWidget(hiddenCalendar, WidgetLayoutSettings.NotesWidgetId));
+    }
 }

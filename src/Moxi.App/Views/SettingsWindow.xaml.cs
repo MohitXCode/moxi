@@ -15,6 +15,7 @@ public partial class SettingsWindow : Window
     private bool _isFlushingOnClose;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
+    private string? _activeInternalDragWidgetId;
 
     public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback, ThemeService? themeService = null)
     {
@@ -188,30 +189,69 @@ public partial class SettingsWindow : Window
         var data = new DataObject(WidgetsSettingsViewModel.DragDataFormat, widgetId);
         if (sender is DependencyObject source)
         {
-            _ = DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+            _activeInternalDragWidgetId = widgetId;
+            try
+            {
+                _ = DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+            }
+            finally
+            {
+                _activeInternalDragWidgetId = null;
+            }
+        }
+    }
+
+    private bool IsValidInternalWidgetDrag(DragEventArgs e) =>
+        _viewModel.Widgets.CanEdit
+        && _activeInternalDragWidgetId is not null
+        && e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+        && e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is string id
+        && string.Equals(id, _activeInternalDragWidgetId, StringComparison.OrdinalIgnoreCase);
+
+    private void AutoScrollDuringWidgetDrag(DragEventArgs e)
+    {
+        var pos = e.GetPosition(ContentScrollViewer);
+        const double edgeZone = 32.0;
+        if (pos.Y < edgeZone)
+        {
+            ContentScrollViewer.ScrollToVerticalOffset(Math.Max(0, ContentScrollViewer.VerticalOffset - 10));
+        }
+        else if (pos.Y > ContentScrollViewer.ActualHeight - edgeZone)
+        {
+            ContentScrollViewer.ScrollToVerticalOffset(ContentScrollViewer.VerticalOffset + 10);
         }
     }
 
     private void OnWidgetRowDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
-            ? DragDropEffects.Move
-            : DragDropEffects.None;
+        if (IsValidInternalWidgetDrag(e))
+        {
+            AutoScrollDuringWidgetDrag(e);
+            e.Effects = DragDropEffects.Move;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+
         e.Handled = true;
     }
 
     private void OnWidgetRowDrop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+        if (!IsValidInternalWidgetDrag(e)
             || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
-            || sender is not FrameworkElement { DataContext: WidgetLayoutItemViewModel target })
+            || sender is not FrameworkElement row
+            || row.DataContext is not WidgetLayoutItemViewModel target)
         {
+            e.Effects = DragDropEffects.None;
             e.Handled = true;
             return;
         }
 
         if (string.Equals(sourceId, target.WidgetId, StringComparison.OrdinalIgnoreCase))
         {
+            e.Effects = DragDropEffects.None;
             e.Handled = true;
             return;
         }
@@ -229,32 +269,51 @@ public partial class SettingsWindow : Window
             }
         }
 
-        _ = _viewModel.Widgets.TryReorderOrMove(sourceId, target.Placement, targetIndex >= 0 ? targetIndex : null);
+        var dropPos = e.GetPosition(row);
+        if (targetIndex >= 0 && dropPos.Y > row.ActualHeight / 2.0)
+        {
+            targetIndex++;
+        }
+
+        var moved = _viewModel.Widgets.TryReorderOrMove(sourceId, target.Placement, targetIndex >= 0 ? targetIndex : null);
+        e.Effects = moved ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnWidgetGroupDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
-            ? DragDropEffects.Move
-            : DragDropEffects.None;
+        if (IsValidInternalWidgetDrag(e))
+        {
+            AutoScrollDuringWidgetDrag(e);
+            e.Effects = DragDropEffects.Move;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+
         e.Handled = true;
     }
 
     private void OnWidgetGroupDrop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+        if (!IsValidInternalWidgetDrag(e)
             || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
             || sender is not FrameworkElement { Tag: string groupTag })
         {
+            e.Effects = DragDropEffects.None;
             e.Handled = true;
             return;
         }
 
-        var placement = string.Equals(groupTag, "Primary", StringComparison.OrdinalIgnoreCase)
-            ? Moxi.Core.Widgets.WidgetPlacement.Primary
-            : Moxi.Core.Widgets.WidgetPlacement.More;
-        _ = _viewModel.Widgets.TryReorderOrMove(sourceId, placement);
+        var placement = groupTag switch
+        {
+            "Primary" => Moxi.Core.Widgets.WidgetPlacement.Primary,
+            "Hidden" => Moxi.Core.Widgets.WidgetPlacement.Hidden,
+            _ => Moxi.Core.Widgets.WidgetPlacement.More,
+        };
+        var moved = _viewModel.Widgets.TryReorderOrMove(sourceId, placement);
+        e.Effects = moved ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 

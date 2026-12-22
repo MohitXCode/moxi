@@ -1,5 +1,7 @@
 using System.IO;
+using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
+using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Widgets;
 using Xunit;
@@ -131,5 +133,84 @@ public sealed class WidgetsSettingsViewModelTests
         Assert.Contains(SettingsSearchCatalog.Search("reorder"), x => x.Section == SettingsSectionId.Widgets);
         Assert.Contains(SettingsSearchCatalog.Search("auto"), x => x.Section == SettingsSectionId.Widgets);
         Assert.Contains(SettingsSearchCatalog.Search("default"), x => x.Section == SettingsSectionId.Widgets);
+    }
+
+    private sealed class FakeClipboardService : IClipboardService
+    {
+        public bool IsMonitoring { get; private set; }
+        public bool IsPaused { get; private set; }
+        public event EventHandler<ClipboardCapture>? TextCaptured { add { } remove { } }
+        public bool StartMonitoring()
+        {
+            IsMonitoring = true;
+            return true;
+        }
+        public void StopMonitoring() => IsMonitoring = false;
+        public void SetPaused(bool paused) => IsPaused = paused;
+        public void CancelPendingCaptures() { }
+        public void ClearSuppressionState() { }
+        public bool TrySetText(string text) => true;
+        public void Dispose() => StopMonitoring();
+    }
+
+    [Fact]
+    public async Task HiddenClipboardControls_SyncStatusPauseResumeAndDisableWithoutExposingContent()
+    {
+        var store = new FakeSettingsStore();
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var clipService = new FakeClipboardService();
+        using var clipVm = new ClipboardViewModel(clipService, new ClipboardHistory());
+        using var vm = new WidgetsSettingsViewModel(service, action => action(), clipVm);
+
+        Assert.False(vm.IsClipboardHidden);
+        Assert.Equal("Disabled", vm.ClipboardMonitoringStatus);
+
+        // Hide Clipboard while disabled: never enables monitoring.
+        vm.HideWidgetCommand.Execute(WidgetLayoutSettings.ClipboardWidgetId);
+        Assert.True(vm.IsClipboardHidden);
+        Assert.Equal("Disabled", vm.ClipboardMonitoringStatus);
+        Assert.False(clipService.IsMonitoring);
+
+        // Enable externally (simulating prior consent); status synchronizes live.
+        clipVm.EnableCommand.Execute(null);
+        Assert.Equal("Active", vm.ClipboardMonitoringStatus);
+        Assert.True(vm.CanPauseClipboard);
+
+        // Pause & Resume through Widgets Settings controls.
+        vm.PauseClipboardCommand.Execute(null);
+        Assert.Equal("Paused", vm.ClipboardMonitoringStatus);
+        Assert.True(vm.CanResumeClipboard);
+
+        vm.ResumeClipboardCommand.Execute(null);
+        Assert.Equal("Active", vm.ClipboardMonitoringStatus);
+
+        // Disable & erase stops monitoring and clears state.
+        vm.ConfirmDisableClipboardCommand.Execute(null);
+        Assert.Equal("Disabled", vm.ClipboardMonitoringStatus);
+        Assert.False(clipService.IsMonitoring);
+        Assert.True(await vm.FlushPendingAsync());
+    }
+
+    [Fact]
+    public async Task FailedReset_ThenNewerLayoutEdit_RetryPreservesNewerEdit()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Widgets = new WidgetLayoutSettings { AutoShowActiveMedia = false },
+        });
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new WidgetsSettingsViewModel(service, action => action());
+        store.FailSaves = true;
+        Assert.False(await vm.ConfirmResetLayoutAsync());
+
+        store.FailSaves = false;
+        vm.HideWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
+        Assert.True(await vm.FlushPendingAsync());
+
+        Assert.Equal(WidgetPlacement.Hidden, WidgetLayoutValidator.GetPlacement(service.Current.Widgets, WidgetLayoutSettings.CalendarWidgetId));
     }
 }

@@ -278,7 +278,10 @@ public static class Program
         });
         services.AddSingleton<MoxiSettingsService>();
         services.AddSingleton<ThemeService>();
-        services.AddSingleton<SettingsWindowService>();
+        services.AddSingleton(provider => new SettingsWindowService(
+            provider.GetRequiredService<MoxiSettingsService>(),
+            provider.GetRequiredService<ThemeService>(),
+            provider.GetRequiredService<ClipboardViewModel>()));
 
 #if DEBUG
         if (isPreview)

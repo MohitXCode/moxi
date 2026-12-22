@@ -1,4 +1,5 @@
 using System.Windows;
+using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
 using Moxi.App.Views;
 using Moxi.Core.Configuration;
@@ -13,14 +14,16 @@ public sealed class SettingsWindowService : IDisposable
 {
     private readonly MoxiSettingsService _settingsService;
     private readonly ThemeService? _themeService;
+    private readonly ClipboardViewModel? _clipboardViewModel;
     private SettingsWindow? _currentWindow;
     private bool _disposed;
 
-    public SettingsWindowService(MoxiSettingsService settingsService, ThemeService? themeService = null)
+    public SettingsWindowService(MoxiSettingsService settingsService, ThemeService? themeService = null, ClipboardViewModel? clipboardViewModel = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         _settingsService = settingsService;
         _themeService = themeService;
+        _clipboardViewModel = clipboardViewModel;
     }
 
     public bool IsOpen => _currentWindow is not null;
@@ -42,7 +45,7 @@ public sealed class SettingsWindowService : IDisposable
             return existing;
         }
 
-        var vm = new SettingsViewModel(_settingsService)
+        var vm = new SettingsViewModel(_settingsService, clipboardViewModel: _clipboardViewModel)
         {
             SelectedSection = section,
         };

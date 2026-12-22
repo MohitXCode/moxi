@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,6 +19,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     public const string DragDataFormat = "Moxi.WidgetLayoutItemId";
 
     private readonly MoxiSettingsService _settingsService;
+    private readonly ClipboardViewModel? _clipboardViewModel;
     private readonly Action<Action> _uiDispatch;
     private readonly object _stateSync = new();
 
@@ -52,18 +54,27 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private bool _isResetConfirmationVisible;
 
+    [ObservableProperty]
+    private bool _isClipboardEraseConfirmVisible;
+
     public WidgetsSettingsViewModel(
         MoxiSettingsService settingsService,
-        Action<Action>? uiDispatch = null)
+        Action<Action>? uiDispatch = null,
+        ClipboardViewModel? clipboardViewModel = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         _settingsService = settingsService;
+        _clipboardViewModel = clipboardViewModel;
         _uiDispatch = uiDispatch ?? DefaultUiDispatch;
 
         ApplySnapshot(_settingsService.Current.Widgets);
         ApplyLoadState(_settingsService.LoadState);
         _settingsService.SettingsChanged += OnSettingsChanged;
         _settingsService.LoadStateChanged += OnLoadStateChanged;
+        if (_clipboardViewModel is not null)
+        {
+            _clipboardViewModel.PropertyChanged += OnClipboardViewModelPropertyChanged;
+        }
     }
 
     public ObservableCollection<WidgetLayoutItemViewModel> PrimaryItems { get; } = [];
@@ -89,6 +100,66 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     public string PrimaryCapacityText => $"{PrimaryItems.Count} / {WidgetLayoutSettings.MaxPrimaryWidgets}";
 
     public bool IsPrimaryFull => PrimaryItems.Count >= WidgetLayoutSettings.MaxPrimaryWidgets;
+
+    public bool IsClipboardHidden =>
+        _clipboardViewModel is not null
+        && WidgetLayoutValidator.GetPlacement(_layout, WidgetLayoutSettings.ClipboardWidgetId) == WidgetPlacement.Hidden;
+
+    public string ClipboardMonitoringStatus => _clipboardViewModel switch
+    {
+        null => "Unavailable",
+        { IsEnabled: false } => "Disabled",
+        { IsPaused: true } => "Paused",
+        _ => "Active",
+    };
+
+    public bool CanPauseClipboard => _clipboardViewModel is { IsEnabled: true, IsPaused: false };
+
+    public bool CanResumeClipboard => _clipboardViewModel is { IsEnabled: true, IsPaused: true };
+
+    public bool CanDisableClipboard => _clipboardViewModel is { IsEnabled: true };
+
+    [RelayCommand]
+    private void PauseClipboard() => _clipboardViewModel?.TogglePauseCommand.Execute(null);
+
+    [RelayCommand]
+    private void ResumeClipboard() => _clipboardViewModel?.TogglePauseCommand.Execute(null);
+
+    [RelayCommand]
+    private void RequestDisableClipboard() => IsClipboardEraseConfirmVisible = true;
+
+    [RelayCommand]
+    private void CancelDisableClipboard() => IsClipboardEraseConfirmVisible = false;
+
+    [RelayCommand]
+    private void ConfirmDisableClipboard()
+    {
+        IsClipboardEraseConfirmVisible = false;
+        if (_clipboardViewModel is null)
+        {
+            return;
+        }
+
+        _clipboardViewModel.DisableAndEraseCommand.Execute(null);
+        NotifyClipboardStateChanged();
+    }
+
+    private void OnClipboardViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ClipboardViewModel.IsEnabled) or nameof(ClipboardViewModel.IsPaused))
+        {
+            NotifyClipboardStateChanged();
+        }
+    }
+
+    private void NotifyClipboardStateChanged()
+    {
+        OnPropertyChanged(nameof(IsClipboardHidden));
+        OnPropertyChanged(nameof(ClipboardMonitoringStatus));
+        OnPropertyChanged(nameof(CanPauseClipboard));
+        OnPropertyChanged(nameof(CanResumeClipboard));
+        OnPropertyChanged(nameof(CanDisableClipboard));
+    }
 
     public bool HasPendingChanges
     {
@@ -576,6 +647,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
             OnPropertyChanged(nameof(HasHiddenItems));
             OnPropertyChanged(nameof(PrimaryCapacityText));
             OnPropertyChanged(nameof(IsPrimaryFull));
+            NotifyClipboardStateChanged();
         }
         finally
         {
@@ -608,6 +680,10 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
 
         _settingsService.SettingsChanged -= OnSettingsChanged;
         _settingsService.LoadStateChanged -= OnLoadStateChanged;
+        if (_clipboardViewModel is not null)
+        {
+            _clipboardViewModel.PropertyChanged -= OnClipboardViewModelPropertyChanged;
+        }
     }
 
     private static void DefaultUiDispatch(Action action)
