@@ -6,8 +6,8 @@ namespace Moxi.App.ViewModels.Settings;
 
 /// <summary>
 /// Manages General settings bound to the single authoritative <see cref="MoxiSettingsService"/>.
-/// Tracks pending slider edits so unrelated updates and stale snapshots never overwrite newer
-/// local edits, and tracks in-flight writes so window close and app shutdown flush reliably.
+/// Retains pending and failed edits until successfully persisted or explicitly discarded,
+/// prevents unrelated snapshots from overwriting newer edits, and tracks every outstanding write.
 /// </summary>
 public sealed partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 {
@@ -22,6 +22,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     private int? _pendingCollapseDelayMs;
     private long _hoverDelayRevision;
     private long _collapseDelayRevision;
+    private readonly Dictionary<string, (Func<MoxiSettings, MoxiSettings> Apply, long Revision)> _pendingDiscrete = new(StringComparer.Ordinal);
     private long _discreteRevision;
     private bool _applyingFromService;
     private bool _disposed;
@@ -86,6 +87,20 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         }
     }
 
+    public bool HasPendingChanges
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                return _pendingHoverDelayMs.HasValue
+                    || _pendingCollapseDelayMs.HasValue
+                    || _pendingDiscrete.Count > 0
+                    || !_activeWrites.IsCompleted;
+            }
+        }
+    }
+
     public bool IsFirstDaySystem
     {
         get => CalendarFirstDayOfWeek == "System";
@@ -136,7 +151,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     {
         if (!_applyingFromService)
         {
-            _ = QueueDiscretePersistAsync(s => s with { HoverToExpand = value });
+            QueueDiscretePersist(nameof(HoverToExpand), s => s with { HoverToExpand = value });
         }
     }
 
@@ -176,7 +191,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     {
         if (!_applyingFromService)
         {
-            _ = QueueDiscretePersistAsync(s => s with { RespectReducedMotion = value });
+            QueueDiscretePersist(nameof(RespectReducedMotion), s => s with { RespectReducedMotion = value });
         }
     }
 
@@ -188,7 +203,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         if (!_applyingFromService)
         {
             var normalized = SettingsValidator.NormalizeCalendarFirstDay(value);
-            _ = QueueDiscretePersistAsync(s => s with { CalendarFirstDayOfWeek = normalized });
+            QueueDiscretePersist(nameof(CalendarFirstDayOfWeek), s => s with { CalendarFirstDayOfWeek = normalized });
         }
     }
 
@@ -196,8 +211,37 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     {
         if (!_applyingFromService)
         {
-            _ = QueueDiscretePersistAsync(s => s with { CalendarShowWeekNumbers = value });
+            QueueDiscretePersist(nameof(CalendarShowWeekNumbers), s => s with { CalendarShowWeekNumbers = value });
         }
+    }
+
+    /// <summary>
+    /// Explicitly discards all pending or failed local edits and reverts the UI to authoritative persisted state.
+    /// </summary>
+    public void DiscardPendingChanges()
+    {
+        CancelDebounce();
+        lock (_stateSync)
+        {
+            _pendingHoverDelayMs = null;
+            _pendingCollapseDelayMs = null;
+            _hoverDelayRevision++;
+            _collapseDelayRevision++;
+            _pendingDiscrete.Clear();
+            _discreteRevision++;
+        }
+
+        var authoritative = _settingsService.Current;
+        _uiDispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ApplySnapshot(authoritative);
+            SaveError = null;
+        });
     }
 
     [RelayCommand]
@@ -216,7 +260,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
 
                 ApplyLoadState(state);
                 ApplySnapshot(loaded);
-                if (!state.IsReadOnly)
+                if (!state.IsReadOnly && !HasAnyPendingEdits())
                 {
                     SaveError = null;
                 }
@@ -235,14 +279,13 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     }
 
     /// <summary>
-    /// Cancels any pending debounce delay, flushes pending slider edits, and awaits all active writes.
-    /// Returns <see langword="true"/> when all pending preferences persisted cleanly (or none were dirty).
+    /// Cancels any pending debounce delay, awaits all active writes, and persists all pending/failed edits
+    /// without requiring the user to re-edit them. Returns <see langword="true"/> only when zero unresolved edits remain.
     /// </summary>
     public async Task<bool> FlushPendingAsync()
     {
         CancelDebounce();
 
-        // Wait for any already-running writes first so they don't race against final flush.
         Task prior;
         lock (_stateSync)
         {
@@ -255,21 +298,129 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         }
         catch
         {
-            // Errors from prior writes are surfaced inline; continue to attempt latest pending values.
+            // Errors from prior writes leave their pending intent intact so we retry below.
         }
 
-        var (hover, hoverRev, collapse, collapseRev) = CapturePendingSliders();
-        if (!hover.HasValue && !collapse.HasValue)
+        if (!HasAnyPendingEdits())
         {
             return true;
         }
 
         if (_settingsService.IsReadOnly)
         {
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = "Settings are in read-only recovery mode and cannot be saved.";
+                }
+            });
             return false;
         }
 
-        return await PersistSlidersCoreAsync(hover, hoverRev, collapse, collapseRev).ConfigureAwait(false);
+        return await TrackWriteAsync(FlushPendingBatchCoreAsync).ConfigureAwait(false);
+    }
+
+    private async Task<bool> FlushPendingBatchCoreAsync()
+    {
+        int? hover;
+        long hoverRev;
+        int? collapse;
+        long collapseRev;
+        List<(string Key, Func<MoxiSettings, MoxiSettings> Apply, long Revision)> discrete;
+
+        lock (_stateSync)
+        {
+            hover = _pendingHoverDelayMs;
+            hoverRev = _hoverDelayRevision;
+            collapse = _pendingCollapseDelayMs;
+            collapseRev = _collapseDelayRevision;
+            discrete = _pendingDiscrete
+                .Select(kv => (kv.Key, kv.Value.Apply, kv.Value.Revision))
+                .ToList();
+        }
+
+        if (!hover.HasValue && !collapse.HasValue && discrete.Count == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            await _settingsService.UpdateAsync(s =>
+            {
+                var next = s;
+                foreach (var entry in discrete)
+                {
+                    next = entry.Apply(next);
+                }
+
+                if (hover.HasValue)
+                {
+                    next = next with { HoverDelayMs = hover.Value };
+                }
+
+                if (collapse.HasValue)
+                {
+                    next = next with { CollapseDelayMs = collapse.Value };
+                }
+
+                return next;
+            }).ConfigureAwait(false);
+
+            bool anyRemaining;
+            lock (_stateSync)
+            {
+                if (hover.HasValue && _hoverDelayRevision == hoverRev)
+                {
+                    _pendingHoverDelayMs = null;
+                }
+
+                if (collapse.HasValue && _collapseDelayRevision == collapseRev)
+                {
+                    _pendingCollapseDelayMs = null;
+                }
+
+                foreach (var entry in discrete)
+                {
+                    if (_pendingDiscrete.TryGetValue(entry.Key, out var current) && current.Revision == entry.Revision)
+                    {
+                        _pendingDiscrete.Remove(entry.Key);
+                    }
+                }
+
+                anyRemaining = _pendingHoverDelayMs.HasValue
+                    || _pendingCollapseDelayMs.HasValue
+                    || _pendingDiscrete.Count > 0;
+            }
+
+            if (!anyRemaining)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        SaveError = null;
+                    }
+                });
+            }
+
+            return !anyRemaining;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            var message = ex is SettingsReadOnlyException
+                ? "Settings are in read-only recovery mode and cannot be saved."
+                : "Could not save settings. Your changes are retained — retry or discard before closing.";
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = message;
+                }
+            });
+            return false;
+        }
     }
 
     private void ScheduleDebouncedPersist()
@@ -298,14 +449,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
                     return;
                 }
 
-                var (hover, hoverRev, collapse, collapseRev) = CapturePendingSliders();
-                if (!hover.HasValue && !collapse.HasValue)
-                {
-                    return;
-                }
-
-                await TrackWriteAsync(() => PersistSlidersCoreAsync(hover, hoverRev, collapse, collapseRev))
-                    .ConfigureAwait(false);
+                await TrackWriteAsync(FlushPendingBatchCoreAsync).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -314,28 +458,71 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         }, token);
     }
 
-    private (int? Hover, long HoverRev, int? Collapse, long CollapseRev) CapturePendingSliders()
-    {
-        lock (_stateSync)
-        {
-            return (_pendingHoverDelayMs, _hoverDelayRevision, _pendingCollapseDelayMs, _collapseDelayRevision);
-        }
-    }
-
-    private Task<bool> QueueDiscretePersistAsync(Func<MoxiSettings, MoxiSettings> updater)
+    private void QueueDiscretePersist(string key, Func<MoxiSettings, MoxiSettings> updater)
     {
         long revision;
         lock (_stateSync)
         {
             if (_disposed)
             {
-                return Task.FromResult(true);
+                return;
             }
 
             revision = ++_discreteRevision;
+            _pendingDiscrete[key] = (updater, revision);
         }
 
-        return TrackWriteAsync(() => PersistDiscreteCoreAsync(updater, revision));
+        _ = TrackWriteAsync(() => PersistSingleDiscreteCoreAsync(key, updater, revision));
+    }
+
+    private async Task<bool> PersistSingleDiscreteCoreAsync(string key, Func<MoxiSettings, MoxiSettings> updater, long revision)
+    {
+        try
+        {
+            await _settingsService.UpdateAsync(updater).ConfigureAwait(false);
+
+            bool anyRemaining;
+            lock (_stateSync)
+            {
+                if (_pendingDiscrete.TryGetValue(key, out var current) && current.Revision == revision)
+                {
+                    _pendingDiscrete.Remove(key);
+                }
+
+                anyRemaining = _pendingHoverDelayMs.HasValue
+                    || _pendingCollapseDelayMs.HasValue
+                    || _pendingDiscrete.Count > 0;
+            }
+
+            // Do not silently clear an unresolved error from another failed pending edit.
+            if (!anyRemaining)
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        SaveError = null;
+                    }
+                });
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // Retain pending edit so FlushPendingAsync / Retry saves the user's intended value.
+            var message = ex is SettingsReadOnlyException
+                ? "Settings are in read-only recovery mode and cannot be saved."
+                : "Could not save settings. Your changes are retained — retry or discard before closing.";
+            _uiDispatch(() =>
+            {
+                if (!_disposed)
+                {
+                    SaveError = message;
+                }
+            });
+            return false;
+        }
     }
 
     private Task<bool> TrackWriteAsync(Func<Task<bool>> operation)
@@ -344,7 +531,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         {
             if (_disposed)
             {
-                return Task.FromResult(true);
+                return Task.FromResult(!HasAnyPendingEditsLocked());
             }
 
             var prior = _activeWrites;
@@ -362,151 +549,24 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
         }
         catch
         {
-            // Prior failure already reported.
+            // Prior failure retained its pending edit.
         }
 
         return await operation().ConfigureAwait(false);
     }
 
-    private async Task<bool> PersistDiscreteCoreAsync(Func<MoxiSettings, MoxiSettings> updater, long revision)
+    private bool HasAnyPendingEdits()
     {
-        try
+        lock (_stateSync)
         {
-            await _settingsService.UpdateAsync(updater).ConfigureAwait(false);
-            _uiDispatch(() =>
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                long currentRev;
-                lock (_stateSync)
-                {
-                    currentRev = _discreteRevision;
-                }
-
-                if (currentRev == revision)
-                {
-                    SaveError = null;
-                }
-            });
-            return true;
-        }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            var isReadOnly = ex is SettingsReadOnlyException;
-            var message = isReadOnly
-                ? "Settings are in read-only recovery mode and cannot be saved."
-                : "Could not save settings. Your previous values were restored.";
-            var authoritative = _settingsService.Current;
-            _uiDispatch(() =>
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                long currentRev;
-                lock (_stateSync)
-                {
-                    currentRev = _discreteRevision;
-                }
-
-                if (currentRev == revision)
-                {
-                    ApplySnapshot(authoritative);
-                    SaveError = message;
-                }
-            });
-            return false;
+            return HasAnyPendingEditsLocked();
         }
     }
 
-    private async Task<bool> PersistSlidersCoreAsync(int? hover, long hoverRev, int? collapse, long collapseRev)
-    {
-        try
-        {
-            await _settingsService.UpdateAsync(s =>
-            {
-                var next = s;
-                if (hover.HasValue)
-                {
-                    next = next with { HoverDelayMs = hover.Value };
-                }
-
-                if (collapse.HasValue)
-                {
-                    next = next with { CollapseDelayMs = collapse.Value };
-                }
-
-                return next;
-            }).ConfigureAwait(false);
-
-            lock (_stateSync)
-            {
-                if (hover.HasValue && _hoverDelayRevision == hoverRev)
-                {
-                    _pendingHoverDelayMs = null;
-                }
-
-                if (collapse.HasValue && _collapseDelayRevision == collapseRev)
-                {
-                    _pendingCollapseDelayMs = null;
-                }
-            }
-
-            _uiDispatch(() =>
-            {
-                if (!_disposed)
-                {
-                    SaveError = null;
-                }
-            });
-            return true;
-        }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            var isReadOnly = ex is SettingsReadOnlyException;
-            var message = isReadOnly
-                ? "Settings are in read-only recovery mode and cannot be saved."
-                : "Could not save settings. Your previous values were restored.";
-            var authoritative = _settingsService.Current;
-            var revertHover = false;
-            var revertCollapse = false;
-
-            lock (_stateSync)
-            {
-                if (hover.HasValue && _hoverDelayRevision == hoverRev)
-                {
-                    _pendingHoverDelayMs = null;
-                    revertHover = true;
-                }
-
-                if (collapse.HasValue && _collapseDelayRevision == collapseRev)
-                {
-                    _pendingCollapseDelayMs = null;
-                    revertCollapse = true;
-                }
-            }
-
-            _uiDispatch(() =>
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                if (revertHover || revertCollapse)
-                {
-                    ApplySnapshot(authoritative);
-                }
-
-                SaveError = message;
-            });
-            return false;
-        }
-    }
+    private bool HasAnyPendingEditsLocked() =>
+        _pendingHoverDelayMs.HasValue
+        || _pendingCollapseDelayMs.HasValue
+        || _pendingDiscrete.Count > 0;
 
     private void OnSettingsChanged(object? sender, MoxiSettings settings)
     {
@@ -540,16 +600,29 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
     {
         bool keepHover;
         bool keepCollapse;
+        bool keepHoverToggle;
+        bool keepReducedMotion;
+        bool keepFirstDay;
+        bool keepWeekNumbers;
+
         lock (_stateSync)
         {
             keepHover = _pendingHoverDelayMs.HasValue;
             keepCollapse = _pendingCollapseDelayMs.HasValue;
+            keepHoverToggle = _pendingDiscrete.ContainsKey(nameof(HoverToExpand));
+            keepReducedMotion = _pendingDiscrete.ContainsKey(nameof(RespectReducedMotion));
+            keepFirstDay = _pendingDiscrete.ContainsKey(nameof(CalendarFirstDayOfWeek));
+            keepWeekNumbers = _pendingDiscrete.ContainsKey(nameof(CalendarShowWeekNumbers));
         }
 
         _applyingFromService = true;
         try
         {
-            HoverToExpand = settings.HoverToExpand;
+            if (!keepHoverToggle)
+            {
+                HoverToExpand = settings.HoverToExpand;
+            }
+
             if (!keepHover)
             {
                 HoverDelayMs = settings.HoverDelayMs;
@@ -560,9 +633,20 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
                 CollapseDelayMs = settings.CollapseDelayMs;
             }
 
-            RespectReducedMotion = settings.RespectReducedMotion;
-            CalendarFirstDayOfWeek = SettingsValidator.NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek);
-            CalendarShowWeekNumbers = settings.CalendarShowWeekNumbers;
+            if (!keepReducedMotion)
+            {
+                RespectReducedMotion = settings.RespectReducedMotion;
+            }
+
+            if (!keepFirstDay)
+            {
+                CalendarFirstDayOfWeek = SettingsValidator.NormalizeCalendarFirstDay(settings.CalendarFirstDayOfWeek);
+            }
+
+            if (!keepWeekNumbers)
+            {
+                CalendarShowWeekNumbers = settings.CalendarShowWeekNumbers;
+            }
         }
         finally
         {

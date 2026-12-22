@@ -66,7 +66,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!_viewModel.General.HasPendingSliderChanges && !_viewModel.General.HasSaveError)
+        if (!_viewModel.General.HasPendingChanges && !_viewModel.General.HasSaveError)
         {
             return;
         }
@@ -80,9 +80,14 @@ public partial class SettingsWindow : Window
         _isFlushingOnClose = true;
         try
         {
-            var saved = await _viewModel.FlushPendingAsync();
-            if (!saved)
+            while (true)
             {
+                var saved = await _viewModel.FlushPendingAsync();
+                if (saved)
+                {
+                    break;
+                }
+
                 var choice = MessageBox.Show(
                     "Moxi could not save your pending settings changes.\n\nYes: Retry saving\nNo: Close and discard unsaved changes\nCancel: Keep Settings open",
                     "Unsaved Settings",
@@ -94,16 +99,16 @@ public partial class SettingsWindow : Window
                     return;
                 }
 
-                if (choice == MessageBoxResult.Yes)
+                if (choice == MessageBoxResult.No)
                 {
-                    _isFlushingOnClose = false;
-                    Close();
-                    return;
+                    _viewModel.General.DiscardPendingChanges();
+                    break;
                 }
             }
 
+            // Never call Close() recursively from inside an active Closing handler.
             _allowClose = true;
-            Close();
+            _ = Dispatcher.BeginInvoke(Close);
         }
         finally
         {

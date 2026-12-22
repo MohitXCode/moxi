@@ -44,23 +44,19 @@ public sealed class SettingsViewModelTests
         await service.LoadAsync();
         using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(500), uiDispatch: static a => a());
 
-        // Adjust slider (not yet flushed because debounce is 500 ms).
         vm.General.HoverDelayMs = 600;
         Assert.True(vm.General.HasPendingSliderChanges);
 
-        // Immediately flip a discrete toggle (saves immediately & raises SettingsChanged with old HoverDelayMs=100).
         vm.General.RespectReducedMotion = false;
         await WaitForAsync(() => !service.Current.RespectReducedMotion);
 
-        // Pending slider value MUST NOT be clobbered back to 100.
         Assert.Equal(600, vm.General.HoverDelayMs);
 
-        // Flushing persists both values cleanly.
         var flushed = await vm.FlushPendingAsync();
         Assert.True(flushed);
         Assert.Equal(600, service.Current.HoverDelayMs);
         Assert.False(service.Current.RespectReducedMotion);
-        Assert.False(vm.General.HasPendingSliderChanges);
+        Assert.False(vm.General.HasPendingChanges);
     }
 
     [Fact]
@@ -74,7 +70,6 @@ public sealed class SettingsViewModelTests
         vm.General.HoverDelayMs = 425;
         vm.General.CollapseDelayMs = 1200;
 
-        // Simulate external Calendar widget update while both sliders are pending.
         await service.UpdateAsync(s => s with { CalendarShowWeekNumbers = true });
 
         Assert.Equal(425, vm.General.HoverDelayMs);
@@ -88,48 +83,90 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
-    public async Task GeneralSettings_SaveFailure_RollsBackAndShowsError_ThenRecovers()
-    {
-        var store = new CountingSettingsStore { FailNextSave = true };
-        using var service = new MoxiSettingsService(store);
-        await service.LoadAsync();
-        using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(20), uiDispatch: static a => a());
-
-        vm.General.HoverToExpand = false;
-        await WaitForAsync(() => vm.General.HasSaveError);
-        Assert.True(vm.General.HoverToExpand);
-        Assert.True(service.Current.HoverToExpand);
-
-        store.FailNextSave = false;
-        vm.General.HoverToExpand = false;
-        await WaitForAsync(() => !vm.General.HasSaveError && !service.Current.HoverToExpand);
-        Assert.False(vm.General.HoverToExpand);
-    }
-
-    [Fact]
-    public async Task GeneralSettings_FailedFlushAndRetry_AndDisposalSafety()
+    public async Task GeneralSettings_FailedSliderFlush_RetriesWithoutReediting_AndClearsError()
     {
         var store = new CountingSettingsStore();
         using var service = new MoxiSettingsService(store);
         await service.LoadAsync();
         var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(500), uiDispatch: static a => a());
 
+        // 1. Set slider to 700 and fail persistence.
         vm.General.HoverDelayMs = 700;
         store.FailNextSave = true;
+
+        // 2. FlushPendingAsync must return false and retain 700 + error.
         Assert.False(await vm.FlushPendingAsync());
         Assert.True(vm.General.HasSaveError);
+        Assert.Equal(700, vm.General.HoverDelayMs);
         Assert.Equal(MoxiSettings.DefaultHoverDelayMs, service.Current.HoverDelayMs);
 
+        // 3. Restore storage availability and call FlushPendingAsync WITHOUT reassigning HoverDelayMs.
         store.FailNextSave = false;
-        vm.General.HoverDelayMs = 700;
         Assert.True(await vm.FlushPendingAsync());
-        Assert.False(vm.General.HasSaveError);
         Assert.Equal(700, service.Current.HoverDelayMs);
+        Assert.False(vm.General.HasSaveError);
+        Assert.False(vm.General.HasPendingChanges);
 
-        // Dispose while debounce pending must cancel cleanly without throwing.
+        // 4. Dispose while debounce pending cancels cleanly without throwing.
         vm.General.CollapseDelayMs = 900;
         vm.Dispose();
         Assert.Equal(MoxiSettings.DefaultCollapseDelayMs, service.Current.CollapseDelayMs);
+    }
+
+    [Fact]
+    public async Task GeneralSettings_FailedDiscreteToggle_RetriesWithoutReediting_AndDiscardReverts()
+    {
+        var store = new CountingSettingsStore { FailNextSave = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(500), uiDispatch: static a => a());
+
+        // Toggle fails -> intent retained and FlushPendingAsync returns false.
+        vm.General.HoverToExpand = false;
+        await WaitForAsync(() => vm.General.HasSaveError);
+        Assert.False(vm.General.HoverToExpand);
+        Assert.True(service.Current.HoverToExpand);
+        Assert.True(vm.General.HasPendingChanges);
+        Assert.False(await vm.FlushPendingAsync());
+
+        // Retry WITHOUT reassigning HoverToExpand persists false and clears error.
+        store.FailNextSave = false;
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(service.Current.HoverToExpand);
+        Assert.False(vm.General.HasSaveError);
+        Assert.False(vm.General.HasPendingChanges);
+
+        // Explicit discard reverts a failed edit back to authoritative state.
+        store.FailNextSave = true;
+        vm.General.RespectReducedMotion = false;
+        await WaitForAsync(() => vm.General.HasSaveError);
+        vm.General.DiscardPendingChanges();
+        Assert.True(vm.General.RespectReducedMotion);
+        Assert.False(vm.General.HasSaveError);
+        Assert.False(vm.General.HasPendingChanges);
+    }
+
+    [Fact]
+    public async Task GeneralSettings_DelayedDiscreteWrite_IsAwaitedByFlushPendingAsync()
+    {
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new DelayedSettingsStore(saveStarted, releaseSave);
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(500), uiDispatch: static a => a());
+
+        vm.General.HoverToExpand = false;
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(vm.General.HasPendingChanges);
+
+        var flushTask = vm.FlushPendingAsync();
+        Assert.False(flushTask.IsCompleted);
+
+        releaseSave.SetResult();
+        Assert.True(await flushTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(service.Current.HoverToExpand);
+        Assert.False(vm.General.HasPendingChanges);
     }
 
     [Fact]
@@ -160,7 +197,6 @@ public sealed class SettingsViewModelTests
         var path = Path.Combine(tempDir, "settings.json");
         try
         {
-            // Empty file backs up and recovers.
             await File.WriteAllTextAsync(path, "   ");
             var store = new JsonSettingsStore(path);
             using var service = new MoxiSettingsService(store);
@@ -170,12 +206,10 @@ public sealed class SettingsViewModelTests
             Assert.False(service.IsReadOnly);
             Assert.NotEmpty(Directory.GetFiles(tempDir, "*.corrupt.bak"));
 
-            // Malformed JSON backs up with a unique second filename.
             await File.WriteAllTextAsync(path, "{ broken json");
             await service.LoadAsync();
             Assert.Equal(2, Directory.GetFiles(tempDir, "*.corrupt.bak").Length);
 
-            // Unsupported future schema enters read-only mode and blocks writes from every entry point.
             const string futureJson = """{ "schemaVersion": 42, "hoverToExpand": false }""";
             await File.WriteAllTextAsync(path, futureJson);
             await service.LoadAsync();
@@ -200,7 +234,6 @@ public sealed class SettingsViewModelTests
         var settingsAttempts = 0;
         var cancelCalled = false;
 
-        // Cancel on first failure keeps app open.
         var cancelled = await ShutdownCoordinator.RunAsync(
             hasUnsavedNotes: () => false,
             flushNotesAsync: () => Task.FromResult(true),
@@ -213,7 +246,6 @@ public sealed class SettingsViewModelTests
         Assert.False(cancelled);
         Assert.False(cancelCalled);
 
-        // Retry succeeds on second attempt.
         var retried = await ShutdownCoordinator.RunAsync(
             hasUnsavedNotes: () => false,
             flushNotesAsync: () => Task.FromResult(true),
@@ -263,6 +295,20 @@ public sealed class SettingsViewModelTests
             Interlocked.Increment(ref _saveCount);
             Current = settings;
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class DelayedSettingsStore(TaskCompletionSource saveStarted, TaskCompletionSource releaseSave) : ISettingsStore
+    {
+        public MoxiSettings Current { get; private set; } = new();
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
+
+        public async Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
+        {
+            saveStarted.TrySetResult();
+            await releaseSave.Task.ConfigureAwait(false);
+            Current = settings;
         }
     }
 }
