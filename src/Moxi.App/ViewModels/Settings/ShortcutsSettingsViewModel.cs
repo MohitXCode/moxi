@@ -219,11 +219,17 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         if (_registrationService is not null)
         {
-            var status = _registrationService.ApplyBinding(nextBinding);
-            if (!status.IsRegistered)
+            var status = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(nextBinding)).ConfigureAwait(false);
+            if (!status.OperationSucceeded)
             {
-                item.ErrorMessage = status.ErrorMessage ?? "Could not register this shortcut.";
-                item.IsUnavailable = true;
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = status.ErrorMessage ?? "Could not register this shortcut.";
+                        item.IsUnavailable = !status.IsRegistered;
+                    }
+                });
                 return false;
             }
         }
@@ -232,15 +238,31 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
-            // Roll back OS registration so effective state matches persisted state.
-            _registrationService?.ApplyBinding(previousBinding);
-            _uiDispatch(() =>
+            // Roll back OS registration on the owning HWND dispatcher thread.
+            if (_registrationService is not null)
             {
-                if (!_disposed)
+                var rollback = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previousBinding)).ConfigureAwait(false);
+                _uiDispatch(() =>
                 {
-                    item.ErrorMessage = "Could not save shortcut. Previous binding was restored.";
-                }
-            });
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = rollback.OperationSucceeded
+                            ? "Could not save shortcut. Previous binding was restored."
+                            : "Could not save shortcut and rollback failed. Verify active shortcut.";
+                    }
+                });
+            }
+            else
+            {
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        item.ErrorMessage = "Could not save shortcut. Previous binding was restored.";
+                    }
+                });
+            }
+
             return false;
         }
 
@@ -304,11 +326,17 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         if (_registrationService is not null)
         {
-            var status = _registrationService.ApplyBinding(toggled);
-            if (toggled.IsAssigned && !status.IsRegistered)
+            var status = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(toggled)).ConfigureAwait(false);
+            if (toggled.IsAssigned && !status.OperationSucceeded)
             {
-                GetItem(action).ErrorMessage = status.ErrorMessage;
-                GetItem(action).IsUnavailable = true;
+                _uiDispatch(() =>
+                {
+                    if (!_disposed)
+                    {
+                        GetItem(action).ErrorMessage = status.ErrorMessage;
+                        GetItem(action).IsUnavailable = !status.IsRegistered;
+                    }
+                });
                 return false;
             }
         }
@@ -317,7 +345,11 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
-            _registrationService?.ApplyBinding(previous);
+            if (_registrationService is not null)
+            {
+                _ = await InvokeOnDispatcherAsync(() => _registrationService.ApplyBinding(previous)).ConfigureAwait(false);
+            }
+
             return false;
         }
 
@@ -561,6 +593,27 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     {
         IsReadOnly = state.IsReadOnly;
         RecoveryMessage = state.Message;
+        if (state.IsReadOnly)
+        {
+            CancelRecording();
+        }
+    }
+
+    private Task<T> InvokeOnDispatcherAsync<T>(Func<T> func)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _uiDispatch(() =>
+        {
+            try
+            {
+                tcs.SetResult(func());
+            }
+            catch (Exception ex)
+            {
+                tcs.SetException(ex);
+            }
+        });
+        return tcs.Task;
     }
 
     private void OnSettingsChanged(object? sender, MoxiSettings settings)

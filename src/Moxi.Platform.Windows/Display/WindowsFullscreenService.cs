@@ -29,11 +29,11 @@ public sealed class WindowsFullscreenService : IFullscreenService
 
     public bool IsFullscreenActive => _isFullscreenActive;
 
-    public void Start(string? targetMonitorDeviceName, nint ownWindowHandle)
+    public bool Start(string? targetMonitorDeviceName, nint ownWindowHandle)
     {
         if (_disposed)
         {
-            return;
+            return false;
         }
 
         _targetMonitorDeviceName = targetMonitorDeviceName;
@@ -63,7 +63,15 @@ public sealed class WindowsFullscreenService : IFullscreenService
                 NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
         }
 
+        if (_foregroundHook == IntPtr.Zero || _locationHook == IntPtr.Zero)
+        {
+            // Clean up any partial hook installation so no dangling WinEvent hook remains.
+            StopMonitoring();
+            return false;
+        }
+
         EvaluateCurrentForeground();
+        return true;
     }
 
     public void UpdateTargetMonitor(string? targetMonitorDeviceName)

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Moxi.Core.Shortcuts;
@@ -6,25 +7,42 @@ namespace Moxi.Platform.Windows.Shortcuts;
 
 /// <summary>
 /// Transactional multi-action global shortcut service using Win32 <c>RegisterHotKey</c>.
-/// Registers candidate gestures under a temporary ID before releasing existing bindings
-/// so a conflict or failure never silently destroys a working shortcut.
+/// Allocates bounded IDs strictly within the documented application range (<c>0x0000..0xBFFF</c>),
+/// registers candidate gestures under a temporary ID before releasing existing bindings,
+/// recycles released IDs safely, and captures Win32 error codes cleanly.
 /// Installs no low-level keyboard hooks and never records arbitrary keystrokes.
 /// </summary>
 public sealed class WindowsHotkeyService : IShortcutRegistrationService
 {
-    private const int BaseHotkeyId = 0x4D5800; // "MX" namespace
+    // Microsoft documents application RegisterHotKey IDs in 0x0000 through 0xBFFF.
+    public const int MinHotkeyId = 0x4D00;
+    public const int MaxHotkeyId = 0x4D7F;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     private readonly Dictionary<ShortcutAction, int> _activeIds = [];
     private readonly Dictionary<ShortcutAction, ShortcutGesture> _activeGestures = [];
     private readonly Dictionary<ShortcutAction, ShortcutRegistrationStatus> _statuses = [];
-    private int _nextTempId = BaseHotkeyId + 0x100;
+    private readonly HashSet<int> _allocatedIds = [];
+    private readonly Func<nint, int, uint, uint, (bool Ok, int ErrorCode)> _registerFn;
+    private readonly Func<nint, int, bool> _unregisterFn;
+
     private HwndSource? _source;
     private IntPtr _windowHandle;
     private bool _disposed;
 
+    public WindowsHotkeyService(
+        Func<nint, int, uint, uint, (bool Ok, int ErrorCode)>? registerFn = null,
+        Func<nint, int, bool>? unregisterFn = null)
+    {
+        _registerFn = registerFn ?? NativeRegister;
+        _unregisterFn = unregisterFn ?? ((h, id) => NativeMethods.UnregisterHotKey(h, id));
+    }
+
     public event EventHandler<ShortcutAction>? ShortcutPressed;
 
     public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses => _statuses;
+
+    public int ActiveIdCount => _allocatedIds.Count;
 
     public void AttachWindow(Window window)
     {
@@ -36,7 +54,20 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
             return;
         }
 
-        if (_source is not null && _windowHandle == handle)
+        AttachHandle(handle, addHook: true);
+    }
+
+    /// <summary>
+    /// Attaches a raw window handle (primarily for isolated native/test verification).
+    /// </summary>
+    public void AttachHandle(IntPtr handle, bool addHook = false)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (_windowHandle == handle && (!addHook || _source is not null))
         {
             return;
         }
@@ -44,8 +75,11 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         DetachWindow();
 
         _windowHandle = handle;
-        _source = HwndSource.FromHwnd(handle);
-        _source?.AddHook(WndProc);
+        if (addHook)
+        {
+            _source = HwndSource.FromHwnd(handle);
+            _source?.AddHook(WndProc);
+        }
     }
 
     public void DetachWindow()
@@ -65,9 +99,19 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
     {
         ArgumentNullException.ThrowIfNull(binding);
 
+        var existingGesture = _activeGestures.TryGetValue(binding.Action, out var active) ? active : null;
+        var hasExisting = _activeIds.ContainsKey(binding.Action);
+
         if (_disposed || _windowHandle == IntPtr.Zero)
         {
-            var status = new ShortcutRegistrationStatus(binding.Action, false, "Shortcut host window is not ready.");
+            var status = new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: false,
+                IsRegistered: hasExisting,
+                EffectiveGesture: existingGesture,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: 0,
+                ErrorMessage: "Shortcut host window is not ready.");
             _statuses[binding.Action] = status;
             return status;
         }
@@ -76,43 +120,86 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         if (!binding.IsAssigned || binding.Gesture is null)
         {
             UnregisterAction(binding.Action);
-            var cleared = new ShortcutRegistrationStatus(binding.Action, false, null);
+            var cleared = new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: true,
+                IsRegistered: false,
+                EffectiveGesture: null,
+                RequestedGesture: null,
+                NativeErrorCode: 0,
+                ErrorMessage: null);
             _statuses[binding.Action] = cleared;
             return cleared;
         }
 
         // No-op if already registered with the exact same gesture.
-        if (_activeGestures.TryGetValue(binding.Action, out var current) && current == binding.Gesture)
+        if (hasExisting && existingGesture == binding.Gesture)
         {
-            var same = new ShortcutRegistrationStatus(binding.Action, true, null);
+            var same = new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: true,
+                IsRegistered: true,
+                EffectiveGesture: existingGesture,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: 0,
+                ErrorMessage: null);
             _statuses[binding.Action] = same;
             return same;
         }
 
-        // Transactional replacement: register candidate under a new unique ID first.
-        var candidateId = _nextTempId++;
+        var candidateId = AllocateId();
+        if (candidateId < 0)
+        {
+            var exhausted = new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: false,
+                IsRegistered: hasExisting,
+                EffectiveGesture: existingGesture,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: 0,
+                ErrorMessage: "No available shortcut identifier slots remain.");
+            _statuses[binding.Action] = exhausted;
+            return exhausted;
+        }
+
         var mods = ToNativeModifiers(binding.Gesture.Modifiers) | NativeMethods.MOD_NOREPEAT;
-        var registered = NativeMethods.RegisterHotKey(_windowHandle, candidateId, mods, binding.Gesture.VirtualKey);
+        var (registered, errorCode) = _registerFn(_windowHandle, candidateId, mods, binding.Gesture.VirtualKey);
         if (!registered)
         {
+            _allocatedIds.Remove(candidateId);
+            var message = errorCode == ErrorHotkeyAlreadyRegistered
+                ? $"{binding.Gesture.DisplayText} is already registered by another application."
+                : $"Windows could not register {binding.Gesture.DisplayText} (error {errorCode}).";
             var conflict = new ShortcutRegistrationStatus(
                 binding.Action,
-                _activeIds.ContainsKey(binding.Action),
-                $"{binding.Gesture.DisplayText} is already in use by another application.");
+                OperationSucceeded: false,
+                IsRegistered: hasExisting,
+                EffectiveGesture: existingGesture,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: errorCode,
+                ErrorMessage: message);
             _statuses[binding.Action] = conflict;
             return conflict;
         }
 
-        // Candidate succeeded — now safely release previous binding and swap.
+        // Candidate succeeded — safely release previous binding and recycle its ID.
         if (_activeIds.TryGetValue(binding.Action, out var previousId))
         {
-            NativeMethods.UnregisterHotKey(_windowHandle, previousId);
+            _unregisterFn(_windowHandle, previousId);
+            _allocatedIds.Remove(previousId);
         }
 
         _activeIds[binding.Action] = candidateId;
         _activeGestures[binding.Action] = binding.Gesture;
 
-        var ok = new ShortcutRegistrationStatus(binding.Action, true, null);
+        var ok = new ShortcutRegistrationStatus(
+            binding.Action,
+            OperationSucceeded: true,
+            IsRegistered: true,
+            EffectiveGesture: binding.Gesture,
+            RequestedGesture: binding.Gesture,
+            NativeErrorCode: 0,
+            ErrorMessage: null);
         _statuses[binding.Action] = ok;
         return ok;
     }
@@ -139,13 +226,14 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         {
             foreach (var id in _activeIds.Values)
             {
-                NativeMethods.UnregisterHotKey(_windowHandle, id);
+                _unregisterFn(_windowHandle, id);
             }
         }
 
         _activeIds.Clear();
         _activeGestures.Clear();
         _statuses.Clear();
+        _allocatedIds.Clear();
     }
 
     public void Dispose()
@@ -159,15 +247,29 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         _disposed = true;
     }
 
+    private int AllocateId()
+    {
+        for (var id = MinHotkeyId; id <= MaxHotkeyId; id++)
+        {
+            if (_allocatedIds.Add(id))
+            {
+                return id;
+            }
+        }
+
+        return -1;
+    }
+
     private void UnregisterAction(ShortcutAction action)
     {
         if (_activeIds.TryGetValue(action, out var id))
         {
             if (_windowHandle != IntPtr.Zero)
             {
-                NativeMethods.UnregisterHotKey(_windowHandle, id);
+                _unregisterFn(_windowHandle, id);
             }
 
+            _allocatedIds.Remove(id);
             _activeIds.Remove(action);
         }
 
@@ -191,6 +293,12 @@ public sealed class WindowsHotkeyService : IShortcutRegistrationService
         }
 
         return IntPtr.Zero;
+    }
+
+    private static (bool Ok, int ErrorCode) NativeRegister(nint hWnd, int id, uint fsModifiers, uint vk)
+    {
+        var ok = NativeMethods.RegisterHotKey(hWnd, id, fsModifiers, vk);
+        return ok ? (true, 0) : (false, Marshal.GetLastWin32Error());
     }
 
     private static uint ToNativeModifiers(ShortcutModifiers modifiers)

@@ -54,6 +54,8 @@ public partial class MainWindow : Window
     private readonly IFullscreenService? _fullscreenService;
     private readonly VisibilityPolicy _visibilityPolicy = new();
     private string? _lastMonitorDeviceName;
+    private bool _fullscreenMonitoringEnabled;
+    private string? _lastPositionSignature;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -208,21 +210,21 @@ public partial class MainWindow : Window
             _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
         }
 
-        _trayIconService.Initialize(
+        var trayAvailable = _trayIconService.Initialize(
             isVisible: IsVisible,
             isPinned: _viewModel.StateMachine.IsPinned,
             hoverToExpand: _viewModel.HoverToExpand);
 
-        // Apply StartHiddenInTray only after tray recovery path is initialized.
+        // Apply StartHiddenInTray only after confirming the real tray recovery path is available.
         _visibilityPolicy.InitializeStartup(
             _viewModel.CurrentSettings.Behavior.StartHiddenInTray,
-            trayAvailable: true);
+            trayAvailable: trayAvailable);
         ApplyEffectiveVisibility();
 
         if (_fullscreenService is not null && _viewModel.CurrentSettings.Behavior.HideInFullscreen)
         {
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+            _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
         }
 
         SyncMenuLabels();
@@ -671,18 +673,24 @@ public partial class MainWindow : Window
             }
 
             SyncShortcutHint();
-            RepositionOnSelectedMonitor();
+            var posSignature = $"{settings.MonitorMode}|{settings.PreferredMonitorDeviceName}|{settings.Behavior.HorizontalPosition}|{settings.Behavior.HorizontalOffsetDip}";
+            if (!string.Equals(posSignature, _lastPositionSignature, StringComparison.Ordinal))
+            {
+                _lastPositionSignature = posSignature;
+                RepositionOnSelectedMonitor();
+            }
 
-            if (_fullscreenService is not null)
+            if (_fullscreenService is not null && settings.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
             {
                 if (settings.Behavior.HideInFullscreen)
                 {
                     var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                    _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+                    _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
                 }
                 else
                 {
                     _fullscreenService.StopMonitoring();
+                    _fullscreenMonitoringEnabled = false;
                     _visibilityPolicy.SetFullscreenSuppressed(false);
                     ApplyEffectiveVisibility();
                 }

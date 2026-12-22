@@ -150,15 +150,34 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public bool HasRecoveryBanner => !string.IsNullOrEmpty(RecoveryMessage);
 
-    public string HorizontalOffsetDisplay => HorizontalOffsetDip == 0 ? "0 px" : $"{HorizontalOffsetDip:+0;-0;0} px";
+    public const double PreviewTrackWidthDip = 264.0;
+    public const double PreviewNotchWidthDip = 60.0;
 
-    /// <summary>Normalized 0..1 horizontal center coordinate for the compact synthetic position preview.</summary>
-    public double PreviewOffsetX => HorizontalPosition switch
+    private bool? _rollbackStartupOsState;
+
+    public string HorizontalOffsetDisplay => HorizontalOffsetDip == 0 ? "0 DIP" : $"{HorizontalOffsetDip:+0;-0;0} DIP";
+
+    /// <summary>
+    /// Computes the horizontal preview coordinate using the shared <see cref="DisplaySelectionPolicy.CalculatePlacement"/>
+    /// formula mapped linearly onto the synthetic preview track width.
+    /// </summary>
+    public double PreviewOffsetX
     {
-        HorizontalNotchPosition.Left => Math.Clamp(16 + (HorizontalOffsetDip * 0.12), 8, 180),
-        HorizontalNotchPosition.Right => Math.Clamp(196 - 68 + (HorizontalOffsetDip * 0.12), 8, 180),
-        _ => Math.Clamp(102 + (HorizontalOffsetDip * 0.12), 8, 180),
-    };
+        get
+        {
+            var syntheticMonitor = new DisplayInfo("PREVIEW", IsPrimary: true, 1920, 1080, 1.0, 1.0, 0, 0);
+            const double hostWidth = 440.0;
+            var placement = DisplaySelectionPolicy.CalculatePlacement(
+                syntheticMonitor,
+                hostWidth,
+                hostHeightDip: 340.0,
+                HorizontalPosition,
+                HorizontalOffsetDip);
+            var usableHostRange = syntheticMonitor.DipWidth - hostWidth;
+            var ratio = usableHostRange > 0 ? Math.Clamp(placement.Left / usableHostRange, 0.0, 1.0) : 0.5;
+            return Math.Round(ratio * (PreviewTrackWidthDip - PreviewNotchWidthDip), 2);
+        }
+    }
 
     public bool HasPendingChanges
     {
@@ -239,6 +258,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             return;
         }
 
+        var priorOsEnabled = _startupService.GetState().State == StartupRegistrationState.Enabled;
         var result = _startupService.SetEnabled(value);
         StartupState = result.State;
         StartupStatusMessage = result.Message;
@@ -250,7 +270,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _applying = true;
             try
             {
-                LaunchAtStartup = !value;
+                LaunchAtStartup = _startupService.GetState().State == StartupRegistrationState.Enabled;
             }
             finally
             {
@@ -260,6 +280,8 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             return;
         }
 
+        // Remember prior OS state so Discard/rollback can restore Windows registration if persistence fails.
+        _rollbackStartupOsState ??= priorOsEnabled;
         QueueUpdate(
             b => b with { StartupOptInConfirmed = value },
             launchAtStartup: value);
@@ -430,6 +452,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public void DiscardPendingChanges()
     {
+        bool? osToRestore;
         lock (_stateSync)
         {
             var authoritative = _settingsService.Current;
@@ -439,6 +462,13 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _pendingLaunchAtStartup = authoritative.LaunchAtStartup;
             _hasPending = false;
             _changeSeq++;
+            osToRestore = _rollbackStartupOsState;
+            _rollbackStartupOsState = null;
+        }
+
+        if (osToRestore.HasValue)
+        {
+            _ = _startupService.SetEnabled(osToRestore.Value);
         }
 
         var snapshot = _settingsService.Current;
@@ -448,6 +478,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             {
                 SaveError = null;
                 ApplySnapshot(snapshot);
+                RefreshStartupState();
             }
         });
     }
@@ -526,6 +557,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                 if (_changeSeq == seq)
                 {
                     _hasPending = false;
+                    _rollbackStartupOsState = null;
                 }
 
                 anyRemaining = _hasPending;

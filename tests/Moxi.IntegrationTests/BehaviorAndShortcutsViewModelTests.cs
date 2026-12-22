@@ -1,15 +1,122 @@
 using System.IO;
+using Microsoft.Win32;
 using Moxi.App.ViewModels.Settings;
 using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
 using Moxi.Core.Platform;
 using Moxi.Core.Shortcuts;
+using Moxi.Platform.Windows.Shortcuts;
+using Moxi.Platform.Windows.Startup;
 using Xunit;
 
 namespace Moxi.IntegrationTests;
 
 public sealed class BehaviorAndShortcutsViewModelTests
 {
+    [Fact]
+    public void WindowsHotkeyService_UsesDocumentedIdRange_AndReusesReleasedIds()
+    {
+        var seenIds = new List<int>();
+        using var service = new WindowsHotkeyService(
+            registerFn: (_, id, _, _) =>
+            {
+                seenIds.Add(id);
+                return (true, 0);
+            },
+            unregisterFn: (_, _) => true);
+
+        service.AttachHandle(new IntPtr(0x1234), addHook: false);
+
+        for (var i = 0; i < 200; i++)
+        {
+            var vk = (uint)(0x41 + (i % 26));
+            var status = service.ApplyBinding(new ShortcutBinding(
+                ShortcutAction.ToggleExpand,
+                new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, vk)));
+            Assert.True(status.OperationSucceeded);
+            Assert.True(status.IsRegistered);
+        }
+
+        Assert.All(seenIds, id => Assert.InRange(id, 0x0000, 0xBFFF));
+        Assert.Equal(1, service.ActiveIdCount);
+        service.UnregisterAll();
+        Assert.Equal(0, service.ActiveIdCount);
+    }
+
+    [Fact]
+    public void WindowsHotkeyService_FailedReplacement_ReportsFailureWhilePreservingPreviousBinding()
+    {
+        var failNext = false;
+        var nextError = 1409;
+        using var service = new WindowsHotkeyService(
+            registerFn: (_, _, _, _) => failNext ? (false, nextError) : (true, 0),
+            unregisterFn: (_, _) => true);
+
+        service.AttachHandle(new IntPtr(0x1234), addHook: false);
+
+        var initial = ShortcutGesture.DefaultToggleExpand;
+        var ok = service.ApplyBinding(new ShortcutBinding(ShortcutAction.ToggleExpand, initial));
+        Assert.True(ok.OperationSucceeded);
+        Assert.True(ok.IsRegistered);
+        Assert.Equal(initial, ok.EffectiveGesture);
+
+        failNext = true;
+        var candidate = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4D);
+        var conflict = service.ApplyBinding(new ShortcutBinding(ShortcutAction.ToggleExpand, candidate));
+        Assert.False(conflict.OperationSucceeded);
+        Assert.True(conflict.IsRegistered);
+        Assert.Equal(initial, conflict.EffectiveGesture);
+        Assert.Equal(candidate, conflict.RequestedGesture);
+        Assert.Equal(1409, conflict.NativeErrorCode);
+        Assert.Contains("already registered", conflict.ErrorMessage);
+
+        nextError = 5;
+        var generic = service.ApplyBinding(new ShortcutBinding(ShortcutAction.ToggleExpand, candidate));
+        Assert.False(generic.OperationSucceeded);
+        Assert.Contains("error 5", generic.ErrorMessage);
+    }
+
+    [Fact]
+    public void WindowsStartupService_PreservesUnrelatedOrAmbiguousRegistryEntries()
+    {
+        var fakeReg = new InMemoryStartupRegistry
+        {
+            RunEntry = new StartupRegistryEntry("\"C:\\Apps\\OtherTool.exe\" --background", RegistryValueKind.String),
+        };
+        var service = new WindowsStartupService(
+            executablePathProvider: () => @"C:\Program Files\Moxi\Moxi.exe",
+            registryStore: fakeReg,
+            fileExists: _ => true);
+
+        Assert.Equal(StartupRegistrationState.OwnershipConflict, service.GetState().State);
+
+        var enable = service.SetEnabled(true);
+        Assert.False(enable.Succeeded);
+        Assert.Equal(StartupRegistrationState.OwnershipConflict, enable.State);
+        Assert.Equal("\"C:\\Apps\\OtherTool.exe\" --background", fakeReg.RunEntry?.Value);
+
+        var disable = service.SetEnabled(false);
+        Assert.False(disable.Succeeded);
+        Assert.Equal(StartupRegistrationState.OwnershipConflict, disable.State);
+        Assert.NotNull(fakeReg.RunEntry);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Program Files\dotnet\dotnet.exe")]
+    [InlineData(@"C:\build\testhost.exe")]
+    [InlineData(@"C:\src\moxi\bin\Debug\net10.0-windows\Moxi.exe")]
+    public void WindowsStartupService_RejectsUnsafeHostAndDebugPaths(string candidatePath)
+    {
+        var service = new WindowsStartupService(
+            executablePathProvider: () => candidatePath,
+            registryStore: new InMemoryStartupRegistry(),
+            fileExists: _ => true);
+
+        var res = service.SetEnabled(true);
+        Assert.False(res.Succeeded);
+        Assert.Equal(StartupRegistrationState.MissingExecutable, res.State);
+    }
+
     [Fact]
     public async Task BehaviorViewModel_StartupFailure_DoesNotClaimEnabled()
     {
@@ -26,6 +133,24 @@ public sealed class BehaviorAndShortcutsViewModelTests
         Assert.True(vm.HasStartupError);
         Assert.Contains("Blocked by policy", vm.StartupStatusMessage);
         Assert.False(service.Current.LaunchAtStartup);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_DiscardAfterFailedPersist_RestoresOriginalStartupOsState()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var startup = new FakeStartupService();
+        using var vm = new BehaviorSettingsViewModel(service, startup, new FakeWindowService(), a => a());
+
+        vm.LaunchAtStartup = true;
+        Assert.False(await vm.FlushPendingAsync());
+        Assert.True(startup.Enabled);
+
+        vm.DiscardPendingChanges();
+        Assert.False(startup.Enabled);
+        Assert.False(vm.LaunchAtStartup);
     }
 
     [Fact]
@@ -105,8 +230,17 @@ public sealed class BehaviorAndShortcutsViewModelTests
         var ok = await vm.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, candidate);
 
         Assert.False(ok);
-        // Rolled back to default binding.
         Assert.Equal(ShortcutGesture.DefaultToggleExpand, reg.LastApplied?.Gesture);
+    }
+
+    private sealed class InMemoryStartupRegistry : IStartupRegistryStore
+    {
+        public StartupRegistryEntry? RunEntry { get; set; }
+        public byte[]? ApprovedBytes { get; set; }
+        public StartupRegistryEntry? ReadRunValue(string name) => RunEntry;
+        public void WriteRunStringValue(string name, string commandLine) => RunEntry = new(commandLine, RegistryValueKind.String);
+        public void DeleteRunValue(string name) => RunEntry = null;
+        public byte[]? ReadStartupApprovedBytes(string name) => ApprovedBytes;
     }
 
     private sealed class FakeSettingsStore(MoxiSettings initial) : ISettingsStore
@@ -130,9 +264,22 @@ public sealed class BehaviorAndShortcutsViewModelTests
 
     private sealed class FakeStartupService : IStartupService
     {
-        public StartupRegistrationResult NextSetResult { get; set; } = new(true, StartupRegistrationState.Enabled, "Enabled.");
-        public StartupRegistrationResult GetState() => new(true, StartupRegistrationState.Disabled, "Off.");
-        public StartupRegistrationResult SetEnabled(bool enabled) => enabled ? NextSetResult : new(true, StartupRegistrationState.Disabled, "Off.");
+        public bool Enabled { get; private set; }
+        public StartupRegistrationResult? NextSetResult { get; set; }
+
+        public StartupRegistrationResult GetState() =>
+            new(true, Enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, Enabled ? "Enabled." : "Off.");
+
+        public StartupRegistrationResult SetEnabled(bool enabled)
+        {
+            if (NextSetResult is { } overrideResult)
+            {
+                return overrideResult;
+            }
+
+            Enabled = enabled;
+            return GetState();
+        }
     }
 
     private sealed class FakeWindowService : IPlatformWindowService
@@ -155,11 +302,25 @@ public sealed class BehaviorAndShortcutsViewModelTests
         {
             if (RejectNext)
             {
-                return new ShortcutRegistrationStatus(binding.Action, false, "Already in use.");
+                return new ShortcutRegistrationStatus(
+                    binding.Action,
+                    OperationSucceeded: false,
+                    IsRegistered: true,
+                    EffectiveGesture: ShortcutGesture.DefaultToggleExpand,
+                    RequestedGesture: binding.Gesture,
+                    NativeErrorCode: 1409,
+                    ErrorMessage: "Already in use.");
             }
 
             LastApplied = binding;
-            return new ShortcutRegistrationStatus(binding.Action, binding.IsAssigned, null);
+            return new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: true,
+                IsRegistered: binding.IsAssigned,
+                EffectiveGesture: binding.IsAssigned ? binding.Gesture : null,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: 0,
+                ErrorMessage: null);
         }
 
         public IReadOnlyList<ShortcutRegistrationStatus> ApplyAll(ShortcutSettings settings) =>

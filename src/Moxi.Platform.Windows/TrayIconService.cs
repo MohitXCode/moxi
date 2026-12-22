@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace Moxi.Platform.Windows;
 
@@ -28,62 +29,71 @@ public sealed class TrayIconService : IDisposable
 
     public event EventHandler? ExitRequested;
 
-    public void Initialize(bool isVisible, bool isPinned, bool hoverToExpand)
+    public bool Initialize(bool isVisible, bool isPinned, bool hoverToExpand)
     {
         if (_notifyIcon is not null)
         {
             UpdateState(isVisible, isPinned, hoverToExpand);
-            return;
+            return _notifyIcon.Visible;
         }
 
-        _trayIcon = CreateMonochromeNotchIcon(out _iconHandle);
-
-        _menu = new ContextMenuStrip();
-        _toggleVisibilityItem = new ToolStripMenuItem();
-        _toggleVisibilityItem.Click += (_, _) => ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
-
-        _togglePinItem = new ToolStripMenuItem();
-        _togglePinItem.Click += (_, _) => TogglePinRequested?.Invoke(this, EventArgs.Empty);
-
-        _toggleHoverItem = new ToolStripMenuItem();
-        _toggleHoverItem.Click += (_, _) => ToggleHoverRequested?.Invoke(this, EventArgs.Empty);
-
-        var settingsItem = new ToolStripMenuItem("Settings…");
-        settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
-
-        var aboutItem = new ToolStripMenuItem("About Moxi");
-        aboutItem.Click += (_, _) => AboutRequested?.Invoke(this, EventArgs.Empty);
-
-        var exitItem = new ToolStripMenuItem("Exit Moxi");
-        exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
-
-        _menu.Items.AddRange(
-        [
-            _toggleVisibilityItem,
-            _togglePinItem,
-            _toggleHoverItem,
-            new ToolStripSeparator(),
-            settingsItem,
-            aboutItem,
-            exitItem,
-        ]);
-
-        _notifyIcon = new NotifyIcon
+        try
         {
-            Text = "Moxi",
-            Icon = _trayIcon,
-            ContextMenuStrip = _menu,
-            Visible = true,
-        };
-        _notifyIcon.MouseClick += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
+            _trayIcon = CreateMonochromeNotchIcon(out _iconHandle);
+
+            _menu = new ContextMenuStrip();
+            _toggleVisibilityItem = new ToolStripMenuItem();
+            _toggleVisibilityItem.Click += (_, _) => ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
+
+            _togglePinItem = new ToolStripMenuItem();
+            _togglePinItem.Click += (_, _) => TogglePinRequested?.Invoke(this, EventArgs.Empty);
+
+            _toggleHoverItem = new ToolStripMenuItem();
+            _toggleHoverItem.Click += (_, _) => ToggleHoverRequested?.Invoke(this, EventArgs.Empty);
+
+            var settingsItem = new ToolStripMenuItem("Settings…");
+            settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+
+            var aboutItem = new ToolStripMenuItem("About Moxi");
+            aboutItem.Click += (_, _) => AboutRequested?.Invoke(this, EventArgs.Empty);
+
+            var exitItem = new ToolStripMenuItem("Exit Moxi");
+            exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+
+            _menu.Items.AddRange(
+            [
+                _toggleVisibilityItem,
+                _togglePinItem,
+                _toggleHoverItem,
+                new ToolStripSeparator(),
+                settingsItem,
+                aboutItem,
+                exitItem,
+            ]);
+
+            _notifyIcon = new NotifyIcon
             {
-                ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
-            }
-        };
+                Text = "Moxi",
+                Icon = _trayIcon,
+                ContextMenuStrip = _menu,
+                Visible = true,
+            };
+            _notifyIcon.MouseClick += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
+                }
+            };
 
-        UpdateState(isVisible, isPinned, hoverToExpand);
+            UpdateState(isVisible, isPinned, hoverToExpand);
+            return _notifyIcon.Visible;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
+        {
+            Dispose();
+            return false;
+        }
     }
 
     public void UpdateState(bool isVisible, bool isPinned, bool hoverToExpand)

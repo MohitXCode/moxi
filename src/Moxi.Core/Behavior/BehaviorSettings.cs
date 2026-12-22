@@ -76,6 +76,7 @@ public enum StartupRegistrationState
     DisabledByUser,
     Stale,
     MissingExecutable,
+    OwnershipConflict,
     Unavailable,
 }
 
@@ -107,7 +108,7 @@ public interface IFullscreenService : IDisposable
 
     bool IsFullscreenActive { get; }
 
-    void Start(string? targetMonitorDeviceName, nint ownWindowHandle);
+    bool Start(string? targetMonitorDeviceName, nint ownWindowHandle);
 
     void UpdateTargetMonitor(string? targetMonitorDeviceName);
 

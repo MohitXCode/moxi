@@ -150,6 +150,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedSectionChanged(SettingsSectionId value)
     {
+        Shortcuts.CancelRecording();
         OnPropertyChanged(nameof(IsGeneralSelected));
         OnPropertyChanged(nameof(IsAppearanceSelected));
         OnPropertyChanged(nameof(IsWidgetsSelected));

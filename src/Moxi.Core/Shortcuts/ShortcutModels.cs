@@ -333,10 +333,15 @@ public static class ShortcutValidator
 
 /// <summary>
 /// Runtime registration status for a single shortcut action.
+/// Separates requested operation success from whether a previous binding remains active.
 /// </summary>
 public sealed record ShortcutRegistrationStatus(
     ShortcutAction Action,
+    bool OperationSucceeded,
     bool IsRegistered,
+    ShortcutGesture? EffectiveGesture = null,
+    ShortcutGesture? RequestedGesture = null,
+    int NativeErrorCode = 0,
     string? ErrorMessage = null);
 
 /// <summary>
