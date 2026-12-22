@@ -113,4 +113,66 @@ public sealed class NotchNavigationCoordinatorTests
         Assert.Equal(WidgetLayoutSettings.HomeWidgetId, NotchNavigationCoordinator.RevalidateRestoredWidget(hiddenCalendar, WidgetLayoutSettings.CalendarWidgetId));
         Assert.Equal(WidgetLayoutSettings.NotesWidgetId, NotchNavigationCoordinator.RevalidateRestoredWidget(hiddenCalendar, WidgetLayoutSettings.NotesWidgetId));
     }
+
+    [Theory]
+    // Same-group Primary [Home(0), Media(1), Notes(2), Timer(3)]
+    [InlineData(1, 2, true, true, true, false, 4, 2)]   // Drag Media(1) after Notes(2) -> index 2 (Home, Notes, Media, Timer)
+    [InlineData(1, 2, false, true, true, false, 4, 1)]  // Drag Media(1) before Notes(2) -> index 1 (no-op)
+    [InlineData(1, 3, true, true, true, false, 4, 3)]   // Drag Media(1) after Timer(3) -> index 3 (Home, Notes, Timer, Media)
+    [InlineData(1, 3, false, true, true, false, 4, 2)]  // Drag Media(1) before Timer(3) -> index 2 (Home, Notes, Media, Timer)
+    [InlineData(3, 1, false, true, true, false, 4, 1)]  // Drag Timer(3) before Media(1) -> index 1 (Home, Timer, Media, Notes)
+    [InlineData(3, 1, true, true, true, false, 4, 2)]   // Drag Timer(3) after Media(1) -> index 2 (Home, Media, Timer, Notes)
+    [InlineData(2, 0, false, true, true, false, 4, 1)]  // Cannot drop before Home -> clamped to index 1
+    // Cross-group into More [Clipboard(0), Shelf(1), Calendar(2), Monitor(3)]
+    [InlineData(-1, 0, false, false, false, false, 4, 0)] // Before first row in More
+    [InlineData(-1, 3, true, false, false, false, 4, 4)]  // After last row in More
+    [InlineData(-1, 1, true, false, false, false, 4, 2)]  // After Shelf in More
+    public void ResolveDropInsertionIndex_HandlesSameGroupAndCrossGroupAccurately(
+        int sourceIndex,
+        int targetIndex,
+        bool insertAfter,
+        bool sameGroup,
+        bool targetIsPrimary,
+        bool sourceIsHome,
+        int targetGroupCount,
+        int expected)
+    {
+        var actual = WidgetNavigationPolicy.ResolveDropInsertionIndex(
+            sourceIndex,
+            targetIndex,
+            insertAfter,
+            sameGroup,
+            targetIsPrimary,
+            sourceIsHome,
+            targetGroupCount);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void ResolveDropInsertionIndex_ThenTryMove_ProducesExactExpectedOrder()
+    {
+        // Exact repro from PR review:
+        // Original: Home(0), Media(1), Notes(2), Timer(3)
+        // Drag Media immediately below Notes -> Home, Notes, Media, Timer
+        var layout = new WidgetLayoutSettings();
+        var idx = WidgetNavigationPolicy.ResolveDropInsertionIndex(
+            sourceIndex: 1,
+            targetIndex: 2,
+            insertAfter: true,
+            sameGroup: true,
+            targetIsPrimary: true,
+            sourceIsHome: false,
+            targetGroupCount: 4);
+
+        var (outcome, updated) = WidgetNavigationPolicy.TryMoveToPlacement(
+            layout, WidgetLayoutSettings.MediaWidgetId, WidgetPlacement.Primary, idx);
+
+        Assert.Equal(WidgetNavigationPolicy.MoveOutcome.Applied, outcome);
+        var primary = WidgetLayoutValidator.GetGroup(updated, WidgetPlacement.Primary);
+        Assert.Equal(WidgetLayoutSettings.HomeWidgetId, primary[0].WidgetId);
+        Assert.Equal(WidgetLayoutSettings.NotesWidgetId, primary[1].WidgetId);
+        Assert.Equal(WidgetLayoutSettings.MediaWidgetId, primary[2].WidgetId);
+        Assert.Equal(WidgetLayoutSettings.TimerWidgetId, primary[3].WidgetId);
+    }
 }

@@ -641,12 +641,17 @@ public partial class MainWindow : Window
 
         await Dispatcher.InvokeAsync(() =>
         {
-            if (revision != _hideFallbackRevision || _viewModel.ActiveTab != NotchTab.Notes)
+            if (_isExiting || revision != _hideFallbackRevision || _viewModel.ActiveTab != NotchTab.Notes)
             {
                 return;
             }
 
-            // Re-check placement in case Quick Notes was restored while saving.
+            // Re-check placement and draft state in case Quick Notes was restored or edited while saving.
+            if (_viewModel.Notes.HasUnsavedChanges)
+            {
+                return;
+            }
+
             var placement = WidgetLayoutValidator.GetPlacement(_viewModel.CurrentSettings.Widgets, WidgetLayoutSettings.NotesWidgetId);
             if (placement == WidgetPlacement.Hidden)
             {
@@ -817,6 +822,7 @@ public partial class MainWindow : Window
     {
         if (isManualSelection)
         {
+            _hideFallbackRevision++;
             _navCoordinator.RecordManualSelection();
         }
 

@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
+    private System.Windows.Controls.Border? _activeInsertionLine;
 
     public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback, ThemeService? themeService = null)
     {
@@ -196,10 +197,36 @@ public partial class SettingsWindow : Window
             }
             finally
             {
+                ClearInsertionIndicator();
                 _activeInternalDragWidgetId = null;
             }
         }
     }
+
+    private void ClearInsertionIndicator()
+    {
+        if (_activeInsertionLine is not null)
+        {
+            _activeInsertionLine.Visibility = Visibility.Collapsed;
+            _activeInsertionLine = null;
+        }
+    }
+
+    private void ShowInsertionIndicator(FrameworkElement row, bool insertAfter)
+    {
+        var line = row.FindName(insertAfter ? "InsertAfterLine" : "InsertBeforeLine") as System.Windows.Controls.Border;
+        if (!ReferenceEquals(_activeInsertionLine, line))
+        {
+            ClearInsertionIndicator();
+            if (line is not null)
+            {
+                line.Visibility = Visibility.Visible;
+                _activeInsertionLine = line;
+            }
+        }
+    }
+
+    private void OnWidgetRowDragLeave(object sender, DragEventArgs e) => ClearInsertionIndicator();
 
     private bool IsValidInternalWidgetDrag(DragEventArgs e) =>
         _viewModel.Widgets.CanEdit
@@ -224,13 +251,37 @@ public partial class SettingsWindow : Window
 
     private void OnWidgetRowDragOver(object sender, DragEventArgs e)
     {
-        if (IsValidInternalWidgetDrag(e))
+        if (IsValidInternalWidgetDrag(e)
+            && sender is FrameworkElement row
+            && row.DataContext is WidgetLayoutItemViewModel target)
         {
+            var sourceId = _activeInternalDragWidgetId!;
+            var sourceIsPrimary = _viewModel.Widgets.PrimaryItems.Any(i => string.Equals(i.WidgetId, sourceId, StringComparison.OrdinalIgnoreCase));
+            var targetIsPrimary = target.Placement == Moxi.Core.Widgets.WidgetPlacement.Primary;
+            if (targetIsPrimary && !sourceIsPrimary && _viewModel.Widgets.IsPrimaryFull)
+            {
+                ClearInsertionIndicator();
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
+            if (string.Equals(sourceId, target.WidgetId, StringComparison.OrdinalIgnoreCase) || target.IsHome)
+            {
+                ClearInsertionIndicator();
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
             AutoScrollDuringWidgetDrag(e);
+            var insertAfter = e.GetPosition(row).Y > row.ActualHeight / 2.0;
+            ShowInsertionIndicator(row, insertAfter);
             e.Effects = DragDropEffects.Move;
         }
         else
         {
+            ClearInsertionIndicator();
             e.Effects = DragDropEffects.None;
         }
 
@@ -239,6 +290,7 @@ public partial class SettingsWindow : Window
 
     private void OnWidgetRowDrop(object sender, DragEventArgs e)
     {
+        ClearInsertionIndicator();
         if (!IsValidInternalWidgetDrag(e)
             || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
             || sender is not FrameworkElement row
@@ -259,23 +311,42 @@ public partial class SettingsWindow : Window
         var targetGroup = target.Placement == Moxi.Core.Widgets.WidgetPlacement.Primary
             ? _viewModel.Widgets.PrimaryItems
             : _viewModel.Widgets.MoreItems;
+        var sourceIndex = -1;
         var targetIndex = -1;
         for (var i = 0; i < targetGroup.Count; i++)
         {
+            if (string.Equals(targetGroup[i].WidgetId, sourceId, StringComparison.OrdinalIgnoreCase))
+            {
+                sourceIndex = i;
+            }
+
             if (string.Equals(targetGroup[i].WidgetId, target.WidgetId, StringComparison.OrdinalIgnoreCase))
             {
                 targetIndex = i;
-                break;
             }
         }
 
-        var dropPos = e.GetPosition(row);
-        if (targetIndex >= 0 && dropPos.Y > row.ActualHeight / 2.0)
+        var sameGroup = sourceIndex >= 0;
+        var insertAfter = e.GetPosition(row).Y > row.ActualHeight / 2.0;
+        var resolvedIndex = targetIndex >= 0
+            ? Moxi.Core.Widgets.WidgetNavigationPolicy.ResolveDropInsertionIndex(
+                sourceIndex,
+                targetIndex,
+                insertAfter,
+                sameGroup,
+                targetIsPrimary: target.Placement == Moxi.Core.Widgets.WidgetPlacement.Primary,
+                sourceIsHome: false,
+                targetGroupCount: targetGroup.Count)
+            : (int?)null;
+
+        if (sameGroup && resolvedIndex == sourceIndex)
         {
-            targetIndex++;
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
         }
 
-        var moved = _viewModel.Widgets.TryReorderOrMove(sourceId, target.Placement, targetIndex >= 0 ? targetIndex : null);
+        var moved = _viewModel.Widgets.TryReorderOrMove(sourceId, target.Placement, resolvedIndex);
         e.Effects = moved ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }

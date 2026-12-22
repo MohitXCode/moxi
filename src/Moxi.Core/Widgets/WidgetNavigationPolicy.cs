@@ -158,6 +158,30 @@ public static class WidgetNavigationPolicy
         return (MoveOutcome.Applied, WidgetLayoutValidator.Normalize(normalized with { Entries = rebuilt }));
     }
 
+    /// <summary>
+    /// Converts a pointer drop position (hovered row index + before/after midpoint intent)
+    /// into the final post-removal insertion index expected by <see cref="TryMoveToPlacement"/>.
+    /// </summary>
+    public static int ResolveDropInsertionIndex(
+        int sourceIndex,
+        int targetIndex,
+        bool insertAfter,
+        bool sameGroup,
+        bool targetIsPrimary,
+        bool sourceIsHome,
+        int targetGroupCount)
+    {
+        var raw = insertAfter ? targetIndex + 1 : targetIndex;
+        if (sameGroup && sourceIndex >= 0 && sourceIndex < raw)
+        {
+            raw--;
+        }
+
+        var minIndex = (targetIsPrimary && !sourceIsHome) ? 1 : 0;
+        var maxIndex = sameGroup ? Math.Max(minIndex, targetGroupCount - 1) : Math.Max(minIndex, targetGroupCount);
+        return Math.Clamp(raw, minIndex, maxIndex);
+    }
+
     public static (MoveOutcome Outcome, WidgetLayoutSettings Updated) TryShiftWithinGroup(
         WidgetLayoutSettings layout,
         string widgetId,

@@ -689,16 +689,19 @@
             <ItemsControl ItemsSource="{Binding PrimaryItems}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Grid Margin="12,10"
-                        AllowDrop="True"
-                        DragOver="OnWidgetRowDragOver"
-                        Drop="OnWidgetRowDrop">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                    <Grid Margin="12,10"
+                          AllowDrop="True"
+                          DragOver="OnWidgetRowDragOver"
+                          DragLeave="OnWidgetRowDragLeave"
+                          Drop="OnWidgetRowDrop">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <Border x:Name="InsertBeforeLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Top" Margin="0,-6,0,0" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                      <Border x:Name="InsertAfterLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-6" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
                     <Border Grid.Column="0"
                             Width="18"
                             Height="24"
@@ -764,16 +767,19 @@
             <ItemsControl ItemsSource="{Binding MoreItems}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Grid Margin="12,10"
-                        AllowDrop="True"
-                        DragOver="OnWidgetRowDragOver"
-                        Drop="OnWidgetRowDrop">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                    <Grid Margin="12,10"
+                          AllowDrop="True"
+                          DragOver="OnWidgetRowDragOver"
+                          DragLeave="OnWidgetRowDragLeave"
+                          Drop="OnWidgetRowDrop">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <Border x:Name="InsertBeforeLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Top" Margin="0,-6,0,0" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
+                      <Border x:Name="InsertAfterLine" Grid.ColumnSpan="4" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-6" CornerRadius="1" Background="{DynamicResource SettingsAccentBrush}" IsHitTestVisible="False" Visibility="Collapsed" />
                     <Border Grid.Column="0"
                             Width="18"
                             Height="24"
