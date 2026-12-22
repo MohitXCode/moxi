@@ -201,6 +201,7 @@ public partial class SettingsWindow : Window
 
                         if (rbChoice == MessageBoxResult.No)
                         {
+                            _viewModel.AcknowledgeRollbackFailure();
                             break;
                         }
 

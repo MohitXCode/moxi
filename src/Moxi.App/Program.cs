@@ -99,7 +99,21 @@ public static class Program
                 // so app.Run() pumps immediately without blocking or deadlocking on async I/O.
                 _ = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
                 _ = mainWindow.Dispatcher.InvokeAsync(
-                    () => _ = mainWindow.EnsureInitializedAsync(),
+                    async () =>
+                    {
+                        try
+                        {
+                            await mainWindow.EnsureInitializedAsync();
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            System.Diagnostics.Trace.TraceError($"Hidden startup initialization failed: {ex.GetType().Name}");
+                            if (!mainWindow.IsVisible)
+                            {
+                                mainWindow.Show();
+                            }
+                        }
+                    },
                     System.Windows.Threading.DispatcherPriority.Normal);
             }
             else

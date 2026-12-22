@@ -280,6 +280,46 @@ public sealed class BehaviorAndShortcutsViewModelTests
     }
 
     [Fact]
+    public async Task RollbackFailure_FollowedByCancel_CannotBypassSubsequentFlushOrClose()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var startup = new FakeStartupService();
+        var reg = new FakeShortcutService();
+        using var vm = new SettingsViewModel(
+            service,
+            uiDispatch: a => a(),
+            startupService: startup,
+            windowService: new FakeWindowService(),
+            shortcutRegistrationService: reg);
+
+        // 1. Settings save fails for both startup and shortcut.
+        vm.Behavior!.LaunchAtStartup = true;
+        Assert.False(await vm.Behavior.FlushPendingAsync());
+        var candidate = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4D);
+        Assert.False(await vm.Shortcuts.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, candidate));
+
+        // 2-3. User chooses Discard, and Windows restoration fails for both.
+        startup.NextSetResult = new(false, StartupRegistrationState.Unavailable, "Registry locked.");
+        reg.RejectAction = ShortcutAction.ToggleExpand;
+        var discard = vm.DiscardPendingChanges();
+        Assert.False(discard.Succeeded);
+
+        // 4-5. User chooses Cancel and later tries to close Settings / exit Moxi again:
+        // HasPendingChanges must remain true and FlushPendingAsync must NOT return true!
+        Assert.True(vm.HasPendingChanges);
+        Assert.False(await vm.FlushPendingAsync());
+        Assert.True(vm.HasPendingChanges);
+
+        // Once Windows restoration succeeds on retry, FlushPendingAsync returns true and clears unresolved state.
+        startup.NextSetResult = null;
+        reg.RejectAction = null;
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasPendingChanges);
+    }
+
+    [Fact]
     public async Task SettingsViewModel_DiscardPendingChanges_ReturnsFailureAndRecoversOnRetry()
     {
         var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };

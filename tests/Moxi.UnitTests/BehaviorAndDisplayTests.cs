@@ -99,6 +99,30 @@ public sealed class BehaviorAndDisplayTests
     }
 
     [Fact]
+    public async Task SettingsService_EnsureLoadedAsync_LoadsFromStoreOnce()
+    {
+        var store = new CountingSettingsStore();
+        using var service = new MoxiSettingsService(store);
+
+        _ = await service.EnsureLoadedAsync();
+        _ = await service.EnsureLoadedAsync();
+
+        Assert.Equal(1, store.LoadCount);
+    }
+
+    private sealed class CountingSettingsStore : ISettingsStore
+    {
+        public int LoadCount { get; private set; }
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default)
+        {
+            LoadCount++;
+            return Task.FromResult(new MoxiSettings());
+        }
+
+        public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    [Fact]
     public void SchemaV3Migration_PreservesLegacyLaunchAtStartupWithoutAutoConfirming()
     {
         const string legacyV3 = """

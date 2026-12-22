@@ -154,6 +154,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     public const double PreviewNotchWidthDip = 60.0;
 
     private bool? _rollbackStartupOsState;
+    private bool _hasUnresolvedRollback;
 
     public string HorizontalOffsetDisplay => HorizontalOffsetDip == 0 ? "0 DIP" : $"{HorizontalOffsetDip:+0;-0;0} DIP";
 
@@ -185,7 +186,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         {
             lock (_stateSync)
             {
-                return _hasPending || !_activeWrites.IsCompleted;
+                return _hasPending || _hasUnresolvedRollback || !_activeWrites.IsCompleted;
             }
         }
     }
@@ -282,6 +283,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
         // Remember prior OS state so Discard/rollback can restore Windows registration if persistence fails.
         _rollbackStartupOsState ??= priorOsEnabled;
+        _hasUnresolvedRollback = false;
         QueueUpdate(
             b => b with { StartupOptInConfirmed = value },
             launchAtStartup: value);
@@ -433,12 +435,26 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             // Retained pending state retries below.
         }
 
+        bool shouldReconcileRollback;
         lock (_stateSync)
         {
             if (!_hasPending)
             {
-                return true;
+                shouldReconcileRollback = _hasUnresolvedRollback;
+                if (!shouldReconcileRollback)
+                {
+                    return true;
+                }
             }
+            else
+            {
+                shouldReconcileRollback = false;
+            }
+        }
+
+        if (shouldReconcileRollback)
+        {
+            return DiscardPendingChanges().Succeeded;
         }
 
         if (_settingsService.IsReadOnly)
@@ -478,11 +494,26 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             rollbackResult = _startupService.SetEnabled(osToRestore.Value);
             if (!rollbackResult.Succeeded)
             {
-                // Preserve rollback intent so retry/UI reflects the failure honestly.
+                // Preserve rollback intent and unresolved flag so subsequent close/exit cannot bypass it.
                 lock (_stateSync)
                 {
                     _rollbackStartupOsState = osToRestore.Value;
+                    _hasUnresolvedRollback = true;
                 }
+            }
+            else
+            {
+                lock (_stateSync)
+                {
+                    _hasUnresolvedRollback = false;
+                }
+            }
+        }
+        else
+        {
+            lock (_stateSync)
+            {
+                _hasUnresolvedRollback = false;
             }
         }
 
@@ -507,6 +538,15 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         return rollbackResult is { Succeeded: false }
             ? SettingsReconciliationResult.Fail($"Startup registration: {rollbackResult.Message}")
             : SettingsReconciliationResult.Ok;
+    }
+
+    public void AcknowledgeRollbackFailure()
+    {
+        lock (_stateSync)
+        {
+            _hasUnresolvedRollback = false;
+            _rollbackStartupOsState = null;
+        }
     }
 
     private void QueueUpdate(

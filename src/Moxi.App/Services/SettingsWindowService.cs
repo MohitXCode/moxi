@@ -88,6 +88,8 @@ public sealed class SettingsWindowService : IDisposable
     public SettingsReconciliationResult DiscardPendingChanges() =>
         _currentWindow is { } window ? window.ViewModel.DiscardPendingChanges() : SettingsReconciliationResult.Ok;
 
+    public void AcknowledgeRollbackFailure() => _currentWindow?.ViewModel.AcknowledgeRollbackFailure();
+
     public void CloseIfOpen()
     {
         if (_currentWindow is { } window)

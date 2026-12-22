@@ -1701,6 +1701,7 @@ public partial class MainWindow : Window
 
                             if (rbChoice == ShutdownFailureChoice.Discard)
                             {
+                                _settingsWindowService.AcknowledgeRollbackFailure();
                                 return ShutdownFailureChoice.Discard;
                             }
 

@@ -44,6 +44,17 @@ public sealed class MoxiSettingsService : IDisposable
 
     public bool IsReadOnly => LoadState.IsReadOnly;
 
+    public bool IsLoaded => Volatile.Read(ref _loaded);
+
+    /// <summary>
+    /// Returns the already-loaded settings snapshot if available, avoiding duplicate disk reads at startup.
+    /// </summary>
+    public Task<MoxiSettings> EnsureLoadedAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return IsLoaded ? Task.FromResult(Current) : LoadAsync(cancellationToken);
+    }
+
     public async Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -151,7 +151,7 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public async Task LoadSettingsAsync(CancellationToken cancellationToken = default)
     {
-        var loaded = await _settingsService.LoadAsync(cancellationToken);
+        var loaded = await _settingsService.EnsureLoadedAsync(cancellationToken);
         HoverToExpand = loaded.HoverToExpand;
         Calendar.ApplySettings(loaded);
         OnPropertyChanged(nameof(HoverDelayMs));

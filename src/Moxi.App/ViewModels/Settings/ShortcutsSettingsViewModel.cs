@@ -84,6 +84,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     private ShortcutSettings _currentSettings;
     private ShortcutSettings _pendingSettings;
     private bool _hasPending;
+    private bool _hasUnresolvedRollback;
     private long _changeSeq;
     private Task _activeWrites = Task.CompletedTask;
     private bool _disposed;
@@ -147,7 +148,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             lock (_stateSync)
             {
-                return _hasPending || !_activeWrites.IsCompleted;
+                return _hasPending || _hasUnresolvedRollback || !_activeWrites.IsCompleted;
             }
         }
     }
@@ -486,7 +487,13 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             if (!_hasPending)
             {
-                return true;
+                if (!_hasUnresolvedRollback)
+                {
+                    return true;
+                }
+
+                // Reconcile unresolved shortcut rollback before allowing closure/shutdown.
+                return DiscardPendingChanges().Succeeded;
             }
 
             toRetry = _pendingSettings;
@@ -559,16 +566,31 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
                     if (failedActions.Count > 0)
                     {
+                        lock (_stateSync)
+                        {
+                            _hasUnresolvedRollback = true;
+                        }
+
                         failedSummary = $"Keyboard shortcuts: {string.Join("; ", failedActions)}";
                         SaveError = "Some previous shortcuts could not be restored with Windows.";
                     }
                     else
                     {
+                        lock (_stateSync)
+                        {
+                            _hasUnresolvedRollback = false;
+                        }
+
                         SaveError = null;
                     }
                 }
                 else
                 {
+                    lock (_stateSync)
+                    {
+                        _hasUnresolvedRollback = false;
+                    }
+
                     SaveError = null;
                     foreach (var item in Items)
                     {
@@ -582,6 +604,14 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         return failedSummary is not null
             ? SettingsReconciliationResult.Fail(failedSummary)
             : SettingsReconciliationResult.Ok;
+    }
+
+    public void AcknowledgeRollbackFailure()
+    {
+        lock (_stateSync)
+        {
+            _hasUnresolvedRollback = false;
+        }
     }
 
     public void SyncRegistrationStatuses()
@@ -635,6 +665,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             lock (_stateSync)
             {
                 _currentSettings = snapshot;
+                _hasUnresolvedRollback = false;
                 if (_changeSeq == seq)
                 {
                     _hasPending = false;

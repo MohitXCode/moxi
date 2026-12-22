@@ -230,6 +230,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             : SettingsReconciliationResult.Fail(string.Join("\n", errors));
     }
 
+    public void AcknowledgeRollbackFailure()
+    {
+        Behavior?.AcknowledgeRollbackFailure();
+        Shortcuts.AcknowledgeRollbackFailure();
+    }
+
     public void Dispose()
     {
         General.Dispose();
