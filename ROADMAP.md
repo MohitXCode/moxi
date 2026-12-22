@@ -66,7 +66,13 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
   - Repeated theme switching
   - Repeated geometry adjustments
   - Post-Settings idle
-  - Widgets Settings open, repeated widget switching/reordering/visibility changes
+  - Phase 11 performance follow-ups (observed during 60s Phase 10C Release benchmarks; not classified as confirmed leaks without longer-duration profiling):
+    - Sustained actual notch widget switching
+    - Private memory growth during the 60s real notch widget switching run (`75.47 MB` → `132.33 MB`)
+    - Managed allocations during rapid real notch widget switching (`~93.56 MB`)
+    - Managed allocations during repeated widget reordering (`~145.57 MB`)
+    - Managed allocations during repeated visibility changes (`~143.39 MB`)
+    - Longer-duration resource stabilization testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
