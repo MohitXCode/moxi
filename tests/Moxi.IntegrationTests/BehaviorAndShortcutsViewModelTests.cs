@@ -280,6 +280,45 @@ public sealed class BehaviorAndShortcutsViewModelTests
     }
 
     [Fact]
+    public async Task ShortcutsViewModel_DiscardPendingChanges_PreservesErrorWhenRollbackFails()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var reg = new FakeShortcutService();
+        using var vm = new ShortcutsSettingsViewModel(service, reg, a => a());
+
+        var candidate = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4D);
+        Assert.False(await vm.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, candidate));
+
+        // Now simulate Windows rejecting the rollback during Discard.
+        reg.RejectAction = ShortcutAction.ToggleExpand;
+        vm.DiscardPendingChanges();
+
+        Assert.True(vm.HasSaveError);
+        Assert.True(vm.Items[0].HasError);
+        Assert.Contains("could not be restored", vm.SaveError);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_DiscardPendingChanges_ClearsErrorWhenRollbackSucceeds()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var reg = new FakeShortcutService();
+        using var vm = new ShortcutsSettingsViewModel(service, reg, a => a());
+
+        var candidate = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4D);
+        Assert.False(await vm.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, candidate));
+
+        vm.DiscardPendingChanges();
+
+        Assert.False(vm.HasSaveError);
+        Assert.False(vm.Items[0].HasError);
+    }
+
+    [Fact]
     public async Task BehaviorViewModel_RollbackFailureOnDiscard_ReportsErrorHonestly()
     {
         var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };

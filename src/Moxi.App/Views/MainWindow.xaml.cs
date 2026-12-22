@@ -56,6 +56,7 @@ public partial class MainWindow : Window
     private string? _lastMonitorDeviceName;
     private bool _fullscreenMonitoringEnabled;
     private string? _lastPositionSignature;
+    private Task? _initializationTask;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -177,6 +178,20 @@ public partial class MainWindow : Window
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        await EnsureInitializedAsync();
+    }
+
+    /// <summary>
+    /// Idempotent startup initialization safe to invoke both from <c>Loaded</c> and directly
+    /// during zero-flash hidden startup (after <c>EnsureHandle</c>, without calling <c>Show</c>).
+    /// </summary>
+    public Task EnsureInitializedAsync()
+    {
+        return _initializationTask ??= InitializeCoreAsync();
+    }
+
+    private async Task InitializeCoreAsync()
     {
         await _viewModel.LoadSettingsAsync();
         _themeService.StartListening();
@@ -1662,9 +1677,18 @@ public partial class MainWindow : Window
                     "Unsaved Focus Timer"),
                 cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown(),
                 flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
-                promptSettingsFailure: () => PromptShutdownChoice(
-                    "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
-                    "Unsaved Settings"),
+                promptSettingsFailure: () =>
+                {
+                    var choice = PromptShutdownChoice(
+                        "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
+                        "Unsaved Settings");
+                    if (choice == ShutdownFailureChoice.Discard)
+                    {
+                        _settingsWindowService.DiscardPendingChanges();
+                    }
+
+                    return choice;
+                },
                 hasUnsavedSettings: () => _settingsWindowService.HasPendingChanges);
 
             if (!canExit)

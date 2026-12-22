@@ -533,13 +533,39 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             if (!_disposed)
             {
-                _registrationService?.ApplyAll(authoritative);
-                SaveError = null;
                 ApplySnapshot(authoritative);
-                foreach (var item in Items)
+                var statuses = _registrationService?.ApplyAll(authoritative);
+                if (statuses is not null)
                 {
-                    item.ErrorMessage = null;
-                    item.IsUnavailable = false;
+                    var anyFailed = false;
+                    foreach (var status in statuses)
+                    {
+                        var item = GetItem(status.Action);
+                        if (status.OperationSucceeded)
+                        {
+                            item.ErrorMessage = null;
+                            item.IsUnavailable = false;
+                        }
+                        else
+                        {
+                            anyFailed = true;
+                            item.ErrorMessage = status.ErrorMessage ?? "Could not restore previous shortcut.";
+                            item.IsUnavailable = !status.IsRegistered;
+                        }
+                    }
+
+                    SaveError = anyFailed
+                        ? "Some previous shortcuts could not be restored with Windows."
+                        : null;
+                }
+                else
+                {
+                    SaveError = null;
+                    foreach (var item in Items)
+                    {
+                        item.ErrorMessage = null;
+                        item.IsUnavailable = false;
+                    }
                 }
             }
         });

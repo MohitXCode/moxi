@@ -95,8 +95,10 @@ public static class Program
             var initialSettings = settingsSvcEarly.LoadAsync().GetAwaiter().GetResult();
             if (!isPreview && initialSettings.Behavior.StartHiddenInTray)
             {
-                // Create the native window handle for hotkeys/tray/power events without flashing the notch.
+                // Create the native window handle and run idempotent startup initialization
+                // (tray recovery, hotkeys, fullscreen, widgets) without flashing the notch.
                 _ = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
+                mainWindow.EnsureInitializedAsync().GetAwaiter().GetResult();
             }
             else
             {
