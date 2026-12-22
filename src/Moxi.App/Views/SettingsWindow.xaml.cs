@@ -274,8 +274,37 @@ public partial class SettingsWindow : Window
                 return;
             }
 
-            AutoScrollDuringWidgetDrag(e);
             var insertAfter = e.GetPosition(row).Y > row.ActualHeight / 2.0;
+            var targetGroup = targetIsPrimary ? _viewModel.Widgets.PrimaryItems : _viewModel.Widgets.MoreItems;
+            var sourceIdx = -1;
+            var targetIdx = -1;
+            for (var i = 0; i < targetGroup.Count; i++)
+            {
+                if (string.Equals(targetGroup[i].WidgetId, sourceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    sourceIdx = i;
+                }
+
+                if (string.Equals(targetGroup[i].WidgetId, target.WidgetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetIdx = i;
+                }
+            }
+
+            if (sourceIdx >= 0 && targetIdx >= 0)
+            {
+                var resolved = Moxi.Core.Widgets.WidgetNavigationPolicy.ResolveDropInsertionIndex(
+                    sourceIdx, targetIdx, insertAfter, sameGroup: true, targetIsPrimary, sourceIsHome: false, targetGroup.Count);
+                if (resolved == sourceIdx)
+                {
+                    ClearInsertionIndicator();
+                    e.Effects = DragDropEffects.None;
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            AutoScrollDuringWidgetDrag(e);
             ShowInsertionIndicator(row, insertAfter);
             e.Effects = DragDropEffects.Move;
         }
@@ -353,8 +382,19 @@ public partial class SettingsWindow : Window
 
     private void OnWidgetGroupDragOver(object sender, DragEventArgs e)
     {
-        if (IsValidInternalWidgetDrag(e))
+        if (IsValidInternalWidgetDrag(e) && sender is FrameworkElement { Tag: string groupTag })
         {
+            var sourceId = _activeInternalDragWidgetId!;
+            var sourceIsPrimary = _viewModel.Widgets.PrimaryItems.Any(i => string.Equals(i.WidgetId, sourceId, StringComparison.OrdinalIgnoreCase));
+            var targetIsPrimary = string.Equals(groupTag, "Primary", StringComparison.OrdinalIgnoreCase);
+            if (targetIsPrimary && !sourceIsPrimary && _viewModel.Widgets.IsPrimaryFull)
+            {
+                ClearInsertionIndicator();
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
             AutoScrollDuringWidgetDrag(e);
             e.Effects = DragDropEffects.Move;
         }
