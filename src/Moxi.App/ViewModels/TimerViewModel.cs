@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Moxi.Core.Privacy;
 using Moxi.Core.Timer;
 
 namespace Moxi.App.ViewModels;
@@ -671,6 +672,82 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         {
             // Auto-start preference started the next phase automatically.
             ScheduleCompletionCallback();
+        }
+    }
+
+    /// <summary>
+    /// Stops any active timer, resets timer state and statistics, and deletes persisted timer files.
+    /// </summary>
+    public async Task<DataManagementResult> ResetAllStateAsync(
+        Func<Task<(bool Ok, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return DataManagementResult.Fail("Timer view model is disposed.");
+        }
+
+        var acquired = false;
+        try
+        {
+            await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            CancelCompletionCallback();
+            _lastNotifiedSessionId = null;
+            _isStorageBlocked = false;
+            _engine.Reset();
+            _engine.ResetStats();
+
+            var rev = Interlocked.Increment(ref _stateRevision);
+            Volatile.Write(ref _savedRevision, rev);
+
+            PostToUi(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                HasCompletionBanner = false;
+                CompletionBannerText = string.Empty;
+                ClearError();
+                ClearFeedback();
+                SyncFromEngine();
+            });
+
+            if (deleteFilesAsync is not null)
+            {
+                var (ok, failed) = await deleteFilesAsync().ConfigureAwait(false);
+                if (!ok)
+                {
+                    return DataManagementResult.Fail(
+                        "Timer state was reset, but local timer files could not be removed.",
+                        partial: true,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                await _store.SaveAsync(_engine.CreateSnapshot(), cancellationToken).ConfigureAwait(false);
+            }
+
+            return DataManagementResult.Ok("Focus Timer state and statistics have been reset.");
+        }
+        catch (OperationCanceledException)
+        {
+            return DataManagementResult.Fail("Focus Timer reset was cancelled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return DataManagementResult.Fail("Could not reset Focus Timer storage cleanly.");
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _saveGate.Release();
+            }
         }
     }
 

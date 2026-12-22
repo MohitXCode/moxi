@@ -3,6 +3,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Notes;
+using Moxi.Core.Privacy;
 
 namespace Moxi.App.ViewModels;
 
@@ -778,6 +779,96 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 // Superseded by a newer keystroke, explicit save, or disposal.
             }
         }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Returns an ordered snapshot of all notes currently held in memory.
+    /// </summary>
+    public IReadOnlyList<Note> GetNotesSnapshot()
+    {
+        return _collection.GetAllSorted();
+    }
+
+    /// <summary>
+    /// Cancels pending autosaves, acquires the save gate, clears all in-memory notes,
+    /// and invokes the optional file deletion delegate.
+    /// </summary>
+    public async Task<DataManagementResult> DeleteAllNotesAsync(
+        Func<Task<(bool Ok, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return DataManagementResult.Fail("Notes view model is disposed.");
+        }
+
+        CancelDebounce();
+
+        var acquired = false;
+        try
+        {
+            await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            _collection.LoadFrom([]);
+            _lastDeletedNote = null;
+
+            var rev = Interlocked.Increment(ref _editRevision);
+            Volatile.Write(ref _savedRevision, rev);
+
+            PostToUi(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                CanUndoDelete = false;
+                ActiveNoteId = null;
+                _suppressContentCallback = true;
+                EditorText = string.Empty;
+                _suppressContentCallback = false;
+                IsOverCharacterLimit = false;
+                IsStorageBlocked = false;
+                SearchQuery = string.Empty;
+                ClearError();
+                SetSaveState(NoteSaveState.Idle, string.Empty);
+                RefreshList();
+            });
+
+            if (deleteFilesAsync is not null)
+            {
+                var (ok, failed) = await deleteFilesAsync().ConfigureAwait(false);
+                if (!ok)
+                {
+                    return DataManagementResult.Fail(
+                        "In-memory notes were cleared, but some local note files could not be removed.",
+                        partial: true,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                await _store.SaveAsync([], cancellationToken).ConfigureAwait(false);
+            }
+
+            return DataManagementResult.Ok("All Quick Notes have been deleted.");
+        }
+        catch (OperationCanceledException)
+        {
+            return DataManagementResult.Fail("Quick Notes deletion was cancelled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly.");
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _saveGate.Release();
+            }
+        }
     }
 
     private void CancelDebounce()
