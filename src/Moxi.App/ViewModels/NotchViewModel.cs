@@ -79,7 +79,24 @@ public sealed partial class NotchViewModel : ObservableObject
 
         _settingsService.SettingsChanged += (_, settings) =>
         {
-            HoverToExpand = settings.HoverToExpand;
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            void Apply()
+            {
+                HoverToExpand = settings.HoverToExpand;
+                Calendar.ApplySettings(settings);
+                OnPropertyChanged(nameof(HoverDelayMs));
+                OnPropertyChanged(nameof(CollapseDelayMs));
+                OnPropertyChanged(nameof(ReduceMotion));
+            }
+
+            if (dispatcher is null || dispatcher.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                _ = dispatcher.BeginInvoke(Apply);
+            }
         };
 
         StateMachine.StateChanged += (_, state) =>
@@ -107,7 +124,11 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public SystemMonitorViewModel Monitor { get; }
 
-    public bool ReduceMotion => _windowService.ShouldReduceMotion();
+    public bool ReduceMotion => _settingsService.Current.RespectReducedMotion && _windowService.ShouldReduceMotion();
+
+    public int HoverDelayMs => _settingsService.Current.HoverDelayMs;
+
+    public int CollapseDelayMs => _settingsService.Current.CollapseDelayMs;
 
     public MoxiSettings CurrentSettings => _settingsService.Current;
 

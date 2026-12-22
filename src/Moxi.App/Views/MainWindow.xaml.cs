@@ -5,7 +5,9 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Moxi.App.Services;
 using Moxi.App.ViewModels;
+using Moxi.App.ViewModels.Settings;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
@@ -41,6 +43,7 @@ public partial class MainWindow : Window
     private readonly GlobalHotkeyService _hotkeyService;
     private readonly DisplayPowerMonitor _displayPowerMonitor;
     private readonly IClipboardService _clipboardService;
+    private readonly SettingsWindowService _settingsWindowService;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -77,7 +80,8 @@ public partial class MainWindow : Window
         TrayIconService trayIconService,
         GlobalHotkeyService hotkeyService,
         DisplayPowerMonitor displayPowerMonitor,
-        IClipboardService clipboardService)
+        IClipboardService clipboardService,
+        SettingsWindowService settingsWindowService)
     {
         _viewModel = viewModel;
         _windowService = windowService;
@@ -85,6 +89,7 @@ public partial class MainWindow : Window
         _hotkeyService = hotkeyService;
         _displayPowerMonitor = displayPowerMonitor;
         _clipboardService = clipboardService;
+        _settingsWindowService = settingsWindowService;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -124,7 +129,8 @@ public partial class MainWindow : Window
         _trayIconService.ToggleVisibilityRequested += (_, _) => Dispatcher.Invoke(ToggleVisibility);
         _trayIconService.TogglePinRequested += (_, _) => Dispatcher.Invoke(() => _viewModel.StateMachine.TogglePin());
         _trayIconService.ToggleHoverRequested += (_, _) => Dispatcher.Invoke(() => _ = ToggleHoverAsync());
-        _trayIconService.AboutRequested += (_, _) => Dispatcher.Invoke(ShowAboutDialog);
+        _trayIconService.SettingsRequested += (_, _) => Dispatcher.Invoke(() => _settingsWindowService.Show(SettingsSectionId.General));
+        _trayIconService.AboutRequested += (_, _) => Dispatcher.Invoke(() => _settingsWindowService.Show(SettingsSectionId.About));
         _trayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(ExitApplication);
 
         _hotkeyService.HotkeyPressed += (_, _) => Dispatcher.Invoke(HandleGlobalHotkey);
@@ -135,6 +141,8 @@ public partial class MainWindow : Window
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         await _viewModel.LoadSettingsAsync();
+        _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
+        _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
 
         OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
         RepositionOnSelectedMonitor();
@@ -194,6 +202,7 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
+        _settingsWindowService.Dispose();
         _viewModel.Monitor.Dispose();
         _viewModel.Timer.Dispose();
         _viewModel.Notes.Dispose();
@@ -505,7 +514,19 @@ public partial class MainWindow : Window
 
     private void OnNotchViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
+        if (e.PropertyName == nameof(NotchViewModel.HoverDelayMs))
+        {
+            _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
+        }
+        else if (e.PropertyName == nameof(NotchViewModel.CollapseDelayMs))
+        {
+            _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
+        }
+        else if (e.PropertyName == nameof(NotchViewModel.ReduceMotion))
+        {
+            UpdatePlaybackBarsAnimation();
+        }
+        else if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
         {
             SyncMediaPresentation();
             if (_viewModel.StateMachine.IsExpandedOrExpanding)
@@ -1139,18 +1160,15 @@ public partial class MainWindow : Window
         MenuHoverItem.Header = _viewModel.HoverToExpand ? "Disable hover expansion" : "Enable hover expansion";
     }
 
-    private void ShowAboutDialog()
-    {
-        MessageBox.Show(
-            "Moxi 0.1.0-dev (Pre-Alpha)\nYour desktop, simplified.\n\nMIT License — Native Windows desktop notch.",
-            "About Moxi",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-    }
-
     private void OnMenuPinClick(object sender, RoutedEventArgs e) => _viewModel.StateMachine.TogglePin();
 
     private void OnMenuToggleHoverClick(object sender, RoutedEventArgs e) => _ = ToggleHoverAsync();
+
+    private void OnMenuSettingsClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsWindowService.Show(SettingsSectionId.General);
+    }
 
     private void OnMenuHideClick(object sender, RoutedEventArgs e) => ToggleVisibility();
 
@@ -1181,7 +1199,12 @@ public partial class MainWindow : Window
                 promptTimerFailure: () => PromptShutdownChoice(
                     "Moxi could not save your Focus Timer state locally.\n\nYes: Retry saving\nNo: Exit without saving timer state\nCancel: Keep Moxi open",
                     "Unsaved Focus Timer"),
-                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown());
+                cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown(),
+                flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
+                promptSettingsFailure: () => PromptShutdownChoice(
+                    "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
+                    "Unsaved Settings"),
+                hasUnsavedSettings: () => _settingsWindowService.HasPendingChanges);
 
             if (!canExit)
             {

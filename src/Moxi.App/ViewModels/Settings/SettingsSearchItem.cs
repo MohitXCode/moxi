@@ -1,0 +1,55 @@
+namespace Moxi.App.ViewModels.Settings;
+
+public enum SettingsSectionId
+{
+    General,
+    About,
+}
+
+/// <summary>
+/// Metadata describing a searchable setting or section entry inside the Settings window.
+/// </summary>
+public sealed record SettingsSearchItem(
+    string Id,
+    SettingsSectionId Section,
+    string Title,
+    string Description,
+    IReadOnlyList<string> Keywords)
+{
+    public bool Matches(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return false;
+        }
+
+        var trimmed = query.Trim();
+        return Title.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
+            || Description.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
+            || Keywords.Any(k => k.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+public static class SettingsSearchCatalog
+{
+    public static readonly IReadOnlyList<SettingsSearchItem> Items =
+    [
+        new("hover-expand", SettingsSectionId.General, "Hover to expand", "Automatically open the notch when your pointer rests on it.", ["hover", "expand", "open", "pointer", "mouse", "interaction"]),
+        new("hover-delay", SettingsSectionId.General, "Hover expansion delay", "How long the pointer waits before expanding the notch.", ["hover", "delay", "ms", "intent", "speed", "timing"]),
+        new("collapse-delay", SettingsSectionId.General, "Collapse delay", "How long the notch waits before closing after your pointer leaves.", ["collapse", "close", "hide", "delay", "ms", "auto", "timing"]),
+        new("reduced-motion", SettingsSectionId.General, "Respect reduced motion", "Minimize animations when Windows reduced motion is enabled.", ["motion", "animation", "reduce", "accessibility", "a11y"]),
+        new("calendar-first-day", SettingsSectionId.General, "First day of week", "Choose System default, Monday, or Sunday for the Calendar grid.", ["calendar", "week", "monday", "sunday", "first day", "start"]),
+        new("calendar-week-numbers", SettingsSectionId.General, "Show ISO week numbers", "Display ISO-8601 week numbers alongside the Calendar grid.", ["calendar", "week", "iso", "numbers", "wk"]),
+        new("about-version", SettingsSectionId.About, "About Moxi", "Application version, license, repository, documentation, and issue tracker.", ["about", "version", "license", "mit", "github", "docs", "changelog", "issue", "notices"]),
+    ];
+
+    public static IReadOnlyList<SettingsSearchItem> Search(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
+        return Items.Where(item => item.Matches(query)).ToArray();
+    }
+}

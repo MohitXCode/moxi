@@ -1,6 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Moxi.App.Services;
 using Moxi.App.ViewModels;
+#if DEBUG
+using Moxi.App.ViewModels.Settings;
+#endif
 using Moxi.App.Views;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
@@ -44,6 +48,9 @@ public static class Program
         var previewTimerScenario = GetArgValue(args, "--preview-timer-scenario");
         var previewCalendarScenario = GetArgValue(args, "--preview-calendar-scenario");
         var previewMonitorScenario = GetArgValue(args, "--preview-monitor-scenario");
+        var previewSettings = args.Contains("--preview-settings", StringComparer.OrdinalIgnoreCase);
+        var previewSettingsSection = GetArgValue(args, "--preview-settings-section");
+        var previewSettingsSearch = GetArgValue(args, "--preview-settings-search");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -160,6 +167,19 @@ public static class Program
                 {
                     vm.StateMachine.RequestExpand();
                 }
+
+                if (previewSettings)
+                {
+                    var settingsSvc = host.Services.GetRequiredService<SettingsWindowService>();
+                    var section = string.Equals(previewSettingsSection, "about", StringComparison.OrdinalIgnoreCase)
+                        ? SettingsSectionId.About
+                        : SettingsSectionId.General;
+                    var sw = settingsSvc.Show(section);
+                    if (!string.IsNullOrEmpty(previewSettingsSearch))
+                    {
+                        sw.ViewModel.SearchText = previewSettingsSearch;
+                    }
+                }
             }
 #endif
 
@@ -181,6 +201,7 @@ public static class Program
             return new JsonSettingsStore(paths.SettingsFilePath);
         });
         services.AddSingleton<MoxiSettingsService>();
+        services.AddSingleton<SettingsWindowService>();
 
 #if DEBUG
         if (isPreview)

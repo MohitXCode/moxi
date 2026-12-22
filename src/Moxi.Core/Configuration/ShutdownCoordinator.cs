@@ -11,9 +11,9 @@ public enum ShutdownFailureChoice
 }
 
 /// <summary>
-/// Coordinates independent Quick Notes and Focus Timer shutdown flushes so discarding one
-/// subsystem never skips the other, cancelling resets temporary discard choices, and newer
-/// note edits occurring during timer persistence are always rechecked before exit.
+/// Coordinates independent Quick Notes, Focus Timer, and Settings shutdown flushes so discarding one
+/// subsystem never skips another, cancelling resets temporary discard choices, and newer note edits
+/// occurring during async flushes are always rechecked before exit.
 /// </summary>
 public static class ShutdownCoordinator
 {
@@ -23,7 +23,10 @@ public static class ShutdownCoordinator
         Func<ShutdownFailureChoice> promptNotesFailure,
         Func<Task<bool>> flushTimerAsync,
         Func<ShutdownFailureChoice> promptTimerFailure,
-        Action cancelTimerShutdown)
+        Action cancelTimerShutdown,
+        Func<Task<bool>>? flushSettingsAsync = null,
+        Func<ShutdownFailureChoice>? promptSettingsFailure = null,
+        Func<bool>? hasUnsavedSettings = null)
     {
         ArgumentNullException.ThrowIfNull(hasUnsavedNotes);
         ArgumentNullException.ThrowIfNull(flushNotesAsync);
@@ -35,7 +38,9 @@ public static class ShutdownCoordinator
         // Local per-exit flags: automatically reset if exit is cancelled.
         var allowDiscardNotes = false;
         var allowDiscardTimer = false;
+        var allowDiscardSettings = flushSettingsAsync is null;
         var timerFlushed = false;
+        var settingsFlushed = flushSettingsAsync is null;
 
         while (true)
         {
@@ -43,7 +48,6 @@ public static class ShutdownCoordinator
             {
                 if (await flushNotesAsync().ConfigureAwait(true))
                 {
-                    // Recheck in case a newer edit occurred during the in-flight save.
                     continue;
                 }
 
@@ -61,6 +65,34 @@ public static class ShutdownCoordinator
                         break;
                     case ShutdownFailureChoice.Retry:
                         break;
+                }
+            }
+
+            if (!allowDiscardSettings && !settingsFlushed && flushSettingsAsync is not null)
+            {
+                var settingsSaved = await flushSettingsAsync().ConfigureAwait(true);
+                if (settingsSaved)
+                {
+                    settingsFlushed = true;
+                }
+                else
+                {
+                    var choice = promptSettingsFailure?.Invoke() ?? ShutdownFailureChoice.Discard;
+                    switch (choice)
+                    {
+                        case ShutdownFailureChoice.Cancel:
+                            if (timerFlushed)
+                            {
+                                cancelTimerShutdown();
+                            }
+
+                            return false;
+                        case ShutdownFailureChoice.Discard:
+                            allowDiscardSettings = true;
+                            break;
+                        case ShutdownFailureChoice.Retry:
+                            continue;
+                    }
                 }
             }
 
@@ -87,9 +119,15 @@ public static class ShutdownCoordinator
                 }
             }
 
-            // Recheck notes after async timer persistence in case new edits arrived during timer flush.
+            // Recheck notes and settings after async flushes in case new edits arrived during timer persistence.
             if (!allowDiscardNotes && hasUnsavedNotes())
             {
+                continue;
+            }
+
+            if (!allowDiscardSettings && hasUnsavedSettings is not null && hasUnsavedSettings())
+            {
+                settingsFlushed = false;
                 continue;
             }
 
