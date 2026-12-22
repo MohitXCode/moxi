@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Moxi.App.Services;
 using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
 using Moxi.Core.Platform;
@@ -30,7 +31,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ClipboardViewModel? clipboardViewModel = null,
         IStartupService? startupService = null,
         IPlatformWindowService? windowService = null,
-        IShortcutRegistrationService? shortcutRegistrationService = null)
+        IShortcutRegistrationService? shortcutRegistrationService = null,
+        DataManagementService? dataManagementService = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
@@ -39,6 +41,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ? new BehaviorSettingsViewModel(settingsService, startupService, windowService, uiDispatch)
             : null;
         Shortcuts = new ShortcutsSettingsViewModel(settingsService, shortcutRegistrationService, uiDispatch);
+        Privacy = dataManagementService is not null && clipboardViewModel is not null
+            ? new PrivacySettingsViewModel(dataManagementService, clipboardViewModel, uiDispatch)
+            : null;
         About = new AboutSettingsViewModel();
     }
 
@@ -51,6 +56,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public BehaviorSettingsViewModel? Behavior { get; }
 
     public ShortcutsSettingsViewModel Shortcuts { get; }
+
+    public PrivacySettingsViewModel? Privacy { get; }
 
     public AboutSettingsViewModel About { get; }
 
@@ -130,6 +137,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsPrivacySelected
+    {
+        get => SelectedSection == SettingsSectionId.Privacy;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Privacy;
+            }
+        }
+    }
+
     public bool IsAboutSelected
     {
         get => SelectedSection == SettingsSectionId.About;
@@ -156,7 +175,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsWidgetsSelected));
         OnPropertyChanged(nameof(IsBehaviorSelected));
         OnPropertyChanged(nameof(IsShortcutsSelected));
+        OnPropertyChanged(nameof(IsPrivacySelected));
         OnPropertyChanged(nameof(IsAboutSelected));
+        if (value == SettingsSectionId.Privacy && Privacy is { DataCategories.Count: 0 })
+        {
+            _ = Privacy.RefreshOverviewAsync();
+        }
     }
 
     partial void OnSearchTextChanged(string value)
@@ -243,5 +267,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Widgets.Dispose();
         Behavior?.Dispose();
         Shortcuts.Dispose();
+        Privacy?.Dispose();
     }
 }
