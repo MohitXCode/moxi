@@ -8,7 +8,10 @@ using Moxi.Core.Widgets;
 
 namespace Moxi.App.ViewModels.Settings;
 
-public sealed record DefaultWidgetOption(string WidgetId, string DisplayName);
+public sealed record DefaultWidgetOption(string WidgetId, string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
 
 /// <summary>
 /// Manages customizable widget navigation layout, visibility, default opening widget,

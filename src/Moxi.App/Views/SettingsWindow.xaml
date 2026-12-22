@@ -907,7 +907,8 @@
             <StackPanel>
               <DockPanel Margin="16,14">
                 <ComboBox DockPanel.Dock="Right"
-                          Width="190"
+                          Width="196"
+                          Style="{StaticResource SettingsComboBoxStyle}"
                           ItemsSource="{Binding DefaultWidgetOptions}"
                           DisplayMemberPath="DisplayName"
                           SelectedValuePath="WidgetId"

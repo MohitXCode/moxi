@@ -195,13 +195,63 @@ public static class Program
                             ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
                             if (args.Contains("--preview-reset-confirm", StringComparer.OrdinalIgnoreCase))
                             {
+                                if (section == SettingsSectionId.Widgets)
+                                {
+                                    sw.ViewModel.Widgets.IsResetConfirmationVisible = true;
+                                }
+                                else
+                                {
+                                    sw.ViewModel.Appearance.IsResetConfirmationVisible = true;
+                                }
+
                                 sw.ScrollContentToBottom();
                             }
 
                             if (args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase))
                             {
-                                sw.ViewModel.Appearance.CollapsedWidth = 220;
-                                _ = sw.ViewModel.Appearance.FlushPendingAsync();
+                                if (section == SettingsSectionId.Widgets)
+                                {
+                                    sw.ViewModel.Widgets.HideWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
+                                    _ = sw.ViewModel.Widgets.FlushPendingAsync();
+                                }
+                                else
+                                {
+                                    sw.ViewModel.Appearance.CollapsedWidth = 220;
+                                    _ = sw.ViewModel.Appearance.FlushPendingAsync();
+                                }
+                            }
+
+                            if (args.Contains("--preview-primary-full", StringComparer.OrdinalIgnoreCase))
+                            {
+                                _ = sw.ViewModel.Widgets.TryReorderOrMove(WidgetLayoutSettings.CalendarWidgetId, WidgetPlacement.Primary);
+                            }
+
+                            if (args.Contains("--preview-clipboard-hidden-active", StringComparer.OrdinalIgnoreCase))
+                            {
+                                var clipVm = host.Services.GetRequiredService<ClipboardViewModel>();
+                                clipVm.EnableCommand.Execute(null);
+                                sw.ScrollContentToBottom();
+                            }
+
+                            if (args.Contains("--preview-clipboard-hidden-paused", StringComparer.OrdinalIgnoreCase))
+                            {
+                                var clipVm = host.Services.GetRequiredService<ClipboardViewModel>();
+                                clipVm.EnableCommand.Execute(null);
+                                clipVm.TogglePauseCommand.Execute(null);
+                                sw.ScrollContentToBottom();
+                            }
+
+                            if (args.Contains("--preview-clipboard-erase-confirm", StringComparer.OrdinalIgnoreCase))
+                            {
+                                var clipVm = host.Services.GetRequiredService<ClipboardViewModel>();
+                                clipVm.EnableCommand.Execute(null);
+                                sw.ViewModel.Widgets.RequestDisableClipboardCommand.Execute(null);
+                                sw.ScrollContentToBottom();
+                            }
+
+                            if (args.Contains("--preview-scroll-bottom", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.ScrollContentToBottom();
                             }
 
                             if (args.Contains("--preview-focus", StringComparer.OrdinalIgnoreCase))
@@ -450,6 +500,29 @@ public static class Program
         }
 
         var failSaves = args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase);
+        if (args.Contains("--preview-widgets-custom", StringComparer.OrdinalIgnoreCase))
+        {
+            var customWidgets = new WidgetLayoutSettings
+            {
+                Entries =
+                [
+                    new(WidgetLayoutSettings.HomeWidgetId, WidgetPlacement.Primary, 0),
+                    new(WidgetLayoutSettings.CalendarWidgetId, WidgetPlacement.Primary, 10),
+                    new(WidgetLayoutSettings.TimerWidgetId, WidgetPlacement.Primary, 20),
+                    new(WidgetLayoutSettings.MonitorWidgetId, WidgetPlacement.Primary, 30),
+                    new(WidgetLayoutSettings.MediaWidgetId, WidgetPlacement.More, 40),
+                    new(WidgetLayoutSettings.NotesWidgetId, WidgetPlacement.More, 50),
+                    new(WidgetLayoutSettings.ShelfWidgetId, WidgetPlacement.More, 60),
+                    new(WidgetLayoutSettings.ClipboardWidgetId, WidgetPlacement.Hidden, 70),
+                ],
+                DefaultWidgetId = args.Contains("--preview-default-calendar", StringComparer.OrdinalIgnoreCase)
+                    ? WidgetLayoutSettings.CalendarWidgetId
+                    : WidgetLayoutSettings.AutomaticDefaultWidget,
+                AutoShowActiveMedia = !args.Contains("--preview-auto-media-off", StringComparer.OrdinalIgnoreCase),
+            };
+            baseSettings = baseSettings with { Widgets = WidgetLayoutValidator.Normalize(customWidgets) };
+        }
+
         return new PreviewSettingsStore(
             SettingsValidator.Normalize(baseSettings with { Appearance = appearance }),
             failSaves: failSaves);
