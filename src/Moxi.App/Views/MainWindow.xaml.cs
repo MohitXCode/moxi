@@ -215,9 +215,13 @@ public partial class MainWindow : Window
         if (_shortcutService is WindowsHotkeyService winHotkeys)
         {
             winHotkeys.AttachWindow(this);
-            var statuses = winHotkeys.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+            _ = winHotkeys.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
             SyncShortcutHint();
-            _ = statuses;
+        }
+        else if (_shortcutService is not null)
+        {
+            _ = _shortcutService.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+            SyncShortcutHint();
         }
         else
         {
