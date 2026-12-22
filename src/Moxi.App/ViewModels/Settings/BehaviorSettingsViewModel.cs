@@ -456,7 +456,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         return await TrackWriteAsync(PersistCoreAsync).ConfigureAwait(false);
     }
 
-    public void DiscardPendingChanges()
+    public SettingsReconciliationResult DiscardPendingChanges()
     {
         bool? osToRestore;
         lock (_stateSync)
@@ -503,6 +503,10 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                 }
             }
         });
+
+        return rollbackResult is { Succeeded: false }
+            ? SettingsReconciliationResult.Fail($"Startup registration: {rollbackResult.Message}")
+            : SettingsReconciliationResult.Ok;
     }
 
     private void QueueUpdate(

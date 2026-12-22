@@ -1688,7 +1688,24 @@ public partial class MainWindow : Window
                         "Unsaved Settings");
                     if (choice == ShutdownFailureChoice.Discard)
                     {
-                        _settingsWindowService.DiscardPendingChanges();
+                        var reconcile = _settingsWindowService.DiscardPendingChanges();
+                        while (!reconcile.Succeeded)
+                        {
+                            var rbChoice = PromptShutdownChoice(
+                                $"Moxi could not restore all operating-system settings:\n\n{reconcile.ErrorMessage}\n\nYes: Retry restoring\nNo: Exit anyway\nCancel: Keep Moxi open",
+                                "Rollback Failed");
+                            if (rbChoice == ShutdownFailureChoice.Cancel)
+                            {
+                                return ShutdownFailureChoice.Cancel;
+                            }
+
+                            if (rbChoice == ShutdownFailureChoice.Discard)
+                            {
+                                return ShutdownFailureChoice.Discard;
+                            }
+
+                            reconcile = _settingsWindowService.DiscardPendingChanges();
+                        }
                     }
 
                     return choice;

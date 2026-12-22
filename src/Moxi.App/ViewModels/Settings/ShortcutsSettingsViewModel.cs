@@ -518,7 +518,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         return await TrackWriteAsync(PersistPendingCoreAsync).ConfigureAwait(false);
     }
 
-    public void DiscardPendingChanges()
+    public SettingsReconciliationResult DiscardPendingChanges()
     {
         ShortcutSettings authoritative;
         lock (_stateSync)
@@ -529,15 +529,18 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             _changeSeq++;
         }
 
+        IReadOnlyList<ShortcutRegistrationStatus>? statuses = null;
+        string? failedSummary = null;
+
         _uiDispatch(() =>
         {
             if (!_disposed)
             {
                 ApplySnapshot(authoritative);
-                var statuses = _registrationService?.ApplyAll(authoritative);
+                statuses = _registrationService?.ApplyAll(authoritative);
                 if (statuses is not null)
                 {
-                    var anyFailed = false;
+                    var failedActions = new List<string>();
                     foreach (var status in statuses)
                     {
                         var item = GetItem(status.Action);
@@ -548,15 +551,21 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                         }
                         else
                         {
-                            anyFailed = true;
+                            failedActions.Add($"{ShortcutValidator.GetActionDisplayName(status.Action)} ({status.ErrorMessage ?? "registration failed"})");
                             item.ErrorMessage = status.ErrorMessage ?? "Could not restore previous shortcut.";
                             item.IsUnavailable = !status.IsRegistered;
                         }
                     }
 
-                    SaveError = anyFailed
-                        ? "Some previous shortcuts could not be restored with Windows."
-                        : null;
+                    if (failedActions.Count > 0)
+                    {
+                        failedSummary = $"Keyboard shortcuts: {string.Join("; ", failedActions)}";
+                        SaveError = "Some previous shortcuts could not be restored with Windows.";
+                    }
+                    else
+                    {
+                        SaveError = null;
+                    }
                 }
                 else
                 {
@@ -569,6 +578,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 }
             }
         });
+
+        return failedSummary is not null
+            ? SettingsReconciliationResult.Fail(failedSummary)
+            : SettingsReconciliationResult.Ok;
     }
 
     public void SyncRegistrationStatuses()

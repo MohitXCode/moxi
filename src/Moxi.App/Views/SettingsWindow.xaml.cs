@@ -185,7 +185,28 @@ public partial class SettingsWindow : Window
 
                 if (choice == MessageBoxResult.No)
                 {
-                    _viewModel.DiscardPendingChanges();
+                    var reconcile = _viewModel.DiscardPendingChanges();
+                    while (!reconcile.Succeeded)
+                    {
+                        var rbChoice = MessageBox.Show(
+                            $"Moxi could not restore all operating-system settings:\n\n{reconcile.ErrorMessage}\n\nYes: Retry restoring\nNo: Close anyway\nCancel: Keep Settings open",
+                            "Rollback Failed",
+                            MessageBoxButton.YesNoCancel,
+                            MessageBoxImage.Warning);
+
+                        if (rbChoice == MessageBoxResult.Cancel)
+                        {
+                            return;
+                        }
+
+                        if (rbChoice == MessageBoxResult.No)
+                        {
+                            break;
+                        }
+
+                        reconcile = _viewModel.DiscardPendingChanges();
+                    }
+
                     break;
                 }
             }

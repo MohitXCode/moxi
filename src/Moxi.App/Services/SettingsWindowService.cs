@@ -85,7 +85,8 @@ public sealed class SettingsWindowService : IDisposable
     public Task<bool> FlushPendingAsync() =>
         _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.FromResult(true);
 
-    public void DiscardPendingChanges() => _currentWindow?.ViewModel.DiscardPendingChanges();
+    public SettingsReconciliationResult DiscardPendingChanges() =>
+        _currentWindow is { } window ? window.ViewModel.DiscardPendingChanges() : SettingsReconciliationResult.Ok;
 
     public void CloseIfOpen()
     {

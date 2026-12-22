@@ -280,6 +280,38 @@ public sealed class BehaviorAndShortcutsViewModelTests
     }
 
     [Fact]
+    public async Task SettingsViewModel_DiscardPendingChanges_ReturnsFailureAndRecoversOnRetry()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        var startup = new FakeStartupService();
+        var reg = new FakeShortcutService();
+        using var vm = new SettingsViewModel(
+            service,
+            uiDispatch: a => a(),
+            startupService: startup,
+            windowService: new FakeWindowService(),
+            shortcutRegistrationService: reg);
+
+        vm.Behavior!.LaunchAtStartup = true;
+        startup.NextSetResult = new(false, StartupRegistrationState.Unavailable, "Registry locked.");
+        reg.RejectAction = ShortcutAction.ToggleExpand;
+
+        var failed = vm.DiscardPendingChanges();
+        Assert.False(failed.Succeeded);
+        Assert.Contains("Startup registration", failed.ErrorMessage);
+        Assert.Contains("Keyboard shortcuts", failed.ErrorMessage);
+
+        // Restore OS availability and retry DiscardPendingChanges.
+        startup.NextSetResult = null;
+        reg.RejectAction = null;
+        var retried = vm.DiscardPendingChanges();
+        Assert.True(retried.Succeeded);
+        Assert.Null(retried.ErrorMessage);
+    }
+
+    [Fact]
     public async Task ShortcutsViewModel_DiscardPendingChanges_PreservesErrorWhenRollbackFails()
     {
         var store = new FakeSettingsStore(new MoxiSettings()) { FailSaves = true };

@@ -95,10 +95,12 @@ public static class Program
             var initialSettings = settingsSvcEarly.LoadAsync().GetAwaiter().GetResult();
             if (!isPreview && initialSettings.Behavior.StartHiddenInTray)
             {
-                // Create the native window handle and run idempotent startup initialization
-                // (tray recovery, hotkeys, fullscreen, widgets) without flashing the notch.
+                // Create the native window handle and schedule async initialization on the WPF dispatcher
+                // so app.Run() pumps immediately without blocking or deadlocking on async I/O.
                 _ = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
-                mainWindow.EnsureInitializedAsync().GetAwaiter().GetResult();
+                _ = mainWindow.Dispatcher.InvokeAsync(
+                    () => _ = mainWindow.EnsureInitializedAsync(),
+                    System.Windows.Threading.DispatcherPriority.Normal);
             }
             else
             {

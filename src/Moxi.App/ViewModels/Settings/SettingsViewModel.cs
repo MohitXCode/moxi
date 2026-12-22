@@ -206,13 +206,28 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk;
     }
 
-    public void DiscardPendingChanges()
+    public SettingsReconciliationResult DiscardPendingChanges()
     {
         General.DiscardPendingChanges();
         Appearance.DiscardPendingChanges();
         Widgets.DiscardPendingChanges();
-        Behavior?.DiscardPendingChanges();
-        Shortcuts.DiscardPendingChanges();
+
+        var errors = new List<string>();
+        var behaviorResult = Behavior?.DiscardPendingChanges();
+        if (behaviorResult is { Succeeded: false, ErrorMessage: not null })
+        {
+            errors.Add(behaviorResult.ErrorMessage);
+        }
+
+        var shortcutsResult = Shortcuts.DiscardPendingChanges();
+        if (!shortcutsResult.Succeeded && shortcutsResult.ErrorMessage is not null)
+        {
+            errors.Add(shortcutsResult.ErrorMessage);
+        }
+
+        return errors.Count == 0
+            ? SettingsReconciliationResult.Ok
+            : SettingsReconciliationResult.Fail(string.Join("\n", errors));
     }
 
     public void Dispose()

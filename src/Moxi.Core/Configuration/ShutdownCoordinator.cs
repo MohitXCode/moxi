@@ -1,6 +1,16 @@
 namespace Moxi.Core.Configuration;
 
 /// <summary>
+/// Outcome of discarding/reconciling provisional OS or settings changes.
+/// </summary>
+public sealed record SettingsReconciliationResult(bool Succeeded, string? ErrorMessage = null)
+{
+    public static readonly SettingsReconciliationResult Ok = new(true);
+
+    public static SettingsReconciliationResult Fail(string message) => new(false, message);
+}
+
+/// <summary>
 /// User decision when a persistence subsystem fails during application exit.
 /// </summary>
 public enum ShutdownFailureChoice
