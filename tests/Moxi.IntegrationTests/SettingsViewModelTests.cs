@@ -297,6 +297,39 @@ public sealed class SettingsViewModelTests
         Assert.False(hasDirtySettings);
     }
 
+    [Fact]
+    public async Task ShutdownCoordinator_ErrorWithoutPendingEdits_DoesNotLoopInfinitely()
+    {
+        var store = new CountingSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(200), uiDispatch: static a => a());
+
+        // Simulate an informational error visible with zero unresolved edits pending.
+        vm.General.SaveError = "Informational error with nothing left to save.";
+        Assert.True(vm.General.HasSaveError);
+        Assert.False(vm.General.HasPendingChanges);
+
+        var flushCalls = 0;
+        var canExit = await ShutdownCoordinator.RunAsync(
+            hasUnsavedNotes: () => false,
+            flushNotesAsync: () => Task.FromResult(true),
+            promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+            flushTimerAsync: () => Task.FromResult(true),
+            promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+            cancelTimerShutdown: () => { },
+            flushSettingsAsync: async () =>
+            {
+                flushCalls++;
+                return await vm.FlushPendingAsync();
+            },
+            promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+            hasUnsavedSettings: () => vm.General.HasPendingChanges);
+
+        Assert.True(canExit);
+        Assert.Equal(1, flushCalls);
+    }
+
     private static async Task WaitForAsync(Func<bool> condition, int timeoutMs = 2000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

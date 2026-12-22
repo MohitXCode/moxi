@@ -52,7 +52,7 @@ public sealed class SettingsWindowService : IDisposable
     }
 
     public bool HasPendingChanges =>
-        _currentWindow is { } window && (window.ViewModel.General.HasPendingChanges || window.ViewModel.General.HasSaveError);
+        _currentWindow is { } window && window.ViewModel.General.HasPendingChanges;
 
     public Task<bool> FlushPendingAsync() =>
         _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.FromResult(true);
