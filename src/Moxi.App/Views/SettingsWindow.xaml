@@ -680,12 +680,55 @@
             <TextBlock Text="Primary navigation" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
             <TextBlock DockPanel.Dock="Right" Text="{Binding PrimaryCapacityText}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" HorizontalAlignment="Right" />
           </DockPanel>
-          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  IsEnabled="{Binding CanEdit}"
+                  AllowDrop="True"
+                  Tag="Primary"
+                  DragOver="OnWidgetGroupDragOver"
+                  Drop="OnWidgetGroupDrop">
             <ItemsControl ItemsSource="{Binding PrimaryItems}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <DockPanel Margin="14,10" LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Grid Margin="12,10"
+                        AllowDrop="True"
+                        DragOver="OnWidgetRowDragOver"
+                        Drop="OnWidgetRowDrop">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="18"
+                            Height="24"
+                            Margin="0,0,6,0"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="Drag to reorder"
+                            PreviewMouseLeftButtonDown="OnWidgetDragHandleDown"
+                            PreviewMouseMove="OnWidgetDragHandleMove">
+                      <Path Width="10" Height="14" Stretch="Uniform"
+                            Fill="{DynamicResource SettingsMutedTextBrush}"
+                            Data="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15Z">
+                        <Path.Style>
+                          <Style TargetType="Path">
+                            <Setter Property="Opacity" Value="0.7" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsHome}" Value="True">
+                                <Setter Property="Opacity" Value="0.18" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Path.Style>
+                      </Path>
+                    </Border>
+                    <Path Grid.Column="1" Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                      <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                       <Button Content="↑" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveUp}" Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move up" AutomationProperties.Name="Move widget up" />
                       <Button Content="↓" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveDown}" Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move down" AutomationProperties.Name="Move widget down" />
                       <Button Content="More" Padding="8,3" FontSize="11" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" Visibility="{Binding CanMoveToMore, Converter={StaticResource BoolToVis}}" Command="{Binding DataContext.MoveToMoreCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move to More menu" AutomationProperties.Name="Move widget to More menu" />
@@ -703,14 +746,7 @@
                         </TextBlock.Style>
                       </TextBlock>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                      <Path Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                      <StackPanel>
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                        <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                    </StackPanel>
-                  </DockPanel>
+                  </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -718,25 +754,52 @@
 
           <!-- More menu group -->
           <TextBlock Text="More widgets" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
-          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Visibility="{Binding HasMoreItems, Converter={StaticResource BoolToVis}}">
+          <Border Style="{StaticResource SettingsGroupStyle}"
+                  IsEnabled="{Binding CanEdit}"
+                  Visibility="{Binding HasMoreItems, Converter={StaticResource BoolToVis}}"
+                  AllowDrop="True"
+                  Tag="More"
+                  DragOver="OnWidgetGroupDragOver"
+                  Drop="OnWidgetGroupDrop">
             <ItemsControl ItemsSource="{Binding MoreItems}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <DockPanel Margin="14,10" LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Grid Margin="12,10"
+                        AllowDrop="True"
+                        DragOver="OnWidgetRowDragOver"
+                        Drop="OnWidgetRowDrop">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="18"
+                            Height="24"
+                            Margin="0,0,6,0"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="Drag to reorder"
+                            PreviewMouseLeftButtonDown="OnWidgetDragHandleDown"
+                            PreviewMouseMove="OnWidgetDragHandleMove">
+                      <Path Width="10" Height="14" Stretch="Uniform"
+                            Fill="{DynamicResource SettingsMutedTextBrush}"
+                            Opacity="0.7"
+                            Data="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15Z" />
+                    </Border>
+                    <Path Grid.Column="1" Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                      <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                       <Button Content="↑" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveUp}" Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move up" />
                       <Button Content="↓" Width="26" Height="24" Padding="0" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" IsEnabled="{Binding CanMoveDown}" Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move down" />
                       <Button Content="Primary" Padding="8,3" FontSize="11" Margin="0,0,4,0" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.MoveToPrimaryCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Move to primary navigation" />
                       <Button Content="Hide" Padding="8,3" FontSize="11" Style="{StaticResource SettingsButtonStyle}" Command="{Binding DataContext.HideWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding WidgetId}" ToolTip="Hide widget (preserves data)" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                      <Path Width="14" Height="14" Stretch="Uniform" Data="{Binding IconData}" Fill="{DynamicResource SettingsPrimaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                      <StackPanel>
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                        <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                    </StackPanel>
-                  </DockPanel>
+                  </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

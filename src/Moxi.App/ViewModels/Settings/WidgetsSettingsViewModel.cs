@@ -17,19 +17,6 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
 {
     public const string DragDataFormat = "Moxi.WidgetLayoutItemId";
 
-    private static readonly Dictionary<string, (string Name, string Description, string IconData, bool RequiresConsent)> Metadata =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [WidgetLayoutSettings.HomeWidgetId] = ("Home", "Live clock, date, and safe fallback destination.", "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z", false),
-            [WidgetLayoutSettings.MediaWidgetId] = ("Media", "System-wide playback controls via Windows GSMTC.", "M12,3V13.55A4,4 0 1,0 14,17V7H18V3H12Z", false),
-            [WidgetLayoutSettings.NotesWidgetId] = ("Quick Notes", "Encrypted local plain-text notes with autosave.", "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z", false),
-            [WidgetLayoutSettings.TimerWidgetId] = ("Focus Timer", "Pomodoro timer with background alerts.", "M12,20A7,7 0 0,1 5,13A7,7 0 0,1 12,6A7,7 0 0,1 19,13A7,7 0 0,1 12,20M11,14H13V8H11M15,1H9V3H15V1Z", false),
-            [WidgetLayoutSettings.ClipboardWidgetId] = ("Clipboard", "Opt-in memory-only text history.", "M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M7,7H17V5H19V19H5V5H7V7Z", true),
-            [WidgetLayoutSettings.ShelfWidgetId] = ("File Shelf", "Temporary memory-only local file references.", "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z", false),
-            [WidgetLayoutSettings.CalendarWidgetId] = ("Calendar", "Offline monthly date grid with ISO week numbers.", "M19,19H5V8H19M16,1V3H8V1H6V3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H18V1", false),
-            [WidgetLayoutSettings.MonitorWidgetId] = ("System Monitor", "Live CPU, memory, network, disk, and battery metrics.", "M3,13H6L8,6L12,18L15,11L17,13H21V15H16L15,14L12,21L8,9L7,15H3V13Z", false),
-        };
-
     private readonly MoxiSettingsService _settingsService;
     private readonly Action<Action> _uiDispatch;
     private readonly object _stateSync = new();
@@ -581,7 +568,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
                     continue;
                 }
 
-                var name = Metadata.TryGetValue(entry.WidgetId, out var meta) ? meta.Name : entry.WidgetId;
+                var name = NotchNavigationCatalog.FindByWidgetId(entry.WidgetId)?.DisplayName ?? entry.WidgetId;
                 DefaultWidgetOptions.Add(new DefaultWidgetOption(entry.WidgetId, name));
             }
 
@@ -598,9 +585,11 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
 
     private static WidgetLayoutItemViewModel CreateRow(WidgetLayoutEntry entry, bool isPrimaryFull, bool canMoveUp, bool canMoveDown)
     {
-        var (name, desc, icon, consent) = Metadata.TryGetValue(entry.WidgetId, out var meta)
-            ? meta
-            : (entry.WidgetId, string.Empty, "M12,2A10,10 0 1,0 22,12A10,10 0 0,0 12,2Z", false);
+        var meta = NotchNavigationCatalog.FindByWidgetId(entry.WidgetId);
+        var name = meta?.DisplayName ?? entry.WidgetId;
+        var desc = meta?.Description ?? string.Empty;
+        var icon = meta?.IconData ?? "M12,2A10,10 0 1,0 22,12A10,10 0 0,0 12,2Z";
+        var consent = meta?.RequiresConsent ?? false;
         var isHome = string.Equals(entry.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase);
         return new WidgetLayoutItemViewModel(entry.WidgetId, name, desc, icon, entry.Placement, isHome, consent, isPrimaryFull, canMoveUp, canMoveDown);
     }

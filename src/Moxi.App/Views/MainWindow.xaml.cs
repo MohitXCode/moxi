@@ -60,17 +60,8 @@ public partial class MainWindow : Window
     private readonly FileDragSession<NotchTab> _dragSession = new();
 
     private readonly Dictionary<NotchTab, Button> _primaryButtons = [];
-    private static readonly Dictionary<NotchTab, string> NavIconPaths = new()
-    {
-        [NotchTab.Home] = "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
-        [NotchTab.Media] = "M12,3V13.55A4,4 0 1,0 14,17V7H18V3H12Z",
-        [NotchTab.Notes] = "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z",
-        [NotchTab.Timer] = "M12,20A7,7 0 0,1 5,13A7,7 0 0,1 12,6A7,7 0 0,1 19,13A7,7 0 0,1 12,20M11,14H13V8H11M15,1H9V3H15V1Z",
-        [NotchTab.Clipboard] = "M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M7,7H17V5H19V19H5V5H7V7Z",
-        [NotchTab.Shelf] = "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z",
-        [NotchTab.Calendar] = "M19,19H5V8H19M16,1V3H8V1H6V3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H18V1",
-        [NotchTab.Monitor] = "M3,13H6L8,6L12,18L15,11L17,13H21V15H16L15,14L12,21L8,9L7,15H3V13Z",
-    };
+    private readonly NotchNavigationCoordinator _navCoordinator = new();
+    private string? _lastPrimaryLayoutSignature;
 
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
@@ -447,7 +438,8 @@ public partial class MainWindow : Window
     }
 
     private bool IsEligibleFileDrop(DragEventArgs e) =>
-        FileDragPolicy.IsEligibleDrop(
+        NotchNavigationCoordinator.CanAcceptFileDrop(_viewModel.CurrentSettings.Widgets)
+        && FileDragPolicy.IsEligibleDrop(
             isSelfDrag: ShelfPanel.IsDraggingOut,
             hasFileDropData: e.Data.GetDataPresent(DataFormats.FileDrop),
             allowsCopy: e.AllowedEffects.HasFlag(DragDropEffects.Copy));
@@ -502,6 +494,13 @@ public partial class MainWindow : Window
 
         if (state == NotchState.Expanding)
         {
+            var resolvedId = _navCoordinator.BeginExpandedSession(_viewModel.CurrentSettings.Widgets, _viewModel.Media.HasActiveMedia);
+            var resolvedItem = NotchNavigationCatalog.FindByWidgetId(resolvedId);
+            if (resolvedItem is not null && !_dragSession.IsActive)
+            {
+                _viewModel.ActiveTab = resolvedItem.Tab;
+            }
+
             AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
             FadeContent(showExpanded: true);
         }
@@ -529,6 +528,7 @@ public partial class MainWindow : Window
         }
         else if (state == NotchState.Collapsed)
         {
+            _navCoordinator.EndExpandedSession();
             PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
             OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
         }
@@ -575,12 +575,30 @@ public partial class MainWindow : Window
         _themeService.Apply(settings);
         void ApplyNav()
         {
-            RebuildWidgetNavigation(settings.Widgets);
+            var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
+            var signature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+            if (!string.Equals(signature, _lastPrimaryLayoutSignature, StringComparison.Ordinal))
+            {
+                RebuildWidgetNavigation(settings.Widgets);
+            }
+
+            if (!NotchNavigationCoordinator.CanAcceptFileDrop(settings.Widgets) && _dragSession.IsActive)
+            {
+                ClearFileDragState(restoreTab: true);
+            }
+
             var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
             var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(settings.Widgets, activeId);
             if (!string.Equals(fallbackId, activeId, StringComparison.OrdinalIgnoreCase))
             {
-                ActivateTab(NotchTab.Home);
+                if (_viewModel.ActiveTab == NotchTab.Notes && _viewModel.Notes.HasUnsavedChanges)
+                {
+                    _ = _viewModel.Notes.FlushPendingSaveAsync();
+                }
+                else
+                {
+                    ActivateTab(NotchTab.Home, isManualSelection: false);
+                }
             }
 
             SyncMediaPresentation();
@@ -598,17 +616,20 @@ public partial class MainWindow : Window
 
     private void RebuildWidgetNavigation(WidgetLayoutSettings layout)
     {
+        var primaryItems = NotchNavigationCatalog.GetGroup(layout, WidgetPlacement.Primary);
+        _lastPrimaryLayoutSignature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+
         PrimaryNavPanel.Children.Clear();
         _primaryButtons.Clear();
 
-        foreach (var item in NotchNavigationCatalog.GetGroup(layout, WidgetPlacement.Primary))
+        foreach (var item in primaryItems)
         {
             var iconPath = new System.Windows.Shapes.Path
             {
                 Width = 12,
                 Height = 12,
                 Stretch = Stretch.Uniform,
-                Data = Geometry.Parse(NavIconPaths.GetValueOrDefault(item.Tab, NavIconPaths[NotchTab.Home])),
+                Data = NotchNavigationCatalog.GetFrozenIconGeometry(item.WidgetId),
             };
 
             var button = new Button
@@ -629,7 +650,7 @@ public partial class MainWindow : Window
             button.Click += (_, e) =>
             {
                 e.Handled = true;
-                ActivateTab(tab);
+                ActivateTab(tab, isManualSelection: true);
             };
 
             _primaryButtons[item.Tab] = button;
@@ -675,11 +696,10 @@ public partial class MainWindow : Window
             {
                 var layout = _viewModel.CurrentSettings.Widgets;
                 var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
-                if (WidgetNavigationPolicy.CanAutoSwitchToMedia(
+                if (_navCoordinator.ShouldAutoSwitchToMedia(
                         layout,
                         _viewModel.Media.HasActiveMedia,
                         activeId,
-                        userManuallySelectedInSession: false,
                         isDraggingOrFocused: _dragSession.IsActive))
                 {
                     _viewModel.ActiveTab = NotchTab.Media;
@@ -745,8 +765,13 @@ public partial class MainWindow : Window
             ? ClipboardExpandedHeight
             : ExpandedHeight;
 
-    private void ActivateTab(NotchTab tab)
+    private void ActivateTab(NotchTab tab, bool isManualSelection = true)
     {
+        if (isManualSelection)
+        {
+            _navCoordinator.RecordManualSelection();
+        }
+
         if (tab != NotchTab.Notes)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();

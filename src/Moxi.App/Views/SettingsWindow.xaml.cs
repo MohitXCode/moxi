@@ -13,6 +13,8 @@ public partial class SettingsWindow : Window
     private readonly ThemeService? _themeService;
     private bool _allowClose;
     private bool _isFlushingOnClose;
+    private Point? _widgetDragStart;
+    private string? _draggingWidgetId;
 
     public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback, ThemeService? themeService = null)
     {
@@ -151,6 +153,109 @@ public partial class SettingsWindow : Window
         {
             _ = Dispatcher.BeginInvoke(() => _themeService?.ApplyTitleBarTheme(this));
         }
+    }
+
+    private void OnWidgetDragHandleDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: WidgetLayoutItemViewModel item } && !item.IsHome && _viewModel.Widgets.CanEdit)
+        {
+            _widgetDragStart = e.GetPosition(this);
+            _draggingWidgetId = item.WidgetId;
+        }
+    }
+
+    private void OnWidgetDragHandleMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _widgetDragStart is null || _draggingWidgetId is null)
+        {
+            _widgetDragStart = null;
+            _draggingWidgetId = null;
+            return;
+        }
+
+        var current = e.GetPosition(this);
+        var diff = current - _widgetDragStart.Value;
+        if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var widgetId = _draggingWidgetId;
+        _widgetDragStart = null;
+        _draggingWidgetId = null;
+
+        var data = new DataObject(WidgetsSettingsViewModel.DragDataFormat, widgetId);
+        if (sender is DependencyObject source)
+        {
+            _ = DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+        }
+    }
+
+    private void OnWidgetRowDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+            ? DragDropEffects.Move
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWidgetRowDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
+            || sender is not FrameworkElement { DataContext: WidgetLayoutItemViewModel target })
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (string.Equals(sourceId, target.WidgetId, StringComparison.OrdinalIgnoreCase))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var targetGroup = target.Placement == Moxi.Core.Widgets.WidgetPlacement.Primary
+            ? _viewModel.Widgets.PrimaryItems
+            : _viewModel.Widgets.MoreItems;
+        var targetIndex = -1;
+        for (var i = 0; i < targetGroup.Count; i++)
+        {
+            if (string.Equals(targetGroup[i].WidgetId, target.WidgetId, StringComparison.OrdinalIgnoreCase))
+            {
+                targetIndex = i;
+                break;
+            }
+        }
+
+        _ = _viewModel.Widgets.TryReorderOrMove(sourceId, target.Placement, targetIndex >= 0 ? targetIndex : null);
+        e.Handled = true;
+    }
+
+    private void OnWidgetGroupDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+            ? DragDropEffects.Move
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWidgetGroupDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
+            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
+            || sender is not FrameworkElement { Tag: string groupTag })
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var placement = string.Equals(groupTag, "Primary", StringComparison.OrdinalIgnoreCase)
+            ? Moxi.Core.Widgets.WidgetPlacement.Primary
+            : Moxi.Core.Widgets.WidgetPlacement.More;
+        _ = _viewModel.Widgets.TryReorderOrMove(sourceId, placement);
+        e.Handled = true;
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)

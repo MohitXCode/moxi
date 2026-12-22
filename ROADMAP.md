@@ -58,7 +58,15 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [ ] Clipboard contention and password-manager exclusion marker compatibility testing
 - [ ] Physical drag-and-drop compatibility across external apps, removable-drive ejection, cloud-placeholder validation, and async rejection behavior
 - [ ] Disk-full and read-only storage recovery, Windows shutdown with pending note saves, and long-duration note editing stability
-- [ ] Active Settings-open 60s performance matrix (General / About / Appearance / Expanded preview idle / repeated theme & geometry churn / post-close idle)
+- [ ] Active Settings-open 60s performance matrix:
+  - Settings General idle
+  - Settings About idle
+  - Appearance idle
+  - Expanded preview idle
+  - Repeated theme switching
+  - Repeated geometry adjustments
+  - Post-Settings idle
+  - Widgets Settings open, repeated widget switching/reordering/visibility changes
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
