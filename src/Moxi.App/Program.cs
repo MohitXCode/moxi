@@ -51,6 +51,7 @@ public static class Program
         var previewSettings = args.Contains("--preview-settings", StringComparer.OrdinalIgnoreCase);
         var previewSettingsSection = GetArgValue(args, "--preview-settings-section");
         var previewSettingsSearch = GetArgValue(args, "--preview-settings-search");
+        var previewDiagFile = GetArgValue(args, "--preview-diag-file");
         var previewExpand = args.Contains("--preview-expand", StringComparer.OrdinalIgnoreCase);
         var previewPin = args.Contains("--preview-pin", StringComparer.OrdinalIgnoreCase);
 #else
@@ -66,9 +67,11 @@ public static class Program
         using var host = Host.CreateDefaultBuilder(args)
             .ConfigureServices(services => ConfigureServices(services, isPreview,
 #if DEBUG
+                args,
                 previewScenario,
                 previewMonitorScenario
 #else
+                null,
                 null,
                 null
 #endif
@@ -171,14 +174,80 @@ public static class Program
                 if (previewSettings)
                 {
                     var settingsSvc = host.Services.GetRequiredService<SettingsWindowService>();
-                    var section = string.Equals(previewSettingsSection, "about", StringComparison.OrdinalIgnoreCase)
-                        ? SettingsSectionId.About
-                        : SettingsSectionId.General;
+                    var section = previewSettingsSection?.Trim().ToLowerInvariant() switch
+                    {
+                        "about" => SettingsSectionId.About,
+                        "appearance" => SettingsSectionId.Appearance,
+                        _ => SettingsSectionId.General,
+                    };
                     var sw = settingsSvc.Show(section);
                     if (!string.IsNullOrEmpty(previewSettingsSearch))
                     {
                         sw.ViewModel.SearchText = previewSettingsSearch;
                     }
+
+                    ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
+                    mainWindow.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        () =>
+                        {
+                            ApplyPreviewAppearanceFlags(args, sw.ViewModel.Appearance);
+                            if (args.Contains("--preview-reset-confirm", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.ScrollContentToBottom();
+                            }
+
+                            if (args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.ViewModel.Appearance.CollapsedWidth = 220;
+                                _ = sw.ViewModel.Appearance.FlushPendingAsync();
+                            }
+
+                            if (args.Contains("--preview-focus", StringComparer.OrdinalIgnoreCase))
+                            {
+                                sw.FocusSearchBoxForPreview();
+                            }
+                        });
+                }
+
+                if (!string.IsNullOrEmpty(previewDiagFile))
+                {
+                    var reqW = GetArgValue(args, "--preview-width") ?? "default";
+                    var reqH = GetArgValue(args, "--preview-height") ?? "default";
+                    var reqR = GetArgValue(args, "--preview-radius") ?? "default";
+                    var expectExpanded = previewExpand || previewPin;
+                    var deadline = DateTime.UtcNow.AddSeconds(5);
+                    void WriteWhenSettled()
+                    {
+                        var settled = !mainWindow.IsAnimating
+                            && (!expectExpanded || vm.StateMachine.IsExpandedOrExpanding && vm.StateMachine.CurrentState is NotchState.Expanded or NotchState.Pinned);
+                        if (!settled && DateTime.UtcNow < deadline)
+                        {
+                            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+                            timer.Tick += (_, _) =>
+                            {
+                                timer.Stop();
+                                WriteWhenSettled();
+                            };
+                            timer.Start();
+                            return;
+                        }
+
+                        try
+                        {
+                            mainWindow.UpdateLayout();
+                            var line = $"requested={reqW}x{reqH} r={reqR};{mainWindow.GetGeometryDiagnostics()}";
+                            System.IO.File.WriteAllText(previewDiagFile, line);
+                        }
+                        catch
+                        {
+                            // Debug-only diagnostic write.
+                        }
+                    }
+
+                    mainWindow.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        WriteWhenSettled);
                 }
             }
 #endif
@@ -191,16 +260,23 @@ public static class Program
         }
     }
 
-    private static void ConfigureServices(IServiceCollection services, bool isPreview, string? previewScenario, string? previewMonitorScenario)
+    private static void ConfigureServices(IServiceCollection services, bool isPreview, string[]? args, string? previewScenario, string? previewMonitorScenario)
     {
         services.AddSingleton<IAppPaths, WindowsAppPaths>();
         services.AddSingleton<IPlatformWindowService, WindowsPlatformWindowService>();
         services.AddSingleton<ISettingsStore>(provider =>
         {
+#if DEBUG
+            if (isPreview)
+            {
+                return CreatePreviewSettingsStore(args ?? []);
+            }
+#endif
             var paths = provider.GetRequiredService<IAppPaths>();
             return new JsonSettingsStore(paths.SettingsFilePath);
         });
         services.AddSingleton<MoxiSettingsService>();
+        services.AddSingleton<ThemeService>();
         services.AddSingleton<SettingsWindowService>();
 
 #if DEBUG
@@ -289,6 +365,92 @@ public static class Program
     }
 
 #if DEBUG
+    private sealed class PreviewSettingsStore : ISettingsStore
+    {
+        private MoxiSettings _settings;
+        private readonly bool _failSaves;
+
+        public PreviewSettingsStore(MoxiSettings initial, bool failSaves = false)
+        {
+            _settings = initial;
+            _failSaves = failSaves;
+        }
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(_settings);
+
+        public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
+        {
+            if (_failSaves)
+            {
+                throw new System.IO.IOException("Simulated preview save failure");
+            }
+
+            _settings = settings;
+            return Task.CompletedTask;
+        }
+    }
+
+    private static ISettingsStore CreatePreviewSettingsStore(string[] args)
+    {
+        if (args.Contains("--preview-readonly", StringComparer.OrdinalIgnoreCase))
+        {
+            // Exercise the real production JsonSettingsStore.LastLoadState future-schema read-only recovery path.
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "moxi-preview-readonly");
+            System.IO.Directory.CreateDirectory(tempDir);
+            var tempPath = System.IO.Path.Combine(tempDir, "settings.json");
+            System.IO.File.WriteAllText(tempPath, "{\"SchemaVersion\": 999, \"Theme\": \"Dark\"}");
+            return new JsonSettingsStore(tempPath);
+        }
+
+        var baseSettings = new MoxiSettings();
+        var appearance = baseSettings.Appearance;
+
+        var theme = GetArgValue(args, "--preview-theme");
+        if (!string.IsNullOrEmpty(theme))
+        {
+            baseSettings = baseSettings with { Theme = SettingsValidator.NormalizeTheme(theme) };
+        }
+
+        var accent = GetArgValue(args, "--preview-accent");
+        if (!string.IsNullOrEmpty(accent) && AppearanceValidator.TryNormalizeHex(accent, out var normAccent))
+        {
+            appearance = appearance with { AccentColorHex = normAccent };
+        }
+
+        var bg = GetArgValue(args, "--preview-bg");
+        if (!string.IsNullOrEmpty(bg) && AppearanceValidator.TryNormalizeHex(bg, out var normBg))
+        {
+            appearance = appearance with { NotchBackgroundHex = normBg };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-width"), out var w))
+        {
+            appearance = appearance with { CollapsedWidth = w };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-height"), out var h))
+        {
+            appearance = appearance with { CollapsedHeight = h };
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-radius"), out var r))
+        {
+            appearance = appearance with { CollapsedCornerRadius = r };
+        }
+
+        var motion = GetArgValue(args, "--preview-motion");
+        if (!string.IsNullOrEmpty(motion))
+        {
+            appearance = appearance with { MotionMode = AppearanceValidator.NormalizeMotionMode(motion) };
+        }
+
+        var failSaves = args.Contains("--preview-fail-save", StringComparer.OrdinalIgnoreCase);
+        return new PreviewSettingsStore(
+            SettingsValidator.Normalize(baseSettings with { Appearance = appearance }),
+            failSaves: failSaves);
+    }
+
     private static string? GetArgValue(string[] args, string key)
     {
         for (var i = 0; i < args.Length - 1; i++)
@@ -300,6 +462,63 @@ public static class Program
         }
 
         return null;
+    }
+
+    private static void ApplyPreviewAppearanceFlags(string[] args, AppearanceSettingsViewModel vm)
+    {
+        var theme = GetArgValue(args, "--preview-theme");
+        if (!string.IsNullOrEmpty(theme))
+        {
+            vm.Theme = SettingsValidator.NormalizeTheme(theme);
+        }
+
+        var accent = GetArgValue(args, "--preview-accent");
+        if (!string.IsNullOrEmpty(accent))
+        {
+            vm.AccentHexInput = accent;
+        }
+
+        var bg = GetArgValue(args, "--preview-bg");
+        if (!string.IsNullOrEmpty(bg))
+        {
+            vm.BackgroundHexInput = bg;
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-width"), out var w))
+        {
+            vm.CollapsedWidth = w;
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-height"), out var h))
+        {
+            vm.CollapsedHeight = h;
+        }
+
+        if (int.TryParse(GetArgValue(args, "--preview-radius"), out var r))
+        {
+            vm.CollapsedCornerRadius = r;
+        }
+
+        var motion = GetArgValue(args, "--preview-motion");
+        if (!string.IsNullOrEmpty(motion))
+        {
+            vm.MotionMode = AppearanceValidator.NormalizeMotionMode(motion);
+        }
+
+        if (args.Contains("--preview-expanded-preview", StringComparer.OrdinalIgnoreCase))
+        {
+            vm.IsPreviewExpanded = true;
+        }
+
+        if (args.Contains("--preview-reset-confirm", StringComparer.OrdinalIgnoreCase))
+        {
+            vm.IsResetConfirmationVisible = true;
+        }
+
+        if (args.Contains("--preview-invalid-hex", StringComparer.OrdinalIgnoreCase))
+        {
+            vm.AccentHexInput = "not-hex";
+        }
     }
 
     private static void ApplyPreviewCalendarScenario(CalendarViewModel vm, string scenario)

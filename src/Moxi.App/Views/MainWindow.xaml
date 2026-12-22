@@ -68,6 +68,7 @@
           Height="{StaticResource NotchCollapsedHeight}"
           HorizontalAlignment="Center"
           VerticalAlignment="Top"
+          ClipToBounds="True"
           IsHitTestVisible="False">
       <!-- Default clock -->
       <StackPanel x:Name="CollapsedClockContent"

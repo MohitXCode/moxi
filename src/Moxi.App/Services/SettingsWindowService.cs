@@ -12,13 +12,15 @@ namespace Moxi.App.Services;
 public sealed class SettingsWindowService : IDisposable
 {
     private readonly MoxiSettingsService _settingsService;
+    private readonly ThemeService? _themeService;
     private SettingsWindow? _currentWindow;
     private bool _disposed;
 
-    public SettingsWindowService(MoxiSettingsService settingsService)
+    public SettingsWindowService(MoxiSettingsService settingsService, ThemeService? themeService = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         _settingsService = settingsService;
+        _themeService = themeService;
     }
 
     public bool IsOpen => _currentWindow is not null;
@@ -44,7 +46,7 @@ public sealed class SettingsWindowService : IDisposable
         {
             SelectedSection = section,
         };
-        var window = new SettingsWindow(vm, OnWindowClosed);
+        var window = new SettingsWindow(vm, OnWindowClosed, _themeService);
         _currentWindow = window;
         window.Show();
         window.Activate();
@@ -52,7 +54,7 @@ public sealed class SettingsWindowService : IDisposable
     }
 
     public bool HasPendingChanges =>
-        _currentWindow is { } window && window.ViewModel.General.HasPendingChanges;
+        _currentWindow is { } window && window.ViewModel.HasPendingChanges;
 
     public Task<bool> FlushPendingAsync() =>
         _currentWindow is { } window ? window.ViewModel.FlushPendingAsync() : Task.FromResult(true);

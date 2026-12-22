@@ -1,6 +1,7 @@
 <Window x:Class="Moxi.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:Moxi.App.Controls"
         xmlns:settings="clr-namespace:Moxi.App.ViewModels.Settings"
         Title="Moxi Settings"
         Width="780"
@@ -9,7 +10,7 @@
         MinHeight="460"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource SettingsWindowBgBrush}"
-        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+        Foreground="{DynamicResource SettingsPrimaryTextBrush}"
         FontFamily="{StaticResource MoxiFontFamily}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -19,6 +20,7 @@
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
     <Geometry x:Key="IconGeneral">M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z</Geometry>
+    <Geometry x:Key="IconAppearance">M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M12,3A9,9 0 0,0 3,12A9,9 0 0,0 12,21A1.5,1.5 0 0,0 13.5,19.5C13.5,19.11 13.35,18.76 13.11,18.5C12.88,18.23 12.73,17.88 12.73,17.5A1.5,1.5 0 0,1 14.23,16H16A5,5 0 0,0 21,11C21,6.58 16.97,3 12,3Z</Geometry>
     <Geometry x:Key="IconAbout">M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z</Geometry>
   </Window.Resources>
 
@@ -31,17 +33,17 @@
     <!-- ==================== LEFT SIDEBAR ==================== -->
     <Border Grid.Column="0"
             Background="{DynamicResource SettingsSidebarBgBrush}"
-            BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+            BorderBrush="{DynamicResource SettingsBorderBrush}"
             BorderThickness="0,0,1,0"
             Padding="14,18,14,16">
       <DockPanel LastChildFill="False">
         <!-- Brand -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,16">
           <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,10,0">
-            <Ellipse Width="10" Height="10" Fill="{DynamicResource MoxiAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Ellipse Width="10" Height="10" Fill="{DynamicResource SettingsAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="Moxi" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+            <TextBlock Text="Moxi" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
             <TextBlock Text="Settings" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" />
           </StackPanel>
         </StackPanel>
@@ -85,6 +87,17 @@
               <TextBlock Text="General" VerticalAlignment="Center" />
             </StackPanel>
           </RadioButton>
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsAppearanceSelected}"
+                       AutomationProperties.Name="Appearance settings">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="{StaticResource IconAppearance}" />
+              <TextBlock Text="Appearance" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
         </StackPanel>
 
         <!-- Footer: About + Version -->
@@ -109,13 +122,16 @@
     </Border>
 
     <!-- ==================== RIGHT CONTENT ==================== -->
-    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,24,28,28">
+    <ScrollViewer x:Name="ContentScrollViewer" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,24,28,28">
+      <ScrollViewer.Resources>
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource SettingsSlimScrollBarStyle}" />
+      </ScrollViewer.Resources>
       <StackPanel MaxWidth="540" HorizontalAlignment="Stretch">
 
         <!-- SEARCH RESULTS VIEW -->
         <StackPanel Visibility="{Binding IsSearching, Converter={StaticResource BoolToVis}}">
           <DockPanel Margin="0,0,0,14">
-            <TextBlock Text="Search results" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="Search results" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" VerticalAlignment="Center" />
             <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ClearSearchCommand}" HorizontalAlignment="Right" />
           </DockPanel>
 
@@ -129,8 +145,8 @@
                         Padding="14,12"
                         Margin="0,0,0,8">
                   <StackPanel>
-                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                   </StackPanel>
                 </Button>
               </DataTemplate>
@@ -139,8 +155,8 @@
 
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="20" Visibility="{Binding HasNoSearchResults, Converter={StaticResource BoolToVis}}">
             <StackPanel>
-              <TextBlock Text="No matching settings" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-              <TextBlock Text="Try searching for hover, delay, motion, calendar, or version." FontSize="12" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,0" />
+              <TextBlock Text="No matching settings" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+              <TextBlock Text="Try searching for hover, delay, motion, calendar, or version." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,0" />
             </StackPanel>
           </Border>
         </StackPanel>
@@ -162,8 +178,8 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="General" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-          <TextBlock Text="Control notch interaction timing, accessibility, and local calendar preferences." FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
+          <TextBlock Text="General" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Control notch interaction timing, accessibility, and local calendar preferences." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
 
           <!-- Recovery / read-only banner -->
           <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}}">
@@ -185,7 +201,7 @@
           </Border>
 
           <!-- Group: Interaction -->
-          <TextBlock Text="Interaction" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,0,0,8" />
+          <TextBlock Text="Interaction" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,0,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
             <StackPanel>
               <!-- Hover to expand -->
@@ -196,12 +212,12 @@
                               VerticalAlignment="Center"
                               AutomationProperties.Name="Hover to expand" />
                 <StackPanel Margin="0,0,16,0">
-                  <TextBlock Text="Hover to expand" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Automatically expand the notch when your pointer rests on it." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Hover to expand" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Automatically expand the notch when your pointer rests on it." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
 
-              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
 
               <!-- Hover delay -->
               <DockPanel Margin="16,14,16,14">
@@ -211,7 +227,7 @@
                              TextAlignment="Right"
                              Typography.NumeralAlignment="Tabular"
                              FontSize="12"
-                             Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                             Foreground="{DynamicResource SettingsSecondaryTextBrush}"
                              Margin="0,0,10,0"
                              VerticalAlignment="Center" />
                   <Slider Style="{StaticResource SettingsSliderStyle}"
@@ -224,12 +240,12 @@
                           AutomationProperties.Name="Hover expansion delay in milliseconds" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,0">
-                  <TextBlock Text="Hover delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Wait time before expanding (0–1000 ms)." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Hover delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Wait time before expanding (0–1000 ms)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
 
-              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
 
               <!-- Collapse delay -->
               <DockPanel Margin="16,14,16,14">
@@ -239,7 +255,7 @@
                              TextAlignment="Right"
                              Typography.NumeralAlignment="Tabular"
                              FontSize="12"
-                             Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                             Foreground="{DynamicResource SettingsSecondaryTextBrush}"
                              Margin="0,0,10,0"
                              VerticalAlignment="Center" />
                   <Slider Style="{StaticResource SettingsSliderStyle}"
@@ -252,12 +268,12 @@
                           AutomationProperties.Name="Automatic collapse delay in milliseconds" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,0">
-                  <TextBlock Text="Collapse delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Wait time after pointer exit (100–3000 ms)." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Collapse delay" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Wait time after pointer exit (100–3000 ms)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
 
-              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
 
               <!-- Respect reduced motion -->
               <DockPanel Margin="16,14,16,14">
@@ -267,15 +283,15 @@
                               VerticalAlignment="Center"
                               AutomationProperties.Name="Respect reduced motion" />
                 <StackPanel Margin="0,0,16,0">
-                  <TextBlock Text="Respect reduced motion" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Follow Windows animation settings to minimize non-essential motion." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Respect reduced motion" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Follow Windows animation settings to minimize non-essential motion." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
             </StackPanel>
           </Border>
 
           <!-- Group: Calendar -->
-          <TextBlock Text="Calendar" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,4,0,8" />
+          <TextBlock Text="Calendar" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
             <StackPanel>
               <DockPanel Margin="16,14,16,14">
@@ -285,12 +301,12 @@
                   <RadioButton Content="Sunday" GroupName="FirstDay" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsFirstDaySunday}" AutomationProperties.Name="Sunday first day of week" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,0">
-                  <TextBlock Text="First day of week" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Synchronized with the Calendar widget." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" />
+                  <TextBlock Text="First day of week" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Synchronized with the Calendar widget." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
                 </StackPanel>
               </DockPanel>
 
-              <Rectangle Height="1" Fill="{DynamicResource MoxiSubtleBorderBrush}" Margin="16,0" />
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
 
               <DockPanel Margin="16,14,16,14">
                 <ToggleButton DockPanel.Dock="Right"
@@ -299,8 +315,8 @@
                               VerticalAlignment="Center"
                               AutomationProperties.Name="Show ISO week numbers" />
                 <StackPanel Margin="0,0,16,0">
-                  <TextBlock Text="Show ISO week numbers" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="Display week numbers along the left edge of the calendar grid." FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Show ISO week numbers" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Display week numbers along the left edge of the calendar grid." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
             </StackPanel>
@@ -310,6 +326,300 @@
                      FontSize="11"
                      Foreground="{DynamicResource SettingsMutedTextBrush}"
                      Margin="2,2,0,0" />
+        </StackPanel>
+
+        <!-- APPEARANCE SECTION -->
+        <StackPanel DataContext="{Binding Appearance}">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                    <Condition Binding="{Binding DataContext.IsAppearanceSelected, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+
+          <TextBlock Text="Appearance" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Personalize theme, accent color, notch surface, geometry, and animation intensity." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap" />
+
+          <!-- Recovery / read-only banner -->
+          <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}}">
+            <DockPanel LastChildFill="True">
+              <Button DockPanel.Dock="Right"
+                      Content="Retry"
+                      Style="{StaticResource SettingsButtonStyle}"
+                      Command="{Binding RetryLoadCommand}"
+                      Margin="12,0,0,0"
+                      VerticalAlignment="Center"
+                      AutomationProperties.Name="Retry loading settings" />
+              <TextBlock Text="{Binding RecoveryMessage}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <!-- Inline error banner -->
+          <Border Style="{StaticResource SettingsErrorBannerStyle}" Visibility="{Binding HasSaveError, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding SaveError}" FontSize="12" Foreground="{DynamicResource SettingsErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Live Notch Preview -->
+          <controls:NotchPreviewControl Margin="0,0,0,20" />
+
+          <!-- Group: Theme -->
+          <TextBlock Text="Theme" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <DockPanel Margin="16,14,16,14">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <RadioButton Content="System" GroupName="ThemeMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsThemeSystem}" AutomationProperties.Name="System theme" />
+                <RadioButton Content="Dark" GroupName="ThemeMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsThemeDark}" AutomationProperties.Name="Dark theme" />
+                <RadioButton Content="Light" GroupName="ThemeMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsThemeLight}" AutomationProperties.Name="Light theme" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Color theme" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                <TextBlock Text="Match Windows automatically or lock Dark or Light." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <!-- Group: Colors & Surface -->
+          <TextBlock Text="Colors &amp; surface" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <StackPanel>
+              <!-- Curated accent swatches + custom hex -->
+              <StackPanel Margin="16,14,16,14">
+                <DockPanel>
+                  <TextBox DockPanel.Dock="Right"
+                           Width="96"
+                           Style="{StaticResource SettingsSearchBoxStyle}"
+                           Text="{Binding AccentHexInput, UpdateSourceTrigger=PropertyChanged}"
+                           VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"
+                           AutomationProperties.Name="Custom accent hex color" />
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Accent color" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                    <TextBlock Text="Select a preset or enter a 6-digit hex color." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding CuratedAccents}" Margin="0,10,0,0">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                              CommandParameter="{Binding Hex}"
+                              ToolTip="{Binding Name}"
+                              AutomationProperties.Name="{Binding Name}"
+                              Width="26"
+                              Height="26"
+                              Margin="0,0,8,0"
+                              Padding="0"
+                              Cursor="Hand">
+                        <Button.Template>
+                          <ControlTemplate TargetType="Button">
+                            <Border x:Name="Ring"
+                                    CornerRadius="13"
+                                    Padding="2"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="1.5">
+                              <Border CornerRadius="10"
+                                      Background="{Binding SwatchBrush}"
+                                      BorderBrush="{DynamicResource SettingsBorderBrush}"
+                                      BorderThickness="1" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                              <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+                              </DataTrigger>
+                              <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+                              </Trigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </Button.Template>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding AccentHexError}"
+                           FontSize="11"
+                           Foreground="{DynamicResource SettingsErrorBrush}"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding HasAccentHexError, Converter={StaticResource BoolToVis}}" />
+              </StackPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <!-- Notch background hex -->
+              <StackPanel Margin="16,14,16,14">
+                <DockPanel>
+                  <TextBox DockPanel.Dock="Right"
+                           Width="96"
+                           Style="{StaticResource SettingsSearchBoxStyle}"
+                           Text="{Binding BackgroundHexInput, UpdateSourceTrigger=PropertyChanged}"
+                           VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"
+                           AutomationProperties.Name="Notch background hex color" />
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Notch background" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                    <TextBlock Text="Base color of the floating notch surface." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <TextBlock Text="{Binding BackgroundHexError}"
+                           FontSize="11"
+                           Foreground="{DynamicResource SettingsErrorBrush}"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding HasBackgroundHexError, Converter={StaticResource BoolToVis}}" />
+              </StackPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <!-- Surface opacity -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding OpacityText}"
+                             Width="44"
+                             TextAlignment="Right"
+                             Typography.NumeralAlignment="Tabular"
+                             FontSize="12"
+                             Foreground="{DynamicResource SettingsSecondaryTextBrush}"
+                             Margin="0,0,10,0"
+                             VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}"
+                          Width="120"
+                          Minimum="0.60"
+                          Maximum="1.00"
+                          SmallChange="0.02"
+                          LargeChange="0.05"
+                          TickFrequency="0.05"
+                          IsSnapToTickEnabled="False"
+                          Value="{Binding NotchBackgroundOpacity}"
+                          AutomationProperties.Name="Notch background opacity" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Surface opacity" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Applies only to the notch background; text stays crisp (60–100%)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Group: Geometry -->
+          <TextBlock Text="Notch geometry" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <StackPanel>
+              <!-- Collapsed width -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding CollapsedWidthText}" Width="48" TextAlignment="Right" Typography.NumeralAlignment="Tabular" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}" Width="120" Minimum="136" Maximum="260" TickFrequency="4" IsSnapToTickEnabled="True" Value="{Binding CollapsedWidth}" AutomationProperties.Name="Collapsed notch width" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Collapsed width" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Safe pill width range (136–260 px)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <!-- Collapsed height -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding CollapsedHeightText}" Width="48" TextAlignment="Right" Typography.NumeralAlignment="Tabular" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}" Width="120" Minimum="28" Maximum="48" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding CollapsedHeight}" AutomationProperties.Name="Collapsed notch height" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Collapsed height" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Safe pill height range (28–48 px)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <!-- Collapsed radius -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding CollapsedRadiusText}" Width="48" TextAlignment="Right" Typography.NumeralAlignment="Tabular" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}" Width="120" Minimum="8" Maximum="24" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding CollapsedCornerRadius}" AutomationProperties.Name="Collapsed corner radius" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Collapsed corner radius" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Bottom corner roundness when collapsed (8–24 px)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+
+              <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
+
+              <!-- Expanded radius -->
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding ExpandedRadiusText}" Width="48" TextAlignment="Right" Typography.NumeralAlignment="Tabular" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <Slider Style="{StaticResource SettingsSliderStyle}" Width="120" Minimum="14" Maximum="36" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding ExpandedCornerRadius}" AutomationProperties.Name="Expanded corner radius" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Expanded corner radius" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Bottom corner roundness when expanded (14–36 px)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Group: Motion -->
+          <TextBlock Text="Motion" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <DockPanel Margin="16,14,16,14">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <RadioButton Content="Default" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionDefault}" AutomationProperties.Name="Default motion intensity" />
+                <RadioButton Content="Subtle" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionSubtle}" AutomationProperties.Name="Subtle motion intensity" />
+                <RadioButton Content="Off" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionOff}" AutomationProperties.Name="Animations off" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Motion intensity" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                <TextBlock Text="Windows reduced motion still takes priority when enabled in General." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <!-- Reset Appearance with inline confirmation -->
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Padding="16,14">
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Content="Reset appearance…"
+                        Style="{StaticResource SettingsButtonStyle}"
+                        Command="{Binding RequestResetAppearanceCommand}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Reset appearance settings to defaults" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Reset appearance" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Restores theme, colors, opacity, geometry, and motion only." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <Border Margin="0,12,0,0"
+                      Padding="12,10"
+                      CornerRadius="8"
+                      Background="{DynamicResource SettingsElevatedSurfaceBrush}"
+                      BorderBrush="{DynamicResource SettingsBorderBrush}"
+                      BorderThickness="1"
+                      Visibility="{Binding IsResetConfirmationVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Cancel" Style="{StaticResource SettingsButtonStyle}" Command="{Binding CancelResetAppearanceCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reset" Style="{StaticResource SettingsButtonStyle}" Command="{Binding ConfirmResetAppearanceCommand}" AutomationProperties.Name="Confirm reset appearance" />
+                  </StackPanel>
+                  <TextBlock Text="Other preferences and user data will not be changed." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+                </DockPanel>
+              </Border>
+            </StackPanel>
+          </Border>
         </StackPanel>
 
         <!-- ABOUT SECTION -->
@@ -329,38 +639,38 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="About" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-          <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="0,4,0,20" />
+          <TextBlock Text="About" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" />
 
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="20">
             <StackPanel>
               <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                 <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,14,0">
-                  <Ellipse Width="16" Height="16" Fill="{DynamicResource MoxiAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Ellipse Width="16" Height="16" Fill="{DynamicResource SettingsAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock Text="{Binding ProductName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
-                  <TextBlock Text="{Binding Tagline}" FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+                  <TextBlock Text="{Binding ProductName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="{Binding Tagline}" FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
                 </StackPanel>
               </StackPanel>
 
-              <TextBlock Text="{Binding Description}" FontSize="12.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
+              <TextBlock Text="{Binding Description}" FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
               <StackPanel Orientation="Horizontal">
                 <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
-                  <TextBlock Text="{Binding VersionText, StringFormat='Version {0}'}" FontSize="11.5" Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+                  <TextBlock Text="{Binding VersionText, StringFormat='Version {0}'}" FontSize="11.5" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
                 </Border>
                 <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
-                  <TextBlock Text="{Binding DevelopmentStatus}" FontSize="11.5" Foreground="{DynamicResource MoxiAccentBrush}" />
+                  <TextBlock Text="{Binding DevelopmentStatus}" FontSize="11.5" Foreground="{DynamicResource SettingsAccentBrush}" />
                 </Border>
                 <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3">
-                  <TextBlock Text="{Binding LicenseText}" FontSize="11.5" Foreground="{DynamicResource MoxiSecondaryTextBrush}" />
+                  <TextBlock Text="{Binding LicenseText}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
                 </Border>
               </StackPanel>
             </StackPanel>
           </Border>
 
-          <TextBlock Text="Resources" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" Margin="2,4,0,8" />
+          <TextBlock Text="Resources" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="16">
             <WrapPanel>
               <Button Content="GitHub repository" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.RepositoryUrl}" Margin="0,0,8,8" />

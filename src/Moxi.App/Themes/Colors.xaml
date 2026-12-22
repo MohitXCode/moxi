@@ -25,4 +25,5 @@
   <SolidColorBrush x:Key="MoxiSubtleBorderBrush" Color="{StaticResource MoxiSubtleBorderColor}" />
   <SolidColorBrush x:Key="MoxiHoverSurfaceBrush" Color="{StaticResource MoxiHoverSurfaceColor}" />
   <SolidColorBrush x:Key="MoxiPressedSurfaceBrush" Color="{StaticResource MoxiPressedSurfaceColor}" />
+  <SolidColorBrush x:Key="MoxiScrollThumbBrush" Color="#3AFFFFFF" />
 </ResourceDictionary>

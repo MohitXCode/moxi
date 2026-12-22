@@ -3,6 +3,7 @@ namespace Moxi.App.ViewModels.Settings;
 public enum SettingsSectionId
 {
     General,
+    Appearance,
     About,
 }
 
@@ -40,6 +41,12 @@ public static class SettingsSearchCatalog
         new("reduced-motion", SettingsSectionId.General, "Respect reduced motion", "Minimize animations when Windows reduced motion is enabled.", ["motion", "animation", "reduce", "accessibility", "a11y"]),
         new("calendar-first-day", SettingsSectionId.General, "First day of week", "Choose System default, Monday, or Sunday for the Calendar grid.", ["calendar", "week", "monday", "sunday", "first day", "start"]),
         new("calendar-week-numbers", SettingsSectionId.General, "Show ISO week numbers", "Display ISO-8601 week numbers alongside the Calendar grid.", ["calendar", "week", "iso", "numbers", "wk"]),
+        new("appearance-theme", SettingsSectionId.Appearance, "Theme", "Switch between System, Dark, and Light themes.", ["theme", "dark", "light", "system", "appearance", "mode"]),
+        new("appearance-accent", SettingsSectionId.Appearance, "Accent color", "Choose a curated accent preset or enter a custom hex color.", ["accent", "color", "hex", "highlight", "preset", "appearance"]),
+        new("appearance-background", SettingsSectionId.Appearance, "Notch surface", "Customize the notch background color and surface opacity.", ["background", "surface", "opacity", "transparency", "color", "hex"]),
+        new("appearance-geometry", SettingsSectionId.Appearance, "Notch geometry", "Adjust collapsed width, height, and corner radius bounds.", ["width", "height", "size", "radius", "corner", "geometry", "shape"]),
+        new("appearance-motion", SettingsSectionId.Appearance, "Motion intensity", "Choose Default, Subtle, or Off animations for the notch.", ["motion", "animation", "subtle", "off", "speed", "transitions"]),
+        new("appearance-reset", SettingsSectionId.Appearance, "Reset appearance", "Restore theme, colors, opacity, geometry, and motion to defaults.", ["reset", "default", "restore", "appearance"]),
         new("about-version", SettingsSectionId.About, "About Moxi", "Application version, license, repository, documentation, and issue tracker.", ["about", "version", "license", "mit", "github", "docs", "changelog", "issue", "notices"]),
     ];
 

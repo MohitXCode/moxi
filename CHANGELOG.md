@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Appearance & Personalization** Settings page (`AppearanceSettings`, `AppearanceValidator`, `AppearanceSettingsViewModel`, `NotchPreviewControl`, `ThemeService`) with live **System / Dark / Light** theme switching (`AppsUseLightTheme` + `SystemEvents.UserPreferenceChanged`, zero polling, High Contrast respected), native DWM dark/light title bar attribute, curated accent presets + validated custom 6-digit hex inputs, surface-only notch background opacity (`0.60–1.00`), safe notch geometry sliders (collapsed width/height, collapsed/expanded corner radius), motion intensity (`Default` / `Subtle` / `Off`), synthetic live Collapsed/Expanded preview, and isolated Reset Appearance with inline confirmation.
+- Live notch updates in `MainWindow` without restarting or recreating the window, plus schema migration `SchemaVersion = 2` preserving existing settings.
+- Unit and integration tests for `AppearanceValidator`, `AppearanceSettingsViewModel`, isolated reset, invalid hex rejection, concurrent General/Appearance updates, and search catalog (**230 total passing tests**).
 - Standalone native WPF **Settings** window (`SettingsWindow`, `SettingsWindowService`, `SettingsViewModel`, `GeneralSettingsViewModel`, `AboutSettingsViewModel`, `SettingsSearchCatalog`, `Themes/Settings.xaml`). Single-instance, lazy-created, resizable (`780×560`, min `640×460`), accessible via System Tray, Notch context menu, and `More` menu.
 - Implemented **General** settings (real-time `HoverToExpand`, debounced `HoverDelayMs` `0–1000 ms`, debounced `CollapseDelayMs` `100–3000 ms`, `RespectReducedMotion`, synchronized `CalendarFirstDayOfWeek` & `CalendarShowWeekNumbers`), **About** page (verified version, MIT license, official GitHub links), and metadata-driven local search (`Ctrl+F`, `Esc` to clear, `Enter` to open).
 - Settings schema migration and safety (`SchemaVersion = 1`, `SettingsValidator`, `SettingsMigration`, `UnsupportedSettingsSchemaException`), corrupt-file `.corrupt.bak` preservation, no-op write skipping, and lock-free `SettingsChanged` notifications in `MoxiSettingsService`.
@@ -65,6 +68,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Separated Settings window theme brushes (`Settings*`) from notch foreground brushes (`Moxi*`) via shared `ColorContrast.DeriveNotchPalette` (WCAG AA contrast targets on opaque backgrounds, zero hardcoded preview colors), fixing unreadable dark-on-dark notch text in Light/System-Light mode.
+- Synchronized `CollapsedLayer` dimensions with configured `CollapsedWidth`/`CollapsedHeight` (clipped to bounds and re-applied after active animations).
+- Made `ConfirmResetAppearanceAsync` transactional: preserves pending edits if reset persistence fails, retains failed reset intent for Retry, preserves edits made after the reset request, and clears invalid hex errors on success.
+- Added themed `SettingsSlimScrollBarStyle`, active accent swatch selection ring, `ThemeService` visual-key caching to skip unnecessary brush rebuilds, and case-insensitive `NormalizeTheme`/`NormalizeMotionMode`.
 - Expanded notch height (`204` → `224` DIP, host `240` → `256` DIP) to eliminate bottom clipping on media transport buttons.
 - Safe mouse-capture release, `LostMouseCapture` handling, `Esc` seek cancellation, and track-change-during-seek cancellation in `MediaPlayerControl` and `MediaViewModel`.
 - Marked `OnSeekMouseDown` and `OnSeekMouseUp` routed events handled before async continuations.

@@ -87,6 +87,11 @@ public sealed partial class NotchViewModel : ObservableObject
                 OnPropertyChanged(nameof(HoverDelayMs));
                 OnPropertyChanged(nameof(CollapseDelayMs));
                 OnPropertyChanged(nameof(ReduceMotion));
+                OnPropertyChanged(nameof(MotionMode));
+                OnPropertyChanged(nameof(CollapsedWidth));
+                OnPropertyChanged(nameof(CollapsedHeight));
+                OnPropertyChanged(nameof(CollapsedCornerRadius));
+                OnPropertyChanged(nameof(ExpandedCornerRadius));
             }
 
             if (dispatcher is null || dispatcher.CheckAccess())
@@ -124,7 +129,19 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public SystemMonitorViewModel Monitor { get; }
 
-    public bool ReduceMotion => _settingsService.Current.RespectReducedMotion && _windowService.ShouldReduceMotion();
+    public bool ReduceMotion =>
+        string.Equals(_settingsService.Current.Appearance.MotionMode, "Off", StringComparison.Ordinal)
+        || (_settingsService.Current.RespectReducedMotion && _windowService.ShouldReduceMotion());
+
+    public string MotionMode => _settingsService.Current.Appearance.MotionMode;
+
+    public double CollapsedWidth => _settingsService.Current.Appearance.CollapsedWidth;
+
+    public double CollapsedHeight => _settingsService.Current.Appearance.CollapsedHeight;
+
+    public double CollapsedCornerRadius => _settingsService.Current.Appearance.CollapsedCornerRadius;
+
+    public double ExpandedCornerRadius => _settingsService.Current.Appearance.ExpandedCornerRadius;
 
     public int HoverDelayMs => _settingsService.Current.HoverDelayMs;
 
@@ -137,6 +154,14 @@ public sealed partial class NotchViewModel : ObservableObject
         var loaded = await _settingsService.LoadAsync(cancellationToken);
         HoverToExpand = loaded.HoverToExpand;
         Calendar.ApplySettings(loaded);
+        OnPropertyChanged(nameof(HoverDelayMs));
+        OnPropertyChanged(nameof(CollapseDelayMs));
+        OnPropertyChanged(nameof(ReduceMotion));
+        OnPropertyChanged(nameof(MotionMode));
+        OnPropertyChanged(nameof(CollapsedWidth));
+        OnPropertyChanged(nameof(CollapsedHeight));
+        OnPropertyChanged(nameof(CollapsedCornerRadius));
+        OnPropertyChanged(nameof(ExpandedCornerRadius));
     }
 
     public async Task SetHoverToExpandAsync(bool enabled, CancellationToken cancellationToken = default)
