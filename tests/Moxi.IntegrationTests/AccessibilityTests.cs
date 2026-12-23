@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Moxi.App.Controls;
 using Moxi.App.Services;
@@ -36,23 +38,26 @@ public sealed class AccessibilityTests
     [Fact]
     public void ClipboardViewModel_SelectedEntry_PreservesSelectionStability_AndUpdatesIsSelectedFlag()
     {
-        var svc = new FakeClipboardService();
-        using var vm = new ClipboardViewModel(svc, new ClipboardHistory());
-        vm.EnableCommand.Execute(null);
-        svc.Emit("one");
-        svc.Emit("two");
+        RunSta(() =>
+        {
+            var svc = new FakeClipboardService();
+            using var vm = new ClipboardViewModel(svc, new ClipboardHistory());
+            vm.EnableCommand.Execute(null);
+            svc.Emit("one");
+            svc.Emit("two");
 
-        // Selection remains on "one" (now at index 1) when "two" is inserted at index 0.
-        Assert.False(vm.Entries[0].IsSelected);
-        Assert.True(vm.Entries[1].IsSelected);
+            // Selection remains on "one" (now at index 1) when "two" is inserted at index 0.
+            Assert.False(vm.Entries[0].IsSelected);
+            Assert.True(vm.Entries[1].IsSelected);
 
-        vm.MoveSelection(-1);
-        Assert.True(vm.Entries[0].IsSelected);
-        Assert.False(vm.Entries[1].IsSelected);
+            vm.MoveSelection(-1);
+            Assert.True(vm.Entries[0].IsSelected);
+            Assert.False(vm.Entries[1].IsSelected);
 
-        vm.DisableAndEraseCommand.Execute(null);
-        Assert.Empty(vm.Entries);
-        Assert.Null(vm.SelectedEntry);
+            vm.DisableAndEraseCommand.Execute(null);
+            Assert.Empty(vm.Entries);
+            Assert.Null(vm.SelectedEntry);
+        });
     }
 
     [Fact]
@@ -226,6 +231,280 @@ public sealed class AccessibilityTests
         }
         public Task SelectSessionAsync(string sessionId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Dispose() { _ = SessionsChanged; }
+    }
+
+    [Fact]
+    public void CalendarControl_Enter_Space_And_UiaInvoke_SelectFocusedAndAdjacentMonthDates()
+    {
+        RunSta(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore());
+            var calVm = new CalendarViewModel(settingsSvc, TimeProvider.System);
+            calVm.SetDisplayDate(2026, 12, new DateOnly(2026, 12, 15));
+
+            var calControl = new CalendarControl { DataContext = calVm, Width = 380, Height = 320 };
+            var host = new Window
+            {
+                Width = 420,
+                Height = 360,
+                ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None,
+                Content = calControl,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                FlushDispatcher(host.Dispatcher);
+
+                // 1. Focus Dec 22 and press Enter.
+                var dec22Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 22));
+                Assert.NotNull(dec22Btn);
+                Assert.True(dec22Btn!.Focus());
+                var source = PresentationSource.FromVisual(dec22Btn)!;
+                dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+                dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+                FlushDispatcher(host.Dispatcher);
+                Assert.Equal(new DateOnly(2026, 12, 22), calVm.SelectedDate);
+
+                // 2. Focus Dec 23 and press Space (KeyDown + KeyUp activates WPF Button).
+                var dec23Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 23));
+                Assert.NotNull(dec23Btn);
+                Assert.True(dec23Btn!.Focus());
+                dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+                dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
+                dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyUpEvent });
+                FlushDispatcher(host.Dispatcher);
+                Assert.Equal(new DateOnly(2026, 12, 23), calVm.SelectedDate);
+
+                // 3. UI Automation Invoke on adjacent-month cell (Jan 1, 2027) with bounded flush.
+                var jan1Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2027, 1, 1));
+                Assert.NotNull(jan1Btn);
+                var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(jan1Btn!);
+                var invoke = peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)
+                    as System.Windows.Automation.Provider.IInvokeProvider;
+                Assert.NotNull(invoke);
+                invoke!.Invoke();
+                FlushDispatcher(host.Dispatcher);
+                Assert.Equal(new DateOnly(2027, 1, 1), calVm.SelectedDate);
+                Assert.Equal(2027, calVm.DisplayYear);
+                Assert.Equal(1, calVm.DisplayMonth);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClipboardControl_200PercentScaling_TabAndShiftTab_ScrollFooterActionsIntoView()
+    {
+        RunSta(() =>
+        {
+            var clipSvc = new FakeClipboardService();
+            using var clipVm = new ClipboardViewModel(clipSvc, new ClipboardHistory());
+            clipVm.EnableCommand.Execute(null);
+            for (var i = 1; i <= 5; i++)
+            {
+                clipSvc.Emit($"Synthetic clipboard item {i} for 200% scaling verification");
+            }
+
+            clipVm.TogglePauseCommand.Execute(null);
+
+            var clipControl = new ClipboardControl
+            {
+                DataContext = clipVm,
+                Width = 360,
+                Height = 250,
+                LayoutTransform = new System.Windows.Media.ScaleTransform(2.0, 2.0),
+            };
+            var host = new Window
+            {
+                Width = 760,
+                Height = 540,
+                ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None,
+                Content = clipControl,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                FlushDispatcher(host.Dispatcher);
+
+                var outerScroll = FindDescendant<ScrollViewer>(clipControl, _ => true);
+                Assert.NotNull(outerScroll);
+
+                var searchBox = FindDescendant<TextBox>(clipControl, t => t.Name == "SearchBox");
+                Assert.NotNull(searchBox);
+                Assert.True(searchBox!.Focus());
+                FlushDispatcher(host.Dispatcher);
+
+                var visitedNames = new HashSet<string>(StringComparer.Ordinal);
+                Button? disableBtn = null;
+                for (var step = 0; step < 30; step++)
+                {
+                    if (Keyboard.FocusedElement is FrameworkElement fe)
+                    {
+                        fe.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                        FlushDispatcher(host.Dispatcher);
+
+                        if (Keyboard.FocusedElement is Button btn)
+                        {
+                            var aid = System.Windows.Automation.AutomationProperties.GetAutomationId(btn);
+                            if (!string.IsNullOrEmpty(aid))
+                            {
+                                visitedNames.Add(aid);
+                            }
+
+                            if (aid == "ClipboardDisableButton")
+                            {
+                                disableBtn = btn;
+                                // Verify outer ScrollViewer scrolled footer action into view.
+                                var topLeft = btn.TranslatePoint(new Point(0, 0), outerScroll!);
+                                Assert.InRange(topLeft.Y, -1.0, outerScroll!.ViewportHeight + 1.0);
+                            }
+                        }
+                    }
+                }
+
+                Assert.Contains("ClipboardPauseButton", visitedNames);
+                Assert.Contains("ClipboardClearButton", visitedNames);
+                Assert.Contains("ClipboardDisableButton", visitedNames);
+                Assert.NotNull(disableBtn);
+
+                // Activate Disable and verify Cancel receives focus, Shift+Tab reaches Confirm, and Shift+Tab returns to SearchBox.
+                var disablePeer = new System.Windows.Automation.Peers.ButtonAutomationPeer(disableBtn!);
+                (disablePeer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke) as System.Windows.Automation.Provider.IInvokeProvider)!.Invoke();
+                FlushDispatcher(host.Dispatcher);
+                Assert.True(clipVm.IsConfirmingDisable);
+
+                var confirmVisited = new HashSet<string>(StringComparer.Ordinal);
+                if (Keyboard.FocusedElement is Button initialConfirmBtn)
+                {
+                    confirmVisited.Add(System.Windows.Automation.AutomationProperties.GetAutomationId(initialConfirmBtn));
+                }
+
+                for (var step = 0; step < 3; step++)
+                {
+                    if (Keyboard.FocusedElement is FrameworkElement fe)
+                    {
+                        fe.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous));
+                        FlushDispatcher(host.Dispatcher);
+                        if (Keyboard.FocusedElement is Button btn)
+                        {
+                            confirmVisited.Add(System.Windows.Automation.AutomationProperties.GetAutomationId(btn));
+                        }
+                    }
+                }
+
+                Assert.Contains("ClipboardCancelDisableButton", confirmVisited);
+                Assert.Contains("ClipboardConfirmDisableButton", confirmVisited);
+
+                var returnedToSearch = false;
+                for (var step = 0; step < 30; step++)
+                {
+                    if (Keyboard.FocusedElement is FrameworkElement fe)
+                    {
+                        fe.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous));
+                        FlushDispatcher(host.Dispatcher);
+                        if (ReferenceEquals(Keyboard.FocusedElement, searchBox))
+                        {
+                            returnedToSearch = true;
+                            break;
+                        }
+                    }
+                }
+
+                Assert.True(returnedToSearch);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static readonly object AppInitGate = new();
+    private static System.Windows.Threading.Dispatcher? _sharedStaDispatcher;
+
+    private static void RunSta(Action action)
+    {
+        var dispatcher = EnsureSharedStaDispatcher();
+        Exception? failure = null;
+        dispatcher.Invoke(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private static System.Windows.Threading.Dispatcher EnsureSharedStaDispatcher()
+    {
+        lock (AppInitGate)
+        {
+            if (_sharedStaDispatcher is not null && !_sharedStaDispatcher.HasShutdownStarted)
+            {
+                return _sharedStaDispatcher;
+            }
+
+            using var ready = new ManualResetEventSlim(false);
+            var thread = new Thread(() =>
+            {
+                if (Application.Current is null)
+                {
+                    var app = new Moxi.App.App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    app.InitializeComponent();
+                }
+
+                _sharedStaDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                ready.Set();
+                System.Windows.Threading.Dispatcher.Run();
+            });
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            ready.Wait();
+            return _sharedStaDispatcher!;
+        }
+    }
+
+    private static void FlushDispatcher(System.Windows.Threading.Dispatcher dispatcher) =>
+        dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+    private static T? FindDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T typed && predicate(typed))
+            {
+                return typed;
+            }
+
+            var nested = FindDescendant(child, predicate);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private sealed class InMemorySettingsStore : ISettingsStore

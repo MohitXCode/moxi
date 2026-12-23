@@ -480,6 +480,8 @@ public sealed class BehaviorAndShortcutsViewModelTests
         public event EventHandler? DisplaySettingsChanged { add { } remove { } }
         public event EventHandler? SystemSuspended { add { } remove { } }
         public event EventHandler? SystemResumed { add { } remove { } }
+        public event EventHandler? SessionLocked { add { } remove { } }
+        public event EventHandler? SessionUnlocked { add { } remove { } }
         public IReadOnlyList<DisplayInfo> GetDisplays() => [new(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0)];
         public bool ShouldReduceMotion() => false;
     }
