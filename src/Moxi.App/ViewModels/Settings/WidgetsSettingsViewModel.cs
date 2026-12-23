@@ -25,6 +25,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     private readonly ClipboardViewModel? _clipboardViewModel;
     private readonly Action<Action> _uiDispatch;
     private readonly object _stateSync = new();
+    private readonly Dictionary<string, WidgetLayoutItemViewModel> _rowCache = new(StringComparer.OrdinalIgnoreCase);
 
     private WidgetLayoutSettings _layout = new();
     private WidgetLayoutSettings? _pendingLayout;
@@ -573,10 +574,17 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
 
         _uiDispatch(() =>
         {
-            if (!_disposed)
+            if (_disposed)
             {
-                ApplySnapshot(settings.Widgets);
+                return;
             }
+
+            if (settings.Widgets == _layout)
+            {
+                return;
+            }
+
+            ApplySnapshot(settings.Widgets);
         });
     }
 
@@ -613,41 +621,25 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
             var hidden = WidgetLayoutValidator.GetGroup(normalized, WidgetPlacement.Hidden);
             var primaryFull = primary.Count >= WidgetLayoutSettings.MaxPrimaryWidgets;
 
-            PrimaryItems.Clear();
-            for (var i = 0; i < primary.Count; i++)
+            var hadMore = MoreItems.Count > 0;
+            var hadHidden = HiddenItems.Count > 0;
+
+            SyncGroupCollection(PrimaryItems, primary, primaryFull, isPrimaryGroup: true);
+            SyncGroupCollection(MoreItems, more, primaryFull, isPrimaryGroup: false);
+            SyncGroupCollection(HiddenItems, hidden, primaryFull, isPrimaryGroup: false);
+
+            SyncDefaultWidgetOptions(primary, more);
+
+            if (hadMore != (MoreItems.Count > 0))
             {
-                var entry = primary[i];
-                var isHome = string.Equals(entry.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase);
-                PrimaryItems.Add(CreateRow(entry, isPrimaryFull: primaryFull, canMoveUp: !isHome && i > 1, canMoveDown: !isHome && i < primary.Count - 1));
+                OnPropertyChanged(nameof(HasMoreItems));
             }
 
-            MoreItems.Clear();
-            for (var i = 0; i < more.Count; i++)
+            if (hadHidden != (HiddenItems.Count > 0))
             {
-                MoreItems.Add(CreateRow(more[i], isPrimaryFull: primaryFull, canMoveUp: i > 0, canMoveDown: i < more.Count - 1));
+                OnPropertyChanged(nameof(HasHiddenItems));
             }
 
-            HiddenItems.Clear();
-            for (var i = 0; i < hidden.Count; i++)
-            {
-                HiddenItems.Add(CreateRow(hidden[i], isPrimaryFull: primaryFull, canMoveUp: i > 0, canMoveDown: i < hidden.Count - 1));
-            }
-
-            DefaultWidgetOptions.Clear();
-            DefaultWidgetOptions.Add(new DefaultWidgetOption(WidgetLayoutSettings.AutomaticDefaultWidget, "Automatic (existing behavior)"));
-            foreach (var entry in primary.Concat(more))
-            {
-                if (WidgetLayoutSettings.SensitiveWidgetIds.Contains(entry.WidgetId))
-                {
-                    continue;
-                }
-
-                var name = NotchNavigationCatalog.FindByWidgetId(entry.WidgetId)?.DisplayName ?? entry.WidgetId;
-                DefaultWidgetOptions.Add(new DefaultWidgetOption(entry.WidgetId, name));
-            }
-
-            OnPropertyChanged(nameof(HasMoreItems));
-            OnPropertyChanged(nameof(HasHiddenItems));
             OnPropertyChanged(nameof(PrimaryCapacityText));
             OnPropertyChanged(nameof(IsPrimaryFull));
             NotifyClipboardStateChanged();
@@ -655,6 +647,163 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         finally
         {
             _applying = false;
+        }
+    }
+
+    private void SyncGroupCollection(
+        ObservableCollection<WidgetLayoutItemViewModel> target,
+        IReadOnlyList<WidgetLayoutEntry> desired,
+        bool isPrimaryFull,
+        bool isPrimaryGroup)
+    {
+        // Fast path: same count and same WidgetId order -> update row states in-place without CollectionChanged churn.
+        if (target.Count == desired.Count)
+        {
+            var sameOrder = true;
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!string.Equals(target[i].WidgetId, desired[i].WidgetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    sameOrder = false;
+                    break;
+                }
+            }
+
+            if (sameOrder)
+            {
+                for (var i = 0; i < desired.Count; i++)
+                {
+                    var entry = desired[i];
+                    var isHome = isPrimaryGroup && string.Equals(entry.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase);
+                    target[i].UpdatePlacementState(entry.Placement, isPrimaryFull, !isHome && i > (isPrimaryGroup ? 1 : 0), !isHome && i < desired.Count - 1);
+                }
+
+                return;
+            }
+        }
+
+        // Reconcile in-place using cached WidgetLayoutItemViewModel instances.
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            var id = target[i].WidgetId;
+            var keep = false;
+            for (var j = 0; j < desired.Count; j++)
+            {
+                if (string.Equals(id, desired[j].WidgetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    keep = true;
+                    break;
+                }
+            }
+
+            if (!keep)
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var entry = desired[i];
+            var isHome = isPrimaryGroup && string.Equals(entry.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase);
+            var canMoveUp = !isHome && i > (isPrimaryGroup ? 1 : 0);
+            var canMoveDown = !isHome && i < desired.Count - 1;
+            var row = GetOrCreateRow(entry, isPrimaryFull, canMoveUp, canMoveDown);
+
+            var existingIndex = target.IndexOf(row);
+            if (existingIndex < 0)
+            {
+                target.Insert(i, row);
+            }
+            else if (existingIndex != i)
+            {
+                target.Move(existingIndex, i);
+            }
+        }
+    }
+
+    private WidgetLayoutItemViewModel GetOrCreateRow(
+        WidgetLayoutEntry entry,
+        bool isPrimaryFull,
+        bool canMoveUp,
+        bool canMoveDown)
+    {
+        if (_rowCache.TryGetValue(entry.WidgetId, out var existing))
+        {
+            existing.UpdatePlacementState(entry.Placement, isPrimaryFull, canMoveUp, canMoveDown);
+            return existing;
+        }
+
+        var created = CreateRow(entry, isPrimaryFull, canMoveUp, canMoveDown);
+        _rowCache[entry.WidgetId] = created;
+        return created;
+    }
+
+    private void SyncDefaultWidgetOptions(
+        IReadOnlyList<WidgetLayoutEntry> primary,
+        IReadOnlyList<WidgetLayoutEntry> more)
+    {
+        var expectedCount = 1;
+        for (var i = 0; i < primary.Count; i++)
+        {
+            if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(primary[i].WidgetId))
+            {
+                expectedCount++;
+            }
+        }
+
+        for (var i = 0; i < more.Count; i++)
+        {
+            if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(more[i].WidgetId))
+            {
+                expectedCount++;
+            }
+        }
+
+        if (DefaultWidgetOptions.Count == expectedCount)
+        {
+            var idx = 1;
+            var matches = string.Equals(DefaultWidgetOptions[0].WidgetId, WidgetLayoutSettings.AutomaticDefaultWidget, StringComparison.Ordinal);
+            for (var i = 0; matches && i < primary.Count; i++)
+            {
+                if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(primary[i].WidgetId))
+                {
+                    matches = string.Equals(DefaultWidgetOptions[idx++].WidgetId, primary[i].WidgetId, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            for (var i = 0; matches && i < more.Count; i++)
+            {
+                if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(more[i].WidgetId))
+                {
+                    matches = string.Equals(DefaultWidgetOptions[idx++].WidgetId, more[i].WidgetId, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            if (matches)
+            {
+                return;
+            }
+        }
+
+        DefaultWidgetOptions.Clear();
+        DefaultWidgetOptions.Add(new DefaultWidgetOption(WidgetLayoutSettings.AutomaticDefaultWidget, "Automatic (existing behavior)"));
+        for (var i = 0; i < primary.Count; i++)
+        {
+            if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(primary[i].WidgetId))
+            {
+                var id = primary[i].WidgetId;
+                DefaultWidgetOptions.Add(new DefaultWidgetOption(id, NotchNavigationCatalog.FindByWidgetId(id)?.DisplayName ?? id));
+            }
+        }
+
+        for (var i = 0; i < more.Count; i++)
+        {
+            if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(more[i].WidgetId))
+            {
+                var id = more[i].WidgetId;
+                DefaultWidgetOptions.Add(new DefaultWidgetOption(id, NotchNavigationCatalog.FindByWidgetId(id)?.DisplayName ?? id));
+            }
         }
     }
 

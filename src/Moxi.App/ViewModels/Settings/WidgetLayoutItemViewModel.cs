@@ -45,7 +45,7 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
 
     public string IconData { get; }
 
-    public WidgetPlacement Placement { get; }
+    public WidgetPlacement Placement { get; private set; }
 
     public bool IsHome { get; }
 
@@ -53,17 +53,74 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
 
     public bool CanHide { get; }
 
-    public bool CanMoveUp { get; }
+    public bool CanMoveUp { get; private set; }
 
-    public bool CanMoveDown { get; }
+    public bool CanMoveDown { get; private set; }
 
-    public bool CanMoveToPrimary { get; }
+    public bool CanMoveToPrimary { get; private set; }
 
-    public bool CanMoveToMore { get; }
+    public bool CanMoveToMore { get; private set; }
 
-    public bool CanRestore { get; }
+    public bool CanRestore { get; private set; }
 
-    public bool IsInMore { get; }
+    public bool IsInMore { get; private set; }
 
-    public bool IsHidden { get; }
+    public bool IsHidden { get; private set; }
+
+    internal void UpdatePlacementState(WidgetPlacement placement, bool isPrimaryFull, bool canMoveUp, bool canMoveDown)
+    {
+        var canMoveToPrimary = placement != WidgetPlacement.Primary && !isPrimaryFull;
+        var canMoveToMore = !IsHome && placement != WidgetPlacement.More;
+        var canRestore = placement == WidgetPlacement.Hidden;
+        var isInMore = placement == WidgetPlacement.More;
+        var isHidden = placement == WidgetPlacement.Hidden;
+
+        if (Placement != placement)
+        {
+            Placement = placement;
+            OnPropertyChanged(nameof(Placement));
+        }
+
+        if (CanMoveUp != canMoveUp)
+        {
+            CanMoveUp = canMoveUp;
+            OnPropertyChanged(nameof(CanMoveUp));
+        }
+
+        if (CanMoveDown != canMoveDown)
+        {
+            CanMoveDown = canMoveDown;
+            OnPropertyChanged(nameof(CanMoveDown));
+        }
+
+        if (CanMoveToPrimary != canMoveToPrimary)
+        {
+            CanMoveToPrimary = canMoveToPrimary;
+            OnPropertyChanged(nameof(CanMoveToPrimary));
+        }
+
+        if (CanMoveToMore != canMoveToMore)
+        {
+            CanMoveToMore = canMoveToMore;
+            OnPropertyChanged(nameof(CanMoveToMore));
+        }
+
+        if (CanRestore != canRestore)
+        {
+            CanRestore = canRestore;
+            OnPropertyChanged(nameof(CanRestore));
+        }
+
+        if (IsInMore != isInMore)
+        {
+            IsInMore = isInMore;
+            OnPropertyChanged(nameof(IsInMore));
+        }
+
+        if (IsHidden != isHidden)
+        {
+            IsHidden = isHidden;
+            OnPropertyChanged(nameof(IsHidden));
+        }
+    }
 }

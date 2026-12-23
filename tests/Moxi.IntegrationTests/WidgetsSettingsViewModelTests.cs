@@ -213,4 +213,37 @@ public sealed class WidgetsSettingsViewModelTests
 
         Assert.Equal(WidgetPlacement.Hidden, WidgetLayoutValidator.GetPlacement(service.Current.Widgets, WidgetLayoutSettings.CalendarWidgetId));
     }
+
+    [Fact]
+    public async Task ReorderingAndVisibilityChanges_ReuseCachedRowInstances_AndUpdateStateInPlace()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new WidgetsSettingsViewModel(service, action => action());
+        var notesRow = vm.PrimaryItems.First(r => r.WidgetId == WidgetLayoutSettings.NotesWidgetId);
+        var calendarRow = vm.MoreItems.First(r => r.WidgetId == WidgetLayoutSettings.CalendarWidgetId);
+
+        // Reorder within Primary: Notes moves down and up
+        vm.MoveDownCommand.Execute(WidgetLayoutSettings.NotesWidgetId);
+        Assert.Same(notesRow, vm.PrimaryItems.First(r => r.WidgetId == WidgetLayoutSettings.NotesWidgetId));
+        vm.MoveUpCommand.Execute(WidgetLayoutSettings.NotesWidgetId);
+        Assert.Same(notesRow, vm.PrimaryItems.First(r => r.WidgetId == WidgetLayoutSettings.NotesWidgetId));
+
+        // Hide and restore Calendar: same row instance is reused and flags update
+        vm.HideWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
+        var hiddenRow = vm.HiddenItems.First(r => r.WidgetId == WidgetLayoutSettings.CalendarWidgetId);
+        Assert.Same(calendarRow, hiddenRow);
+        Assert.True(calendarRow.IsHidden);
+        Assert.True(calendarRow.CanRestore);
+
+        vm.RestoreWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
+        var restoredRow = vm.MoreItems.First(r => r.WidgetId == WidgetLayoutSettings.CalendarWidgetId);
+        Assert.Same(calendarRow, restoredRow);
+        Assert.False(calendarRow.IsHidden);
+        Assert.True(calendarRow.IsInMore);
+
+        Assert.True(await vm.FlushPendingAsync());
+    }
 }

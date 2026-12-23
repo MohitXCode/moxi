@@ -963,7 +963,7 @@ public sealed class PrivacyDataManagementTests
             Assert.False(res2.Succeeded);
 
             var deadline = DateTime.UtcNow.AddSeconds(2);
-            while (!vm.HasCompletionBanner && DateTime.UtcNow < deadline)
+            while ((Volatile.Read(ref completionCount) == 0 || !vm.HasCompletionBanner) && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(10);
             }
