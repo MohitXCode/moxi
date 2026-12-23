@@ -46,10 +46,10 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 ## 5. Performance and Accessibility
 
-- [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
-- [x] Sustained Release-mode active playback benchmarks (Phase 11A 60s isolated Release STA: collapsed `1.172%` 1-core, expanded `1.637%`, paused `0.208%`, hidden `0.182%`)
-- [x] Sustained Release-mode active focus timer and combined media+timer benchmarks (Phase 11A 60s isolated Release STA: active timer `1.197%–1.867%` 1-core, combined System Monitor + playback + timer `1.015%` 1-core)
-- [x] Sustained Release-mode active System Monitor and widget-switching benchmarks (Phase 11A: cached `NetworkInterface` topology + reused counter dictionaries cut `WindowsSystemMetricsProvider` 100-sample latency by `93.7%` and allocations by `74.3%`; 60s active System Monitor `0.598%` 1-core / `GC=0/0/0`; sustained 2/sec notch widget switching `2.104%` 1-core / `22.03 MB` alloc)
+- [x] Measure idle CPU (60s Release window: 0.104% 1-core; Phase 11A.1 continuous WPF Dispatcher `app.Run` 3x median `0.833%` 1-core / `0.34 MB` alloc), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
+- [x] Sustained Release-mode startup/shutdown and active playback benchmarks (Phase 11A.1 5x Release `startup-only`: `InitAndShowMs` median `630.40 ms` [`616.80–652.06 ms`], `ShutdownMs` median `17.21 ms` [`17.06–18.38 ms`]; 60s continuous WPF Dispatcher Release: collapsed `4.635%` 1-core / `7.06 MB`, expanded `3.098%` / `6.10 MB`, paused `0.703%` / `0.28 MB`, hidden `0.547%` / `0.30 MB`)
+- [x] Sustained Release-mode active focus timer and combined media+timer benchmarks (Phase 11A.1 60s continuous WPF Dispatcher Release: active timer `2.422%` 1-core / `2.20 MB`; Media + Timer `0.807%` / `2.46 MB`; Monitor + Media + Timer 3x median `1.172%` 1-core / `4.94 MB` alloc vs `1.302%` / `8.35 MB` baseline, `-40.8%` alloc)
+- [x] Sustained Release-mode active System Monitor, widget-switching, and allocation-attribution benchmarks (Phase 11A.1: `WindowsSystemMetricsProvider` 3x 100-sample micro `9.094 ms` / `106.65 KB` → `0.451 ms` / `27.56 KB` per sample, `-95.0%` latency / `-74.2%` alloc; 60s active System Monitor `D18` 3x median `1.120%` 1-core / `4.64 MB` alloc vs `1.354%` / `7.36 MB` baseline, `-37.0%` alloc; sustained 2/sec notch widget switching `E22` 3x median `9.192%` / `68.41 MB` vs `8.775%` / `69.73 MB`; `WidgetsSettingsViewModel` 114 ops without WPF UI `4.233 MB` in-memory / `4.351 MB` disk vs `423.61–797.86 MB/min` with live `MainWindow` visual rendering)
 - [ ] Calendar high-contrast compatibility, long localized month title rendering, and live `More` menu visual verification
 - [ ] Physical display power-off and wake testing
 - [ ] Sleep and resume testing

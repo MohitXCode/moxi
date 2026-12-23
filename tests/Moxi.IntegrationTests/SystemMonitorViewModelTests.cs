@@ -153,9 +153,10 @@ public sealed class SystemMonitorViewModelTests
         Assert.Equal(1, provider.DisposeCount);
         Assert.InRange(provider.MaxConcurrentCalls, 0, 1);
 
-        var callsAfterDispose = Volatile.Read(ref calls);
-        await Task.Delay(80);
-        Assert.Equal(callsAfterDispose, Volatile.Read(ref calls));
+        // Reactivation after disposal must remain ignored cleanly without fixed-delay guessing.
+        vm.SetActive(true);
+        Assert.False(vm.IsSamplingActive);
+        Assert.Equal(1, provider.DisposeCount);
     }
 
     [Fact]
@@ -374,5 +375,72 @@ public sealed class SystemMonitorViewModelTests
         provider.Dispose();
         var afterDispose = provider.Sample();
         Assert.Equal(MetricStatus.Pending, afterDispose.Cpu.Status);
+    }
+
+    private sealed class FakeNetworkAdapterSource : Moxi.Platform.Windows.Monitoring.INetworkAdapterSource
+    {
+        public event EventHandler? TopologyChanged;
+        public Func<IReadOnlyList<Moxi.Platform.Windows.Monitoring.NetworkAdapterSample>> Reader { get; set; }
+            = () => [];
+        public int DisposeCount { get; private set; }
+
+        public IReadOnlyList<Moxi.Platform.Windows.Monitoring.NetworkAdapterSample> ReadEligibleAdapters() => Reader();
+        public void RaiseTopologyChanged() => TopologyChanged?.Invoke(this, EventArgs.Empty);
+        public void Dispose() => DisposeCount++;
+    }
+
+    [Fact]
+    public void WindowsSystemMetricsProvider_NetworkTransitions_ErrorRecovery_AndCounterReset_BehaveDeterministically()
+    {
+        var source = new FakeNetworkAdapterSource();
+        using var provider = new Moxi.Platform.Windows.Monitoring.WindowsSystemMetricsProvider(source);
+
+        // 1. Initial baseline -> Pending
+        source.Reader = () => [new("nic1", 1_000, 500)];
+        var s1 = provider.Sample();
+        Assert.Equal(MetricStatus.Pending, s1.Network.Status);
+
+        // 2. Normal delta -> Available
+        Thread.Sleep(20);
+        source.Reader = () => [new("nic1", 11_000, 2_500)];
+        var s2 = provider.Sample();
+        Assert.Equal(MetricStatus.Available, s2.Network.Status);
+        Assert.True(s2.Network.DownloadBytesPerSec > 0);
+
+        // 3. Enumeration failure -> Error and clears baseline so recovery does not spike
+        source.Reader = () => throw new InvalidOperationException("Adapter enumeration failed");
+        var sErr = provider.Sample();
+        Assert.Equal(MetricStatus.Error, sErr.Network.Status);
+
+        // 4. Recovery after error -> Pending (no bogus spike from pre-error counters)
+        source.Reader = () => [new("nic1", 999_000, 999_000)];
+        var sRec = provider.Sample();
+        Assert.Equal(MetricStatus.Pending, sRec.Network.Status);
+
+        // 5. Empty adapter collection -> Unavailable
+        source.Reader = () => [];
+        var sEmpty = provider.Sample();
+        Assert.Equal(MetricStatus.Unavailable, sEmpty.Network.Status);
+
+        // 6. Adapter replacement & counter reset
+        source.Reader = () => [new("nic2", 50_000, 10_000)];
+        var sNew = provider.Sample();
+        Assert.Equal(MetricStatus.Pending, sNew.Network.Status);
+
+        Thread.Sleep(20);
+        source.Reader = () => [new("nic2", 1_000, 500)]; // Counter reset (smaller than 50_000) -> Pending, no negative spike
+        var sReset = provider.Sample();
+        Assert.Equal(MetricStatus.Pending, sReset.Network.Status);
+
+        Thread.Sleep(20);
+        source.Reader = () => [new("nic2", 3_000, 1_500)]; // Recovers cleanly on next sample
+        var sAfterReset = provider.Sample();
+        Assert.Equal(MetricStatus.Available, sAfterReset.Network.Status);
+        Assert.True(sAfterReset.Network.DownloadBytesPerSec > 0);
+
+        // 7. Disposal disposes source once
+        provider.Dispose();
+        provider.Dispose();
+        Assert.Equal(1, source.DisposeCount);
     }
 }

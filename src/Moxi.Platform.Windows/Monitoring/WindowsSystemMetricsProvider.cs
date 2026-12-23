@@ -5,6 +5,110 @@ using Moxi.Core.Monitoring;
 
 namespace Moxi.Platform.Windows.Monitoring;
 
+internal readonly record struct NetworkAdapterSample(
+    string Id,
+    long BytesReceived,
+    long BytesSent);
+
+internal interface INetworkAdapterSource : IDisposable
+{
+    event EventHandler? TopologyChanged;
+    IReadOnlyList<NetworkAdapterSample> ReadEligibleAdapters();
+}
+
+internal sealed class SystemNetworkAdapterSource : INetworkAdapterSource
+{
+    private NetworkInterface[]? _cachedUpInterfaces;
+    private int _dirty = 1;
+    private bool _disposed;
+
+    public event EventHandler? TopologyChanged;
+
+    public SystemNetworkAdapterSource()
+    {
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+    }
+
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        Volatile.Write(ref _dirty, 1);
+        TopologyChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<NetworkAdapterSample> ReadEligibleAdapters()
+    {
+        var interfaces = GetEligibleNetworkInterfaces();
+        var samples = new List<NetworkAdapterSample>(interfaces.Length);
+        for (var i = 0; i < interfaces.Length; i++)
+        {
+            var nic = interfaces[i];
+            IPInterfaceStatistics stats;
+            try
+            {
+                stats = nic.GetIPStatistics();
+            }
+            catch
+            {
+                Volatile.Write(ref _dirty, 1);
+                continue;
+            }
+
+            if (stats.BytesReceived < 0 || stats.BytesSent < 0)
+            {
+                continue;
+            }
+
+            samples.Add(new NetworkAdapterSample(nic.Id, stats.BytesReceived, stats.BytesSent));
+        }
+
+        return samples;
+    }
+
+    private NetworkInterface[] GetEligibleNetworkInterfaces()
+    {
+        if (_cachedUpInterfaces is not null && Interlocked.Exchange(ref _dirty, 0) == 0)
+        {
+            return _cachedUpInterfaces;
+        }
+
+        Volatile.Write(ref _dirty, 0);
+        var all = NetworkInterface.GetAllNetworkInterfaces();
+        var eligible = new List<NetworkInterface>(all.Length);
+        for (var i = 0; i < all.Length; i++)
+        {
+            var nic = all[i];
+            if (nic.OperationalStatus != OperationalStatus.Up)
+            {
+                continue;
+            }
+
+            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp)
+            {
+                continue;
+            }
+
+            eligible.Add(nic);
+        }
+
+        _cachedUpInterfaces = eligible.ToArray();
+        return _cachedUpInterfaces;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+        _cachedUpInterfaces = null;
+    }
+}
+
 /// <summary>
 /// Native Windows implementation of <see cref="ISystemMetricsProvider"/> using zero-admin APIs:
 /// <c>GetSystemTimes</c>, <c>GlobalMemoryStatusEx</c>, <c>GetSystemPowerStatus</c>,
@@ -18,6 +122,7 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
 
     private readonly object _sync = new();
     private readonly bool _isMultiGroupSystem;
+    private readonly INetworkAdapterSource _networkSource;
 
     private bool _hasCpuBaseline;
     private ulong _prevIdle;
@@ -27,8 +132,6 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
     private long _prevNetTimestamp;
     private Dictionary<string, (ulong Received, ulong Sent)> _prevNetCounters = new(StringComparer.Ordinal);
     private Dictionary<string, (ulong Received, ulong Sent)> _nextNetCounters = new(StringComparer.Ordinal);
-    private NetworkInterface[]? _cachedUpInterfaces;
-    private int _networkTopologyDirty = 1;
 
     private IntPtr _pdhQuery;
     private IntPtr _pdhReadCounter;
@@ -38,7 +141,13 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
     private bool _disposed;
 
     public WindowsSystemMetricsProvider()
+        : this(new SystemNetworkAdapterSource())
     {
+    }
+
+    internal WindowsSystemMetricsProvider(INetworkAdapterSource networkSource)
+    {
+        _networkSource = networkSource ?? throw new ArgumentNullException(nameof(networkSource));
         try
         {
             _isMultiGroupSystem = GetActiveProcessorGroupCount() > 1;
@@ -47,14 +156,6 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
         {
             _isMultiGroupSystem = false;
         }
-
-        NetworkChange.NetworkAddressChanged += OnNetworkTopologyChanged;
-        NetworkChange.NetworkAvailabilityChanged += OnNetworkTopologyChanged;
-    }
-
-    private void OnNetworkTopologyChanged(object? sender, EventArgs e)
-    {
-        Volatile.Write(ref _networkTopologyDirty, 1);
     }
 
     public void ResetBaselines()
@@ -69,8 +170,6 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
             _prevNetTimestamp = 0;
             _prevNetCounters.Clear();
             _nextNetCounters.Clear();
-            _cachedUpInterfaces = null;
-            Volatile.Write(ref _networkTopologyDirty, 1);
 
             ClosePdhQueryLocked();
             _pdhUnavailable = false;
@@ -157,80 +256,35 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
         try
         {
             var timestamp = Stopwatch.GetTimestamp();
-            var interfaces = GetEligibleNetworkInterfacesLocked();
+            var adapters = _networkSource.ReadEligibleAdapters();
             var current = _nextNetCounters;
             current.Clear();
-            var failed = false;
             var elapsed = _prevNetTimestamp > 0
                 ? Stopwatch.GetElapsedTime(_prevNetTimestamp, timestamp)
                 : TimeSpan.Zero;
 
-            for (var i = 0; i < interfaces.Length; i++)
+            for (var i = 0; i < adapters.Count; i++)
             {
-                var nic = interfaces[i];
-                IPInterfaceStatistics stats;
-                try
+                var nic = adapters[i];
+                if (nic.BytesReceived < 0 || nic.BytesSent < 0)
                 {
-                    stats = nic.GetIPStatistics();
-                }
-                catch
-                {
-                    failed = true;
-                    Volatile.Write(ref _networkTopologyDirty, 1);
                     continue;
                 }
 
-                if (stats.BytesReceived < 0 || stats.BytesSent < 0)
-                {
-                    failed = true;
-                    continue;
-                }
-
-                var rx = (ulong)stats.BytesReceived;
-                var tx = (ulong)stats.BytesSent;
-                current[nic.Id] = (rx, tx);
+                current[nic.Id] = ((ulong)nic.BytesReceived, (ulong)nic.BytesSent);
             }
 
             var metric = MetricsCalculator.AggregateNetwork(_prevNetCounters, current, elapsed);
             _prevNetTimestamp = timestamp;
             (_prevNetCounters, _nextNetCounters) = (current, _prevNetCounters);
-            return failed && current.Count == 0 ? NetworkMetric.Error : metric;
+            return metric;
         }
         catch
         {
-            Volatile.Write(ref _networkTopologyDirty, 1);
+            _prevNetTimestamp = 0;
+            _prevNetCounters.Clear();
             return NetworkMetric.Error;
         }
-    }
-
-    private NetworkInterface[] GetEligibleNetworkInterfacesLocked()
-    {
-        if (_cachedUpInterfaces is not null && Interlocked.Exchange(ref _networkTopologyDirty, 0) == 0)
-        {
-            return _cachedUpInterfaces;
-        }
-
-        Volatile.Write(ref _networkTopologyDirty, 0);
-        var all = NetworkInterface.GetAllNetworkInterfaces();
-        var eligible = new List<NetworkInterface>(all.Length);
-        for (var i = 0; i < all.Length; i++)
-        {
-            var nic = all[i];
-            if (nic.OperationalStatus != OperationalStatus.Up)
-            {
-                continue;
-            }
-
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp)
-            {
-                continue;
-            }
-
-            eligible.Add(nic);
-        }
-
-        _cachedUpInterfaces = eligible.ToArray();
-        return _cachedUpInterfaces;
     }
 
     private DiskMetric ReadDiskLocked()
@@ -355,12 +409,10 @@ public sealed class WindowsSystemMetricsProvider : ISystemMetricsProvider
             }
 
             _disposed = true;
-            NetworkChange.NetworkAddressChanged -= OnNetworkTopologyChanged;
-            NetworkChange.NetworkAvailabilityChanged -= OnNetworkTopologyChanged;
+            _networkSource.Dispose();
             ClosePdhQueryLocked();
             _prevNetCounters.Clear();
             _nextNetCounters.Clear();
-            _cachedUpInterfaces = null;
         }
     }
 
