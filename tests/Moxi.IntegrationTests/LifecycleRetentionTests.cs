@@ -107,7 +107,14 @@ public sealed class LifecycleRetentionTests
         public void CancelPendingCaptures() { }
         public void ClearSuppressionState() { }
         public bool TrySetText(string text) => true;
-        public void Simulate(string text) => TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, false, true));
+        public void Simulate(string text)
+        {
+            TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, false, true));
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d && !d.CheckAccess())
+            {
+                d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+        }
         public void Dispose() { }
     }
 
