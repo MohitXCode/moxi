@@ -64,12 +64,22 @@ public sealed class MediaViewModelTests
         {
             CurrentSnapshot = snapshot;
             SnapshotChanged?.Invoke(this, snapshot);
+            FlushDispatcherIfPresent();
         }
 
         public void EmitSessions(IReadOnlyList<MediaSessionSummary> sessions)
         {
             AvailableSessions = sessions;
             SessionsChanged?.Invoke(this, sessions);
+            FlushDispatcherIfPresent();
+        }
+
+        private static void FlushDispatcherIfPresent()
+        {
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d && !d.CheckAccess())
+            {
+                d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
         }
 
         public void Dispose() => IsDisposed = true;

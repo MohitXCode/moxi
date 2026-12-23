@@ -82,6 +82,11 @@ public sealed class PreBetaRegressionTests
             MediaPlaybackState.Playing,
             new MediaTrack("Track B", "Artist B", "Spotify", null, "#8B9CFF", TimeSpan.FromMinutes(4), TimeSpan.FromSeconds(5), DateTimeOffset.UtcNow),
             new MediaCapabilities(true, true, true, true)));
+        if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d)
+        {
+            d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
         Assert.Equal("Track B", mediaVm.Title);
         Assert.Single(clipVm.Entries);
         Assert.Equal("Draft preserved during media and timer updates", notesVm.EditorText);
@@ -103,24 +108,57 @@ public sealed class PreBetaRegressionTests
     }
 
     [Fact]
-    public async Task CrossFeature_ShutdownCoordination_CancellationAndMultiSubsystemPersistence()
+    public async Task CrossFeature_ShutdownCoordination_PartialSuccessFailureRetryAndCancel()
     {
-        var saved = false;
-        var flushed = false;
-        var cancelled = false;
+        // 1. Notes save fails -> immediate cancel before timer/settings
+        var notesSaved = false;
+        var timerFlushed = false;
+        var timerCancelled = false;
 
-        var result = await ShutdownCoordinator.RunAsync(
+        var res1 = await ShutdownCoordinator.RunAsync(
             hasUnsavedNotes: () => true,
-            flushNotesAsync: () => { saved = true; return Task.FromResult(false); },
+            flushNotesAsync: () => { notesSaved = true; return Task.FromResult(false); },
             promptNotesFailure: () => ShutdownFailureChoice.Cancel,
-            flushTimerAsync: () => { flushed = true; return Task.FromResult(true); },
+            flushTimerAsync: () => { timerFlushed = true; return Task.FromResult(true); },
             promptTimerFailure: () => ShutdownFailureChoice.Cancel,
-            cancelTimerShutdown: () => cancelled = true);
+            cancelTimerShutdown: () => timerCancelled = true);
 
-        Assert.False(result);
-        Assert.True(saved);
-        Assert.False(flushed);
-        Assert.False(cancelled);
+        Assert.False(res1);
+        Assert.True(notesSaved);
+        Assert.False(timerFlushed);
+        Assert.False(timerCancelled);
+
+        // 2. Notes & Settings succeed, Timer fails -> Cancel invokes cancelTimerShutdown
+        var notesFlushed = false;
+        var settingsFlushed = false;
+        timerCancelled = false;
+        var res2 = await ShutdownCoordinator.RunAsync(
+            hasUnsavedNotes: () => !notesFlushed,
+            flushNotesAsync: () => { notesFlushed = true; return Task.FromResult(true); },
+            promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+            flushTimerAsync: () => Task.FromResult(false),
+            promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+            cancelTimerShutdown: () => timerCancelled = true,
+            flushSettingsAsync: () => { settingsFlushed = true; return Task.FromResult(true); },
+            promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+            hasUnsavedSettings: () => true);
+
+        Assert.False(res2);
+        Assert.True(settingsFlushed);
+        Assert.True(timerCancelled);
+
+        // 3. Timer fails once, user chooses Retry, second attempt succeeds -> graceful exit proceeds
+        var timerAttempts = 0;
+        var res3 = await ShutdownCoordinator.RunAsync(
+            hasUnsavedNotes: () => false,
+            flushNotesAsync: () => Task.FromResult(true),
+            promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+            flushTimerAsync: () => Task.FromResult(++timerAttempts >= 2),
+            promptTimerFailure: () => ShutdownFailureChoice.Retry,
+            cancelTimerShutdown: () => { });
+
+        Assert.True(res3);
+        Assert.Equal(2, timerAttempts);
     }
 
     [Fact]
@@ -130,11 +168,12 @@ public sealed class PreBetaRegressionTests
         Directory.CreateDirectory(dir);
         try
         {
-            // Schema v1 JSON with unknown future field and invalid hover delay
+            // Schema v1 JSON with valid preference, unknown future field, and out-of-range hover delay
             var settingsPath = Path.Combine(dir, "settings.json");
             await File.WriteAllTextAsync(settingsPath, """
                 {
                   "schemaVersion": 1,
+                  "hoverToExpand": false,
                   "hoverDelayMs": 99999,
                   "unknownLegacyField": "keep-safe"
                 }
@@ -143,9 +182,27 @@ public sealed class PreBetaRegressionTests
             var store = new JsonSettingsStore(settingsPath);
             var migrated = await store.LoadAsync();
             Assert.Equal(MoxiSettings.CurrentSchemaVersion, migrated.SchemaVersion);
+            Assert.False(migrated.HoverToExpand);
+            Assert.Equal(MoxiSettings.MaxHoverDelayMs, migrated.HoverDelayMs);
             Assert.False(migrated.LaunchAtStartup);
             Assert.False(migrated.Behavior.StartHiddenInTray);
             Assert.Equal(SettingsLoadStatus.Loaded, store.LastLoadState.Status);
+
+            // Clipboard monitoring never starts without explicit user consent
+            var clipSvc = new FakeClipboardService();
+            using var clipVm = new ClipboardViewModel(clipSvc, new ClipboardHistory());
+            Assert.False(clipVm.IsEnabled);
+            Assert.False(clipSvc.IsMonitoring);
+            clipSvc.Emit("should-not-capture-before-consent");
+            Assert.Empty(clipVm.Entries);
+
+            clipVm.EnableCommand.Execute(null);
+            Assert.True(clipVm.IsEnabled);
+            Assert.True(clipSvc.IsMonitoring);
+            clipVm.DisableAndEraseCommand.Execute(null);
+            Assert.False(clipVm.IsEnabled);
+            Assert.False(clipSvc.IsMonitoring);
+            Assert.Empty(clipVm.Entries);
 
             // Fresh profile directory creation for Notes & Timer
             var notesPath = Path.Combine(dir, "nested", "notes.dat");
@@ -164,6 +221,50 @@ public sealed class PreBetaRegressionTests
         finally
         {
             Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TimerViewModel_ConstructedWithoutSyncContext_MarshalsCompletionToWpfDispatcher()
+    {
+        TimerViewModel? timerVm = null;
+        var prevCtx = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(null);
+            var engine = new FocusTimerEngine();
+            timerVm = new TimerViewModel(engine, new InMemoryTimerStore());
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(prevCtx);
+        }
+
+        using (timerVm)
+        {
+            AccessibilityTests.RunSta(() =>
+            {
+                var ctrl = new Moxi.App.Controls.TimerControl { DataContext = timerVm };
+                var win = new System.Windows.Window
+                {
+                    Width = 300,
+                    Height = 200,
+                    ShowInTaskbar = false,
+                    WindowStyle = System.Windows.WindowStyle.None,
+                    Content = ctrl,
+                };
+                win.Show();
+                timerVm!.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(TimerViewModel.ProgressFraction))
+                    {
+                        Assert.True(win.Dispatcher.CheckAccess());
+                    }
+                };
+                timerVm.StartOrPauseCommand.Execute(null);
+                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                win.Close();
+            });
         }
     }
 
@@ -215,7 +316,13 @@ public sealed class PreBetaRegressionTests
         public bool TrySetText(string text) => true;
         public void CancelPendingCaptures() { }
         public void ClearSuppressionState() { }
-        public void Emit(string text) => TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, false, true));
+        public void Emit(string text)
+        {
+            if (IsMonitoring && !IsPaused)
+            {
+                TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, false, true));
+            }
+        }
         public void Dispose() { }
     }
 

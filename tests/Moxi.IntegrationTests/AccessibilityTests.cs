@@ -156,29 +156,7 @@ public sealed class AccessibilityTests
         Assert.False(sm.IsExpandedOrExpanding);
     }
 
-    private static void RunOnSta(Action action)
-    {
-        Exception? captured = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                captured = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (captured is not null)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(captured).Throw();
-        }
-    }
+    private static void RunOnSta(Action action) => RunSta(action);
 
     private sealed class FakeClipboardService : IClipboardService
     {
@@ -254,6 +232,7 @@ public sealed class AccessibilityTests
 
             try
             {
+                host.Resources = CreateAppResources();
                 host.Show();
                 host.Activate();
                 host.UpdateLayout();
@@ -327,11 +306,13 @@ public sealed class AccessibilityTests
                 Height = 540,
                 ShowInTaskbar = false,
                 WindowStyle = WindowStyle.None,
+                Resources = CreateAppResources(),
                 Content = clipControl,
             };
 
             try
             {
+                host.Resources = CreateAppResources();
                 host.Show();
                 host.Activate();
                 host.UpdateLayout();
@@ -433,7 +414,7 @@ public sealed class AccessibilityTests
     private static readonly object AppInitGate = new();
     private static System.Windows.Threading.Dispatcher? _sharedStaDispatcher;
 
-    private static void RunSta(Action action)
+    internal static void RunSta(Action action)
     {
         var dispatcher = EnsureSharedStaDispatcher();
         Exception? failure = null;
@@ -453,6 +434,21 @@ public sealed class AccessibilityTests
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
+    }
+
+    private static ResourceDictionary CreateAppResources()
+    {
+        var dict = new ResourceDictionary();
+        foreach (var file in new[] { "Colors.xaml", "Typography.xaml", "Spacing.xaml", "Dimensions.xaml", "Animations.xaml", "Controls.xaml", "Settings.xaml" })
+        {
+            dict.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri($"/Moxi;component/Themes/{file}", UriKind.Relative),
+            });
+        }
+
+        dict["BooleanToVisibilityConverter"] = new BooleanToVisibilityConverter();
+        return dict;
     }
 
     private static System.Windows.Threading.Dispatcher EnsureSharedStaDispatcher()

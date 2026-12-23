@@ -258,6 +258,11 @@ public sealed class PrivacyDataManagementTests
             Assert.True(h.Clipboard.IsEnabled);
 
             h.ClipboardSvc.SimulateCapture("secret-entry");
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d)
+            {
+                d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+
             Assert.Equal(1, h.PrivacyVm.ClipboardEntryCount);
 
             await h.PrivacyVm.TogglePauseClipboardCommand.ExecuteAsync(null);
