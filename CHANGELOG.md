@@ -87,4 +87,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **System Monitor & Widget Layout Performance Optimization (Phase 11A)** (`WindowsSystemMetricsProvider`, `WidgetsSettingsViewModel`, `WidgetLayoutItemViewModel`): cached eligible `NetworkInterface` instances in `WindowsSystemMetricsProvider` with event-driven invalidation (`NetworkChange.NetworkAddressChanged` / `NetworkChange.NetworkAvailabilityChanged`) and swapped reused counter dictionaries, cutting direct 100-sample latency by `93.7%` (`8.3ms -> 0.52ms/sample`), per-sample allocations by `74.3%` (`105.3 KB -> 27.07 KB/sample`), and 60s active System Monitor CPU by `50.0%` (`1.196% -> 0.598%` 1-core, `GC=0/0/0`). Added `_rowCache` instance reuse and in-place `ObservableCollection` reconciliation in `WidgetsSettingsViewModel`.
 - Bound the expanded notch header accent dot to the active track's artwork-derived accent color and styled the multi-session `Switch` button as a rounded pill.
+
+### Fixed
+
+- Fixed `SystemMonitorViewModelTests.Stress_120ActivateDeactivateCycles_NeverOverlaps_AndDisposesOnce` CI timing assumption where ThreadPool scheduling can legitimately start 0 or 1 non-overlapping sample between rapid `SetActive(true)`/`SetActive(false)` calls, and added regression tests for `WidgetsSettingsViewModel` row caching and `WindowsSystemMetricsProvider` sampling/reset/disposal (**347 total passing tests**).

@@ -47,9 +47,9 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 ## 5. Performance and Accessibility
 
 - [x] Measure idle CPU (60s Release window: 0.104% 1-core), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
-- [ ] Sustained Release-mode active playback benchmarks
-- [ ] Sustained Release-mode active focus timer and combined media+timer benchmarks
-- [ ] Sustained Release-mode active System Monitor and widget-switching benchmarks (3-min standalone provider verified: handles stable at `335–339`, CPU `0.538%` 1-core; evaluate `GetIfTable2`/cached adapter metadata to cut per-tick `NetworkInterface.GetAllNetworkInterfaces()` allocations)
+- [x] Sustained Release-mode active playback benchmarks (Phase 11A 60s isolated Release STA: collapsed `1.172%` 1-core, expanded `1.637%`, paused `0.208%`, hidden `0.182%`)
+- [x] Sustained Release-mode active focus timer and combined media+timer benchmarks (Phase 11A 60s isolated Release STA: active timer `1.197%–1.867%` 1-core, combined System Monitor + playback + timer `1.015%` 1-core)
+- [x] Sustained Release-mode active System Monitor and widget-switching benchmarks (Phase 11A: cached `NetworkInterface` topology + reused counter dictionaries cut `WindowsSystemMetricsProvider` 100-sample latency by `93.7%` and allocations by `74.3%`; 60s active System Monitor `0.598%` 1-core / `GC=0/0/0`; sustained 2/sec notch widget switching `2.104%` 1-core / `22.03 MB` alloc)
 - [ ] Calendar high-contrast compatibility, long localized month title rendering, and live `More` menu visual verification
 - [ ] Physical display power-off and wake testing
 - [ ] Sleep and resume testing

@@ -125,8 +125,10 @@ public sealed class SystemMonitorViewModelTests
     [Fact]
     public async Task Stress_120ActivateDeactivateCycles_NeverOverlaps_AndDisposesOnce()
     {
+        var calls = 0;
         var provider = new DelegateMetricsProvider(() =>
         {
+            Interlocked.Increment(ref calls);
             Thread.Sleep(1);
             return SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow);
         });
@@ -143,12 +145,17 @@ public sealed class SystemMonitorViewModelTests
         }
 
         Assert.False(vm.IsSamplingActive);
-        Assert.Equal(0, provider.MaxConcurrentCalls);
+        // ThreadPool scheduling may legitimately start 0 or 1 non-overlapping sample between SetActive(true) and SetActive(false).
+        Assert.InRange(provider.MaxConcurrentCalls, 0, 1);
 
         vm.Dispose();
         await WaitForAsync(() => provider.DisposeCount == 1);
         Assert.Equal(1, provider.DisposeCount);
-        Assert.Equal(0, provider.MaxConcurrentCalls);
+        Assert.InRange(provider.MaxConcurrentCalls, 0, 1);
+
+        var callsAfterDispose = Volatile.Read(ref calls);
+        await Task.Delay(80);
+        Assert.Equal(callsAfterDispose, Volatile.Read(ref calls));
     }
 
     [Fact]
@@ -348,5 +355,24 @@ public sealed class SystemMonitorViewModelTests
         public SystemMetricsSnapshot Sample() => onSample();
 
         public void Dispose() => onDispose();
+    }
+
+    [Fact]
+    public void WindowsSystemMetricsProvider_RepeatedSamplingResetAndDispose_IsSafe()
+    {
+        using var provider = new Moxi.Platform.Windows.Monitoring.WindowsSystemMetricsProvider();
+        var s1 = provider.Sample();
+        var s2 = provider.Sample();
+        Assert.NotNull(s1);
+        Assert.NotNull(s2);
+
+        provider.ResetBaselines();
+        var s3 = provider.Sample();
+        Assert.NotNull(s3);
+
+        provider.Dispose();
+        provider.Dispose();
+        var afterDispose = provider.Sample();
+        Assert.Equal(MetricStatus.Pending, afterDispose.Cpu.Status);
     }
 }
