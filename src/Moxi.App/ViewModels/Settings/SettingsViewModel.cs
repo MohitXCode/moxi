@@ -42,7 +42,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             : null;
         Shortcuts = new ShortcutsSettingsViewModel(settingsService, shortcutRegistrationService, uiDispatch);
         Privacy = dataManagementService is not null && clipboardViewModel is not null
-            ? new PrivacySettingsViewModel(dataManagementService, clipboardViewModel, uiDispatch)
+            ? new PrivacySettingsViewModel(
+                dataManagementService,
+                clipboardViewModel,
+                uiDispatch,
+                () =>
+                {
+                    General.DiscardPendingChanges();
+                    Appearance.DiscardPendingChanges();
+                    Widgets.DiscardPendingChanges();
+                })
             : null;
         About = new AboutSettingsViewModel();
     }
@@ -66,14 +75,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         || Appearance.HasPendingChanges
         || Widgets.HasPendingChanges
         || (Behavior?.HasPendingChanges ?? false)
-        || Shortcuts.HasPendingChanges;
+        || Shortcuts.HasPendingChanges
+        || (Privacy?.HasUnresolvedReconciliation ?? false);
 
     public bool HasSaveError =>
         General.HasSaveError
         || Appearance.HasSaveError
         || Widgets.HasSaveError
         || (Behavior?.HasSaveError ?? false)
-        || Shortcuts.HasSaveError;
+        || Shortcuts.HasSaveError
+        || (Privacy?.HasUnresolvedReconciliation ?? false);
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -249,6 +260,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             errors.Add(shortcutsResult.ErrorMessage);
         }
 
+        if (Privacy is { HasUnresolvedReconciliation: true } privacy && !string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage))
+        {
+            errors.Add(privacy.ReconciliationErrorMessage);
+        }
+
         return errors.Count == 0
             ? SettingsReconciliationResult.Ok
             : SettingsReconciliationResult.Fail(string.Join("\n", errors));
@@ -258,6 +274,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         Behavior?.AcknowledgeRollbackFailure();
         Shortcuts.AcknowledgeRollbackFailure();
+        Privacy?.AcknowledgeReconciliationFailure();
     }
 
     public void Dispose()

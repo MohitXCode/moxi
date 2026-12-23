@@ -17,6 +17,10 @@ namespace Moxi.App.Services;
 /// </summary>
 public sealed class DataManagementService
 {
+    public const string SafeSettingsDisplayPath = @"%LOCALAPPDATA%\Moxi\settings.json";
+    public const string SafeNotesDisplayPath = @"%LOCALAPPDATA%\Moxi\notes\notes.dat";
+    public const string SafeTimerDisplayPath = @"%LOCALAPPDATA%\Moxi\timer.json";
+
     private readonly MoxiSettingsService _settingsService;
     private readonly ClipboardViewModel _clipboard;
     private readonly ShelfViewModel _shelf;
@@ -30,6 +34,7 @@ public sealed class DataManagementService
     private readonly string _settingsFilePath;
     private readonly string _notesFilePath;
     private readonly string _timerFilePath;
+    private readonly string _storageRoot;
 
     public DataManagementService(
         MoxiSettingsService settingsService,
@@ -44,7 +49,8 @@ public sealed class DataManagementService
         IShortcutRegistrationService? shortcutService = null,
         string? settingsFilePath = null,
         string? notesFilePath = null,
-        string? timerFilePath = null)
+        string? timerFilePath = null,
+        string? storageRoot = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         ArgumentNullException.ThrowIfNull(clipboard);
@@ -65,9 +71,11 @@ public sealed class DataManagementService
         _clipboardService = clipboardService;
         _startupService = startupService;
         _shortcutService = shortcutService;
+
         var defaultPaths = string.IsNullOrWhiteSpace(settingsFilePath)
             || string.IsNullOrWhiteSpace(notesFilePath)
             || string.IsNullOrWhiteSpace(timerFilePath)
+            || string.IsNullOrWhiteSpace(storageRoot)
             ? new WindowsAppPaths()
             : null;
         _settingsFilePath = string.IsNullOrWhiteSpace(settingsFilePath)
@@ -79,6 +87,21 @@ public sealed class DataManagementService
         _timerFilePath = string.IsNullOrWhiteSpace(timerFilePath)
             ? Path.Combine(defaultPaths!.ConfigDirectory, "timer.json")
             : timerFilePath;
+        _storageRoot = string.IsNullOrWhiteSpace(storageRoot)
+            ? Path.GetDirectoryName(Path.GetFullPath(_settingsFilePath)) ?? defaultPaths!.ConfigDirectory
+            : storageRoot;
+    }
+
+    public bool HasUnresolvedReconciliation { get; private set; }
+
+    public string ReconciliationErrorMessage { get; private set; } = string.Empty;
+
+    public bool HasUnsavedNotesDraft => _notes.HasUnsavedChanges || _notes.IsOverCharacterLimit;
+
+    public void AcknowledgeReconciliationFailure()
+    {
+        HasUnresolvedReconciliation = false;
+        ReconciliationErrorMessage = string.Empty;
     }
 
     public Task<IReadOnlyList<DataCategoryInfo>> GetDataOverviewAsync(CancellationToken cancellationToken = default)
@@ -87,9 +110,9 @@ public sealed class DataManagementService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var settingsBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_settingsFilePath, "settings.json");
-            var notesBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_notesFilePath, "notes.dat");
-            var timerBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_timerFilePath, "timer.json");
+            var settingsBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_settingsFilePath, "settings.json", _storageRoot);
+            var notesBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_notesFilePath, "notes.dat", _storageRoot);
+            var timerBytes = SafeFileCleanup.TryMeasureOwnedStoreBytes(_timerFilePath, "timer.json", _storageRoot);
 
             var notesCount = _notes.GetNotesSnapshot().Count;
             var clipboardCount = _clipboard.Entries.Count;
@@ -97,22 +120,28 @@ public sealed class DataManagementService
 
             var settingsStatus = _settingsService.IsReadOnly
                 ? "Read-only recovery"
-                : settingsBytes.HasValue ? "Stored locally" : "Using defaults";
+                : !settingsBytes.HasValue
+                    ? "Unavailable"
+                    : settingsBytes.Value > 0 ? "Stored locally" : "Using defaults";
 
             var notesStatus = _notes.IsStorageBlocked
                 ? "Storage recovery required"
-                : _notes.HasUnsavedChanges
-                    ? $"{notesCount} {(notesCount == 1 ? "note" : "notes")} · Unsaved edits"
-                    : notesCount == 0
-                        ? "No notes saved"
-                        : $"{notesCount} {(notesCount == 1 ? "note" : "notes")}";
+                : !notesBytes.HasValue
+                    ? "Unavailable"
+                    : _notes.HasUnsavedChanges
+                        ? $"{notesCount} {(notesCount == 1 ? "note" : "notes")} · Unsaved edits"
+                        : notesCount == 0
+                            ? "No notes saved"
+                            : $"{notesCount} {(notesCount == 1 ? "note" : "notes")}";
 
             var timerStatus = _timer.State switch
             {
                 Core.Timer.FocusTimerState.Running => "Active session",
                 Core.Timer.FocusTimerState.Paused => "Paused session",
                 Core.Timer.FocusTimerState.Completed => "Session completed",
-                _ => timerBytes.HasValue ? "Stored locally" : "Default state",
+                _ => !timerBytes.HasValue
+                    ? "Unavailable"
+                    : timerBytes.Value > 0 ? "Stored locally" : "Default state",
             };
 
             var clipboardStatus = _clipboard.IsEnabled
@@ -130,7 +159,7 @@ public sealed class DataManagementService
                     "Application Preferences",
                     "Theme, notch geometry, widget layout, display positioning, and shortcuts.",
                     DataStorageKind.PersistentFile,
-                    _settingsFilePath,
+                    SafeSettingsDisplayPath,
                     settingsBytes,
                     null,
                     settingsStatus),
@@ -139,7 +168,7 @@ public sealed class DataManagementService
                     "Quick Notes",
                     "Personal notes encrypted locally using Windows DPAPI for your user account.",
                     DataStorageKind.PersistentFile,
-                    _notesFilePath,
+                    SafeNotesDisplayPath,
                     notesBytes,
                     notesCount,
                     notesStatus),
@@ -148,7 +177,7 @@ public sealed class DataManagementService
                     "Focus Timer",
                     "Timer durations, daily session counts, and active session recovery state.",
                     DataStorageKind.PersistentFile,
-                    _timerFilePath,
+                    SafeTimerDisplayPath,
                     timerBytes,
                     null,
                     timerStatus),
@@ -189,8 +218,12 @@ public sealed class DataManagementService
     public Task<DataManagementResult> DeleteAllNotesAsync(CancellationToken cancellationToken = default)
     {
         return _notes.DeleteAllNotesAsync(
-            () => Task.Run<(bool Ok, IReadOnlyList<string> Failed)>(
-                () => SafeFileCleanup.DeleteOwnedStoreFiles(_notesFilePath, "notes.dat"),
+            () => Task.Run<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(
+                () =>
+                {
+                    var (allOk, primaryDeleted, failed) = SafeFileCleanup.DeleteOwnedStoreFiles(_notesFilePath, "notes.dat", _storageRoot);
+                    return (allOk, primaryDeleted, failed);
+                },
                 cancellationToken),
             cancellationToken);
     }
@@ -198,13 +231,20 @@ public sealed class DataManagementService
     public Task<DataManagementResult> ResetTimerAsync(CancellationToken cancellationToken = default)
     {
         return _timer.ResetAllStateAsync(
-            () => Task.Run<(bool Ok, IReadOnlyList<string> Failed)>(
-                () => SafeFileCleanup.DeleteOwnedStoreFiles(_timerFilePath, "timer.json"),
+            () => Task.Run<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(
+                () =>
+                {
+                    var (allOk, primaryDeleted, failed) = SafeFileCleanup.DeleteOwnedStoreFiles(_timerFilePath, "timer.json", _storageRoot);
+                    return (allOk, primaryDeleted, failed);
+                },
                 cancellationToken),
             cancellationToken);
     }
 
-    public async Task<DataManagementResult> ResetApplicationPreferencesAsync(CancellationToken cancellationToken = default)
+    public async Task<DataManagementResult> ResetApplicationPreferencesAsync(
+        Action? cancelPendingEdits = null,
+        Action<Action>? runOnUi = null,
+        CancellationToken cancellationToken = default)
     {
         if (_settingsService.IsReadOnly)
         {
@@ -212,51 +252,82 @@ public sealed class DataManagementService
                 "Settings storage is in read-only recovery mode. Resolve the settings file issue before resetting preferences.");
         }
 
-        var previous = _settingsService.Current;
-        var startupWasEnabled = previous.Behavior.StartupOptInConfirmed || previous.LaunchAtStartup;
+        cancellationToken.ThrowIfCancellationRequested();
 
+        // Cancel debounced slider/pending edits first so a delayed save cannot overwrite reset defaults.
+        cancelPendingEdits?.Invoke();
+
+        var previous = _settingsService.Current;
+        var priorStartup = _startupService?.GetState();
+        if (priorStartup?.State == StartupRegistrationState.OwnershipConflict)
+        {
+            return DataManagementResult.Fail(
+                "Windows startup registration is owned by another path. Resolve it in Behavior settings before resetting preferences.");
+        }
+
+        var startupWasEnabled = priorStartup?.State == StartupRegistrationState.Enabled;
         if (_startupService is not null && startupWasEnabled)
         {
             var startupResult = _startupService.SetEnabled(false);
             if (!startupResult.Succeeded)
             {
-                return DataManagementResult.Fail($"Could not disable Windows startup registration: {startupResult.Message}");
+                return DataManagementResult.Fail(
+                    "Could not remove Windows startup registration. Application preferences were not changed.");
             }
         }
 
         var defaultShortcuts = ShortcutSettings.CreateDefault();
         if (_shortcutService is not null)
         {
-            var statuses = _shortcutService.ApplyAll(defaultShortcuts);
+            IReadOnlyList<ShortcutRegistrationStatus> statuses = [];
+            InvokeOnUi(runOnUi, () => statuses = _shortcutService.ApplyAll(defaultShortcuts));
             var failed = statuses.FirstOrDefault(s => !s.OperationSucceeded);
             if (failed is not null)
             {
-                _ = _shortcutService.ApplyAll(previous.Shortcuts);
-                if (_startupService is not null && startupWasEnabled)
+                var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+                if (rollbackError is not null)
                 {
-                    _ = _startupService.SetEnabled(true);
+                    HasUnresolvedReconciliation = true;
+                    ReconciliationErrorMessage = rollbackError;
+                    return DataManagementResult.Fail(rollbackError);
                 }
 
                 return DataManagementResult.Fail(
-                    failed.ErrorMessage ?? "Could not restore default global keyboard shortcuts.");
+                    failed.ErrorMessage ?? "Could not restore default global keyboard shortcuts. Previous settings were preserved.");
             }
         }
 
         try
         {
             await _settingsService.UpdateAsync(_ => new MoxiSettings(), cancellationToken).ConfigureAwait(false);
+            HasUnresolvedReconciliation = false;
+            ReconciliationErrorMessage = string.Empty;
             return DataManagementResult.Ok(
                 "Application preferences restored to defaults. Quick Notes and Focus Timer data were preserved.");
         }
         catch (OperationCanceledException)
         {
-            RollbackNativeRegistrations(previous, startupWasEnabled);
+            var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+            if (rollbackError is not null)
+            {
+                HasUnresolvedReconciliation = true;
+                ReconciliationErrorMessage = rollbackError;
+                return DataManagementResult.Fail(rollbackError);
+            }
+
             return DataManagementResult.Cancelled("Preferences reset was cancelled.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            RollbackNativeRegistrations(previous, startupWasEnabled);
-            return DataManagementResult.Fail($"Could not save default preferences: {ex.Message}");
+            var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+            if (rollbackError is not null)
+            {
+                HasUnresolvedReconciliation = true;
+                ReconciliationErrorMessage = rollbackError;
+                return DataManagementResult.Fail(rollbackError);
+            }
+
+            return DataManagementResult.Fail("Could not save default preferences. Previous settings and OS registrations were restored.");
         }
     }
 
@@ -267,13 +338,23 @@ public sealed class DataManagementService
             return DataManagementResult.Fail("Quick Notes storage is blocked due to a load error and cannot be exported.");
         }
 
+        if (_notes.IsLoading)
+        {
+            return DataManagementResult.Fail("Quick Notes are still loading. Wait for loading to complete before exporting.");
+        }
+
+        if (_notes.IsOverCharacterLimit)
+        {
+            return DataManagementResult.Fail("Your current note exceeds the character limit. Trim the draft before exporting.");
+        }
+
         if (_notes.HasUnsavedChanges)
         {
             var flushed = await _notes.FlushPendingSaveAsync(cancellationToken).ConfigureAwait(false);
             if (!flushed || _notes.HasUnsavedChanges || _notes.IsOverCharacterLimit)
             {
                 return DataManagementResult.Fail(
-                    "Resolve or save your current unsaved note edits before exporting so no text is omitted.");
+                    "Save or resolve your current unsaved note edits before exporting so no text is omitted.");
             }
         }
 
@@ -295,6 +376,11 @@ public sealed class DataManagementService
             return DataManagementResult.Cancelled("Quick Notes export was cancelled.");
         }
 
+        if (IsProtectedInternalStorePath(targetPath))
+        {
+            return DataManagementResult.Fail("Choose a destination outside Moxi's internal configuration directory.");
+        }
+
         try
         {
             var nowUtc = DateTimeOffset.UtcNow;
@@ -304,7 +390,7 @@ public sealed class DataManagementService
 
             await _fileDialogService.WriteUtf8AtomicAsync(targetPath, content, cancellationToken).ConfigureAwait(false);
             return DataManagementResult.Ok(
-                $"Exported {notes.Count} {(notes.Count == 1 ? "note" : "notes")} to {Path.GetFileName(targetPath)}.");
+                $"Exported {notes.Count} {(notes.Count == 1 ? "note" : "notes")} as {(asJson ? "JSON" : "Markdown")}.");
         }
         catch (OperationCanceledException)
         {
@@ -312,7 +398,7 @@ public sealed class DataManagementService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return DataManagementResult.Fail($"Could not export Quick Notes: {ex.Message}");
+            return DataManagementResult.Fail("Could not export Quick Notes to the selected destination.");
         }
     }
 
@@ -392,10 +478,15 @@ public sealed class DataManagementService
             return DataManagementResult.Cancelled("Diagnostic report save was cancelled.");
         }
 
+        if (IsProtectedInternalStorePath(targetPath))
+        {
+            return DataManagementResult.Fail("Choose a destination outside Moxi's internal configuration directory.");
+        }
+
         try
         {
             await _fileDialogService.WriteUtf8AtomicAsync(targetPath, report, cancellationToken).ConfigureAwait(false);
-            return DataManagementResult.Ok($"Saved diagnostic report to {Path.GetFileName(targetPath)}.");
+            return DataManagementResult.Ok("Saved privacy-safe diagnostic report.");
         }
         catch (OperationCanceledException)
         {
@@ -403,20 +494,67 @@ public sealed class DataManagementService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return DataManagementResult.Fail($"Could not save diagnostic report: {ex.Message}");
+            return DataManagementResult.Fail("Could not save diagnostic report to the selected destination.");
         }
     }
 
-    private void RollbackNativeRegistrations(MoxiSettings previous, bool startupWasEnabled)
+    private bool IsProtectedInternalStorePath(string destinationPath)
     {
+        try
+        {
+            var fullDest = Path.GetFullPath(destinationPath);
+            var rootNorm = Path.GetFullPath(_storageRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(fullDest, Path.GetFullPath(_settingsFilePath), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(fullDest, Path.GetFullPath(_notesFilePath), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(fullDest, Path.GetFullPath(_timerFilePath), StringComparison.OrdinalIgnoreCase)
+                || fullDest.StartsWith(rootNorm + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return true;
+        }
+    }
+
+    private string? RollbackNativeRegistrations(
+        MoxiSettings previous,
+        bool startupWasEnabled,
+        Action<Action>? runOnUi)
+    {
+        var errors = new List<string>();
+
         if (_shortcutService is not null)
         {
-            _ = _shortcutService.ApplyAll(previous.Shortcuts);
+            IReadOnlyList<ShortcutRegistrationStatus> rollbackStatuses = [];
+            InvokeOnUi(runOnUi, () => rollbackStatuses = _shortcutService.ApplyAll(previous.Shortcuts));
+            if (rollbackStatuses.Any(s => !s.OperationSucceeded))
+            {
+                errors.Add("Previous global keyboard shortcuts could not be restored.");
+            }
         }
 
         if (_startupService is not null && startupWasEnabled)
         {
-            _ = _startupService.SetEnabled(true);
+            var startupRollback = _startupService.SetEnabled(true);
+            if (!startupRollback.Succeeded)
+            {
+                errors.Add("Previous Windows startup registration could not be restored.");
+            }
+        }
+
+        return errors.Count == 0
+            ? null
+            : $"Preferences reset failed and OS rollback did not complete: {string.Join(" ", errors)}";
+    }
+
+    private static void InvokeOnUi(Action<Action>? runOnUi, Action action)
+    {
+        if (runOnUi is not null)
+        {
+            runOnUi(action);
+        }
+        else
+        {
+            action();
         }
     }
 }

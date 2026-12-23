@@ -126,6 +126,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _selectedIndex = -1;
 
+    private int _deleteInProgress;
+
     public NotesViewModel(
         NoteBook collection,
         INoteStore store,
@@ -164,7 +166,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     {
         UpdateCharacterCount(value);
 
-        if (_suppressContentCallback || !IsEditing || ActiveNoteId is not Guid id)
+        if (_suppressContentCallback || !IsEditing || ActiveNoteId is not Guid id || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -583,7 +585,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     private async Task<bool> FlushCoreAsync(CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (_disposed || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return !IsDirty;
         }
@@ -790,16 +792,26 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Cancels pending autosaves, acquires the save gate, clears all in-memory notes,
-    /// and invokes the optional file deletion delegate.
+    /// Cancels pending autosaves, acquires the save gate, deletes persisted files first,
+    /// and clears in-memory notes only after primary storage deletion succeeds.
     /// </summary>
     public async Task<DataManagementResult> DeleteAllNotesAsync(
-        Func<Task<(bool Ok, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        Func<Task<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
         CancellationToken cancellationToken = default)
     {
         if (_disposed)
         {
             return DataManagementResult.Fail("Notes view model is disposed.");
+        }
+
+        if (IsLoading || !_isLoaded)
+        {
+            return DataManagementResult.Fail("Quick Notes are still loading. Wait for loading to complete before deleting.");
+        }
+
+        if (Interlocked.CompareExchange(ref _deleteInProgress, 1, 0) != 0)
+        {
+            return DataManagementResult.Fail("Quick Notes deletion is already in progress.");
         }
 
         CancelDebounce();
@@ -809,6 +821,31 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         {
             await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var allOk = true;
+            IReadOnlyList<string> failed = [];
+
+            if (deleteFilesAsync is not null)
+            {
+                var result = await deleteFilesAsync().ConfigureAwait(false);
+                allOk = result.Ok;
+                failed = result.Failed;
+
+                // If the primary store could not be deleted, preserve all in-memory notes and drafts.
+                if (!result.PrimaryDeleted)
+                {
+                    return DataManagementResult.Fail(
+                        "Could not delete Quick Notes storage. Your notes and drafts were preserved in memory.",
+                        partial: false,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                await _store.SaveAsync([], cancellationToken).ConfigureAwait(false);
+            }
 
             _collection.LoadFrom([]);
             _lastDeletedNote = null;
@@ -836,31 +873,23 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 RefreshList();
             });
 
-            if (deleteFilesAsync is not null)
+            if (!allOk)
             {
-                var (ok, failed) = await deleteFilesAsync().ConfigureAwait(false);
-                if (!ok)
-                {
-                    return DataManagementResult.Fail(
-                        "In-memory notes were cleared, but some local note files could not be removed.",
-                        partial: true,
-                        failedItems: failed);
-                }
-            }
-            else
-            {
-                await _store.SaveAsync([], cancellationToken).ConfigureAwait(false);
+                return DataManagementResult.Fail(
+                    "Quick Notes were deleted, but some backup files could not be removed.",
+                    partial: true,
+                    failedItems: failed);
             }
 
             return DataManagementResult.Ok("All Quick Notes have been deleted.");
         }
         catch (OperationCanceledException)
         {
-            return DataManagementResult.Fail("Quick Notes deletion was cancelled.");
+            return DataManagementResult.Cancelled("Quick Notes deletion was cancelled. Your notes were preserved.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly.");
+            return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly. Your notes were preserved.");
         }
         finally
         {
@@ -868,6 +897,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             {
                 _saveGate.Release();
             }
+
+            Interlocked.Exchange(ref _deleteInProgress, 0);
         }
     }
 

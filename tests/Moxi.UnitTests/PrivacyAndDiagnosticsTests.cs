@@ -18,7 +18,7 @@ public sealed class PrivacyAndDiagnosticsTests
             ProcessArchitecture: "X64",
             DotNetVersion: ".NET 10.0.0",
             ThemeMode: "Dark\r\nINJECTED",
-            MonitorMode: "Primary",
+            MonitorMode: @"C:\Users\SecretCanary\monitor",
             ClipboardMonitoringStatus: "Disabled",
             StartupState: "Disabled",
             FullscreenDetectionEnabled: true,
@@ -39,6 +39,8 @@ public sealed class PrivacyAndDiagnosticsTests
         Assert.Contains("0.1.0-dev", report, StringComparison.Ordinal);
         Assert.Contains("DarkINJECTED", report, StringComparison.Ordinal);
         Assert.DoesNotContain("\r\nINJECTED", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("SecretCanary", report, StringComparison.Ordinal);
+        Assert.Contains("[Redacted]", report, StringComparison.Ordinal);
         Assert.Contains("Working Set:             48.5 MB", report, StringComparison.Ordinal);
         Assert.Contains("Shortcuts Assigned:      4", report, StringComparison.Ordinal);
     }
@@ -81,34 +83,41 @@ public sealed class PrivacyAndDiagnosticsTests
         try
         {
             var notesPath = Path.Combine(root, "notes.dat");
-            var tmpPath = Path.Combine(root, "notes.dat.tmp");
-            var bakPath = Path.Combine(root, "notes.dat.bak");
-            var corruptPath = Path.Combine(root, "notes.dat.corrupt.bak");
-            var unrelatedPath = Path.Combine(root, "keep.txt");
+            var tmpPath = Path.Combine(root, $"notes.dat.{Guid.NewGuid():N}.tmp");
+            var bakPath = Path.Combine(root, "notes.dat.corrupt-20261223100000.bak");
+            var settingsCorruptPath = Path.Combine(root, $"notes.dat.20261223100000123-{Guid.NewGuid():N}.corrupt.bak");
+            var lookalike1 = Path.Combine(root, "notes.dat.personal-backup.bak");
+            var lookalike2 = Path.Combine(root, "notes.dat.manual-copy.tmp");
+            var lookalike3 = Path.Combine(root, "notes.dat.important.bak");
             var subNotesPath = Path.Combine(sub, "notes.dat");
 
             File.WriteAllText(notesPath, "12345");
             File.WriteAllText(tmpPath, "67");
             File.WriteAllText(bakPath, "8");
-            File.WriteAllText(corruptPath, "90");
-            File.WriteAllText(unrelatedPath, "do-not-delete");
+            File.WriteAllText(settingsCorruptPath, "90");
+            File.WriteAllText(lookalike1, "do-not-delete-1");
+            File.WriteAllText(lookalike2, "do-not-delete-2");
+            File.WriteAllText(lookalike3, "do-not-delete-3");
             File.WriteAllText(subNotesPath, "nested-do-not-delete");
 
-            var bytesBefore = SafeFileCleanup.TryMeasureOwnedStoreBytes(notesPath, "notes.dat");
+            var bytesBefore = SafeFileCleanup.TryMeasureOwnedStoreBytes(notesPath, "notes.dat", root);
             Assert.Equal(10L, bytesBefore);
 
-            var (ok, failed) = SafeFileCleanup.DeleteOwnedStoreFiles(notesPath, "notes.dat");
+            var (ok, primaryDeleted, failed) = SafeFileCleanup.DeleteOwnedStoreFiles(notesPath, "notes.dat", root);
             Assert.True(ok);
+            Assert.True(primaryDeleted);
             Assert.Empty(failed);
 
             Assert.False(File.Exists(notesPath));
             Assert.False(File.Exists(tmpPath));
             Assert.False(File.Exists(bakPath));
-            Assert.False(File.Exists(corruptPath));
-            Assert.True(File.Exists(unrelatedPath));
+            Assert.False(File.Exists(settingsCorruptPath));
+            Assert.True(File.Exists(lookalike1));
+            Assert.True(File.Exists(lookalike2));
+            Assert.True(File.Exists(lookalike3));
             Assert.True(File.Exists(subNotesPath));
 
-            var bytesAfter = SafeFileCleanup.TryMeasureOwnedStoreBytes(notesPath, "notes.dat");
+            var bytesAfter = SafeFileCleanup.TryMeasureOwnedStoreBytes(notesPath, "notes.dat", root);
             Assert.Equal(0L, bytesAfter);
         }
         finally
@@ -136,5 +145,43 @@ public sealed class PrivacyAndDiagnosticsTests
         Assert.Equal("0 B", zero.SizeDisplay);
         Assert.Equal("512 B", bytes.SizeDisplay);
         Assert.Equal("2.0 KB", kb.SizeDisplay);
+    }
+
+    [Fact]
+    public void SafeFileCleanup_RejectsUnexpectedRoot_AndPreservesBackupsWhenPrimaryLocked()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"moxi-lock-{Guid.NewGuid():N}");
+        var otherRoot = Path.Combine(Path.GetTempPath(), $"moxi-other-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(otherRoot);
+
+        try
+        {
+            var timerPath = Path.Combine(root, "timer.json");
+            var backupPath = Path.Combine(root, "timer.json.corrupt-20261223100000.bak");
+            File.WriteAllText(timerPath, "{}");
+            File.WriteAllText(backupPath, "{}");
+
+            var outsideResult = SafeFileCleanup.DeleteOwnedStoreFiles(timerPath, "timer.json", otherRoot);
+            Assert.False(outsideResult.AllSucceeded);
+            Assert.False(outsideResult.PrimaryDeletedOrAbsent);
+            Assert.True(File.Exists(timerPath));
+
+            using (new FileStream(timerPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var lockedResult = SafeFileCleanup.DeleteOwnedStoreFiles(timerPath, "timer.json", root);
+                Assert.False(lockedResult.AllSucceeded);
+                Assert.False(lockedResult.PrimaryDeletedOrAbsent);
+                Assert.True(File.Exists(backupPath));
+            }
+
+            Assert.False(SafeFileCleanup.IsOwnedArtifactName("timer.json.personal-backup.bak", "timer.json"));
+            Assert.False(SafeFileCleanup.IsOwnedArtifactName("timer.json.manual.tmp", "timer.json"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(otherRoot, recursive: true);
+        }
     }
 }

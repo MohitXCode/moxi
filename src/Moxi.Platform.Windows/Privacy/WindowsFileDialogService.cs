@@ -48,6 +48,7 @@ public sealed class WindowsFileDialogService : IDataFileDialogService
         try
         {
             await File.WriteAllTextAsync(tempPath, content, utf8NoBom, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, fullPath, overwrite: true);
         }
         finally

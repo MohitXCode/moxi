@@ -125,6 +125,8 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _errorMessage = string.Empty;
 
+    private int _resetInProgress;
+
     [ObservableProperty]
     private bool _hasError;
 
@@ -676,10 +678,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Stops any active timer, resets timer state and statistics, and deletes persisted timer files.
+    /// Stops any active timer, deletes persisted timer files first, and resets timer state and statistics
+    /// only after primary storage cleanup succeeds.
     /// </summary>
     public async Task<DataManagementResult> ResetAllStateAsync(
-        Func<Task<(bool Ok, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        Func<Task<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
         CancellationToken cancellationToken = default)
     {
         if (_disposed)
@@ -687,11 +690,41 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             return DataManagementResult.Fail("Timer view model is disposed.");
         }
 
+        if (Interlocked.CompareExchange(ref _resetInProgress, 1, 0) != 0)
+        {
+            return DataManagementResult.Fail("Focus Timer reset is already in progress.");
+        }
+
         var acquired = false;
         try
         {
             await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var allOk = true;
+            IReadOnlyList<string> failed = [];
+
+            if (deleteFilesAsync is not null)
+            {
+                var result = await deleteFilesAsync().ConfigureAwait(false);
+                allOk = result.Ok;
+                failed = result.Failed;
+
+                if (!result.PrimaryDeleted)
+                {
+                    return DataManagementResult.Fail(
+                        "Could not remove local Focus Timer storage. Your timer state was preserved.",
+                        partial: false,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                var fresh = new FocusTimerEngine(_timeProvider);
+                await _store.SaveAsync(fresh.CreateSnapshot(), cancellationToken).ConfigureAwait(false);
+            }
 
             CancelCompletionCallback();
             _lastNotifiedSessionId = null;
@@ -716,27 +749,19 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
                 SyncFromEngine();
             });
 
-            if (deleteFilesAsync is not null)
+            if (!allOk)
             {
-                var (ok, failed) = await deleteFilesAsync().ConfigureAwait(false);
-                if (!ok)
-                {
-                    return DataManagementResult.Fail(
-                        "Timer state was reset, but local timer files could not be removed.",
-                        partial: true,
-                        failedItems: failed);
-                }
-            }
-            else
-            {
-                await _store.SaveAsync(_engine.CreateSnapshot(), cancellationToken).ConfigureAwait(false);
+                return DataManagementResult.Fail(
+                    "Timer state was reset, but some backup files could not be removed.",
+                    partial: true,
+                    failedItems: failed);
             }
 
             return DataManagementResult.Ok("Focus Timer state and statistics have been reset.");
         }
         catch (OperationCanceledException)
         {
-            return DataManagementResult.Fail("Focus Timer reset was cancelled.");
+            return DataManagementResult.Cancelled("Focus Timer reset was cancelled.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -748,6 +773,8 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             {
                 _saveGate.Release();
             }
+
+            Interlocked.Exchange(ref _resetInProgress, 0);
         }
     }
 

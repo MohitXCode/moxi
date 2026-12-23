@@ -92,19 +92,31 @@ public sealed class PrivacyDataManagementTests
     private sealed class FakeStartupService : IStartupService
     {
         public bool Enabled { get; set; }
+        public StartupRegistrationState OverrideState { get; set; }
+        public bool HasOverrideState { get; set; }
         public bool FailSetEnabled { get; set; }
+        public bool FailDisableOnly { get; set; }
+        public bool FailEnableOnly { get; set; }
 
-        public StartupRegistrationResult GetState() =>
-            new(true, Enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "OK");
+        public StartupRegistrationResult GetState()
+        {
+            if (HasOverrideState)
+            {
+                return new StartupRegistrationResult(true, OverrideState, "Override");
+            }
+
+            return new StartupRegistrationResult(true, Enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "OK");
+        }
 
         public StartupRegistrationResult SetEnabled(bool enabled)
         {
-            if (FailSetEnabled)
+            if (FailSetEnabled || (!enabled && FailDisableOnly) || (enabled && FailEnableOnly))
             {
                 return new StartupRegistrationResult(false, StartupRegistrationState.Unavailable, "Simulated registry failure");
             }
 
             Enabled = enabled;
+            HasOverrideState = false;
             return GetState();
         }
     }
@@ -229,7 +241,7 @@ public sealed class PrivacyDataManagementTests
             notesPath,
             timerPath);
 
-        var privacyVm = new PrivacySettingsViewModel(dataSvc, clipboardVm);
+        var privacyVm = new PrivacySettingsViewModel(dataSvc, clipboardVm, uiDispatch: a => a());
         return (root, settingsService, clipboardVm, shelfVm, notesVm, timerVm, clipboardSvc, dialogSvc, startupSvc, shortcutSvc, store as InMemorySettingsStore ?? new InMemorySettingsStore(), dataSvc, privacyVm);
     }
 
@@ -432,21 +444,30 @@ public sealed class PrivacyDataManagementTests
             var cancelled = await h.DataSvc.ExportNotesAsync(asJson: false);
             Assert.True(cancelled.IsCancelled);
 
-            // Markdown export
-            var mdPath = Path.Combine(h.RootDir, "export.md");
-            h.DialogSvc.NextPath = mdPath;
-            var mdResult = await h.DataSvc.ExportNotesAsync(asJson: false);
-            Assert.True(mdResult.Succeeded);
-            var mdText = await File.ReadAllTextAsync(mdPath);
-            Assert.Contains("Exported UTF-8 Note ✓", mdText, StringComparison.Ordinal);
+            var exportDir = Path.Combine(Path.GetTempPath(), $"moxi-export-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(exportDir);
+            try
+            {
+                // Markdown export
+                var mdPath = Path.Combine(exportDir, "export.md");
+                h.DialogSvc.NextPath = mdPath;
+                var mdResult = await h.DataSvc.ExportNotesAsync(asJson: false);
+                Assert.True(mdResult.Succeeded);
+                var mdText = await File.ReadAllTextAsync(mdPath);
+                Assert.Contains("Exported UTF-8 Note ✓", mdText, StringComparison.Ordinal);
 
-            // JSON export
-            var jsonPath = Path.Combine(h.RootDir, "export.json");
-            h.DialogSvc.NextPath = jsonPath;
-            var jsonResult = await h.DataSvc.ExportNotesAsync(asJson: true);
-            Assert.True(jsonResult.Succeeded);
-            var jsonText = await File.ReadAllTextAsync(jsonPath);
-            Assert.Contains("Exported UTF-8 Note", jsonText, StringComparison.Ordinal);
+                // JSON export
+                var jsonPath = Path.Combine(exportDir, "export.json");
+                h.DialogSvc.NextPath = jsonPath;
+                var jsonResult = await h.DataSvc.ExportNotesAsync(asJson: true);
+                Assert.True(jsonResult.Succeeded);
+                var jsonText = await File.ReadAllTextAsync(jsonPath);
+                Assert.Contains("Exported UTF-8 Note", jsonText, StringComparison.Ordinal);
+            }
+            finally
+            {
+                Directory.Delete(exportDir, recursive: true);
+            }
         }
         finally
         {
@@ -486,6 +507,128 @@ public sealed class PrivacyDataManagementTests
 
             h.PrivacyVm.CopyDiagnosticReportCommand.Execute(null);
             Assert.Equal(report, h.ClipboardSvc.LastWrittenText);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DataOverview_UsesSafeLocationHints_WithoutPersonalPaths()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.Notes.InitializeAsync();
+            await h.Timer.InitializeAsync();
+
+            var categories = await h.DataSvc.GetDataOverviewAsync();
+            Assert.Equal(5, categories.Count);
+            foreach (var category in categories)
+            {
+                Assert.DoesNotContain(h.RootDir, category.LocationHint, StringComparison.OrdinalIgnoreCase);
+            }
+
+            Assert.Contains(categories, c => c.LocationHint == DataManagementService.SafeSettingsDisplayPath);
+            Assert.Contains(categories, c => c.LocationHint == DataManagementService.SafeNotesDisplayPath);
+            Assert.Contains(categories, c => c.LocationHint == DataManagementService.SafeTimerDisplayPath);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task QuickNotes_DeleteAll_PreservesNotesWhenPrimaryLockedOrCancelled_AndWarnsOnUnsavedDraft()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.Notes.InitializeAsync();
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "Important unsaved draft";
+            await h.Notes.FlushPendingSaveAsync();
+            h.Notes.EditorText = "Important unsaved draft edited";
+            Assert.True(h.Notes.HasUnsavedChanges);
+
+            // Confirmation warns about unsaved draft
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.Contains("Unsaved or over-limit editor drafts", h.PrivacyVm.ConfirmationMessage, StringComparison.Ordinal);
+            h.PrivacyVm.CancelPendingConfirmationCommand.Execute(null);
+
+            // Cancellation before execution preserves note & draft
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var cancelled = await h.DataSvc.DeleteAllNotesAsync(cts.Token);
+                Assert.True(cancelled.IsCancelled);
+                Assert.Single(h.Notes.GetNotesSnapshot());
+                Assert.True(h.Notes.HasUnsavedChanges);
+            }
+
+            // Locked notes.dat prevents in-memory clear
+            var notesFile = Path.Combine(h.RootDir, "notes", "notes.dat");
+            using (new FileStream(notesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var failed = await h.DataSvc.DeleteAllNotesAsync();
+                Assert.False(failed.Succeeded);
+                Assert.Single(h.Notes.GetNotesSnapshot());
+                Assert.Equal("Important unsaved draft edited", h.Notes.EditorText);
+            }
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PreferencesReset_HandlesOwnershipConflict_FailedRollback_Retry_AndExportProtection()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            await h.SettingsService.UpdateAsync(s => s with { Theme = "Light" });
+            await h.Notes.InitializeAsync();
+
+            // Export into Moxi internal store directory must be rejected
+            h.DialogSvc.NextPath = Path.Combine(h.RootDir, "settings.json");
+            var internalExport = await h.DataSvc.ExportNotesAsync(asJson: true);
+            Assert.False(internalExport.Succeeded);
+
+            // Startup ownership conflict blocks reset before modifying anything
+            h.StartupSvc.HasOverrideState = true;
+            h.StartupSvc.OverrideState = StartupRegistrationState.OwnershipConflict;
+            var conflict = await h.DataSvc.ResetApplicationPreferencesAsync();
+            Assert.False(conflict.Succeeded);
+            h.StartupSvc.HasOverrideState = false;
+
+            // Simulate enabled startup + persistence failure + startup rollback failure
+            h.StartupSvc.Enabled = true;
+            h.StartupSvc.FailEnableOnly = true;
+            h.SettingsStore.ThrowOnSave = true;
+
+            h.PrivacyVm.RequestResetPreferencesConfirmationCommand.Execute(null);
+            await h.PrivacyVm.ConfirmPendingActionCommand.ExecuteAsync(null);
+            Assert.True(h.PrivacyVm.HasUnresolvedReconciliation);
+
+            // Retry after clearing failures succeeds and clears unresolved reconciliation
+            h.StartupSvc.FailEnableOnly = false;
+            h.SettingsStore.ThrowOnSave = false;
+            await h.PrivacyVm.RetryPreferencesResetCommand.ExecuteAsync(null);
+            Assert.False(h.PrivacyVm.HasUnresolvedReconciliation);
         }
         finally
         {

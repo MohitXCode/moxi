@@ -28,6 +28,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     private readonly DataManagementService _dataService;
     private readonly ClipboardViewModel _clipboard;
     private readonly Action<Action>? _uiDispatch;
+    private readonly Action? _cancelPendingEdits;
     private readonly SynchronizationContext? _uiContext;
     private CancellationTokenSource? _overviewCts;
     private bool _disposed;
@@ -65,10 +66,17 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private string _diagnosticCopyStatus = string.Empty;
 
+    [ObservableProperty]
+    private bool _hasUnresolvedReconciliation;
+
+    [ObservableProperty]
+    private string _reconciliationErrorMessage = string.Empty;
+
     public PrivacySettingsViewModel(
         DataManagementService dataService,
         ClipboardViewModel clipboard,
-        Action<Action>? uiDispatch = null)
+        Action<Action>? uiDispatch = null,
+        Action? cancelPendingEdits = null)
     {
         ArgumentNullException.ThrowIfNull(dataService);
         ArgumentNullException.ThrowIfNull(clipboard);
@@ -76,7 +84,10 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         _dataService = dataService;
         _clipboard = clipboard;
         _uiDispatch = uiDispatch;
+        _cancelPendingEdits = cancelPendingEdits;
         _uiContext = SynchronizationContext.Current;
+        _hasUnresolvedReconciliation = dataService.HasUnresolvedReconciliation;
+        _reconciliationErrorMessage = dataService.ReconciliationErrorMessage;
 
         _clipboard.PropertyChanged += OnClipboardPropertyChanged;
         _clipboard.Entries.CollectionChanged += OnClipboardEntriesChanged;
@@ -247,10 +258,13 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private void RequestDeleteNotesConfirmation()
     {
+        var draftNotice = _dataService.HasUnsavedNotesDraft
+            ? " Unsaved or over-limit editor drafts will also be permanently discarded."
+            : string.Empty;
         SetConfirmation(
             ActionDeleteNotes,
             "Delete all Quick Notes?",
-            "Permanently deletes all Quick Notes from memory and removes the local encrypted notes store. This cannot be undone.",
+            $"Permanently deletes all Quick Notes from memory and removes the local encrypted notes store.{draftNotice} This cannot be undone.",
             "Delete all notes");
     }
 
@@ -318,7 +332,10 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     result = await _dataService.ResetTimerAsync().ConfigureAwait(false);
                     break;
                 case ActionResetPreferences:
-                    result = await _dataService.ResetApplicationPreferencesAsync().ConfigureAwait(false);
+                    result = await _dataService.ResetApplicationPreferencesAsync(
+                        _cancelPendingEdits,
+                        DispatchToUi).ConfigureAwait(false);
+                    DispatchToUi(SyncReconciliationState);
                     break;
                 default:
                     return;
@@ -335,6 +352,49 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         {
             DispatchToUi(() => IsBusy = false);
         }
+    }
+
+    [RelayCommand]
+    public async Task RetryPreferencesResetAsync()
+    {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var result = await _dataService.ResetApplicationPreferencesAsync(
+                _cancelPendingEdits,
+                DispatchToUi).ConfigureAwait(false);
+            DispatchToUi(() =>
+            {
+                SyncReconciliationState();
+                if (!result.IsCancelled)
+                {
+                    SetStatus(result.Message, isError: !result.Succeeded);
+                }
+            });
+            await RefreshOverviewAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            DispatchToUi(() => IsBusy = false);
+        }
+    }
+
+    [RelayCommand]
+    public void AcknowledgeReconciliationFailure()
+    {
+        _dataService.AcknowledgeReconciliationFailure();
+        SyncReconciliationState();
+    }
+
+    private void SyncReconciliationState()
+    {
+        HasUnresolvedReconciliation = _dataService.HasUnresolvedReconciliation;
+        ReconciliationErrorMessage = _dataService.ReconciliationErrorMessage;
     }
 
     [RelayCommand]

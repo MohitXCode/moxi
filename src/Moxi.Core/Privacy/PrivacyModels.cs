@@ -146,14 +146,25 @@ public static class DiagnosticReportBuilder
             return "Unknown";
         }
 
-        // Strip newlines/control chars so single-line allowlisted fields cannot inject extra lines.
+        // Strip newlines/control chars and reject path-like separators so dynamic providers cannot leak paths.
         var span = value.Trim();
-        var sb = new StringBuilder(span.Length);
+        var sb = new StringBuilder(Math.Min(span.Length, 64));
         foreach (var ch in span)
         {
-            if (!char.IsControl(ch))
+            if (char.IsControl(ch))
             {
-                sb.Append(ch);
+                continue;
+            }
+
+            if (ch is '\\' or '/' or ':')
+            {
+                return "[Redacted]";
+            }
+
+            sb.Append(ch);
+            if (sb.Length >= 64)
+            {
+                break;
             }
         }
 
@@ -240,51 +251,123 @@ public static class SafeFileCleanup
         }
     }
 
-    public static (bool AllSucceeded, List<string> FailedNames) DeleteOwnedStoreFiles(
+    public static bool HasReparsePointInHierarchy(string path, string? stopAtAncestor = null)
+    {
+        try
+        {
+            var current = Path.GetFullPath(path);
+            var stopFull = string.IsNullOrWhiteSpace(stopAtAncestor)
+                ? null
+                : Path.GetFullPath(stopAtAncestor).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            while (!string.IsNullOrEmpty(current))
+            {
+                if (IsReparsePoint(current))
+                {
+                    return true;
+                }
+
+                var normalizedCurrent = current.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (stopFull is not null && string.Equals(normalizedCurrent, stopFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                var parent = Path.GetDirectoryName(current);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                current = parent;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
+        {
+            return true;
+        }
+    }
+
+    public static (bool AllSucceeded, bool PrimaryDeletedOrAbsent, List<string> FailedNames) DeleteOwnedStoreFiles(
         string primaryFilePath,
-        string baseFileName)
+        string baseFileName,
+        string? expectedStorageRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(primaryFilePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseFileName);
 
         var failed = new List<string>();
-        string fullPrimary;
-        string? directory;
-        try
-        {
-            fullPrimary = Path.GetFullPath(primaryFilePath);
-            directory = Path.GetDirectoryName(fullPrimary);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        if (!TryResolveOwnedDirectory(primaryFilePath, baseFileName, expectedStorageRoot, out var fullPrimary, out var directory))
         {
             failed.Add(baseFileName);
-            return (false, failed);
+            return (false, false, failed);
         }
 
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        if (!Directory.Exists(directory))
         {
-            return (true, failed);
+            return (true, true, failed);
         }
 
-        if (IsReparsePoint(directory))
+        if (HasReparsePointInHierarchy(directory, expectedStorageRoot))
         {
             failed.Add(baseFileName);
-            return (false, failed);
+            return (false, false, failed);
         }
 
         var expectedDir = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        IEnumerable<string> candidates;
+        List<string> ownedFiles;
         try
         {
-            candidates = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly);
+            ownedFiles = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
+                .Where(f =>
+                {
+                    try
+                    {
+                        var full = Path.GetFullPath(f);
+                        return full.StartsWith(expectedDir, StringComparison.OrdinalIgnoreCase)
+                            && IsOwnedArtifactName(Path.GetFileName(full), baseFileName);
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                        return false;
+                    }
+                })
+                .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             failed.Add(baseFileName);
-            return (false, failed);
+            return (false, false, failed);
         }
 
-        foreach (var file in candidates)
+        // Delete the primary store file first; if it fails, abort before touching any backup files.
+        var primaryExists = File.Exists(fullPrimary);
+        if (primaryExists)
+        {
+            if (IsReparsePoint(fullPrimary))
+            {
+                failed.Add(baseFileName);
+                return (false, false, failed);
+            }
+
+            try
+            {
+                File.Delete(fullPrimary);
+            }
+            catch (FileNotFoundException)
+            {
+                // Disappeared concurrently; primary is absent.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add(baseFileName);
+                return (false, false, failed);
+            }
+        }
+
+        foreach (var file in ownedFiles)
         {
             string fullFile;
             try
@@ -296,17 +379,12 @@ public static class SafeFileCleanup
                 continue;
             }
 
-            if (!fullFile.StartsWith(expectedDir, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(fullFile, fullPrimary, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             var name = Path.GetFileName(fullFile);
-            if (!IsOwnedArtifactName(name, baseFileName))
-            {
-                continue;
-            }
-
             if (IsReparsePoint(fullFile))
             {
                 failed.Add(name);
@@ -317,50 +395,218 @@ public static class SafeFileCleanup
             {
                 File.Delete(fullFile);
             }
+            catch (FileNotFoundException)
+            {
+                // File disappeared between enumeration and deletion.
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 failed.Add(name);
             }
         }
 
-        return (failed.Count == 0, failed);
+        return (failed.Count == 0, true, failed);
     }
 
-    public static long? TryMeasureOwnedStoreBytes(string primaryFilePath, string baseFileName)
+    public static long? TryMeasureOwnedStoreBytes(
+        string primaryFilePath,
+        string baseFileName,
+        string? expectedStorageRoot = null)
     {
         try
         {
-            var fullPrimary = Path.GetFullPath(primaryFilePath);
-            var directory = Path.GetDirectoryName(fullPrimary);
-            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory) || IsReparsePoint(directory))
+            if (!TryResolveOwnedDirectory(primaryFilePath, baseFileName, expectedStorageRoot, out _, out var directory))
+            {
+                return null;
+            }
+
+            if (!Directory.Exists(directory))
             {
                 return 0;
             }
 
+            if (HasReparsePointInHierarchy(directory, expectedStorageRoot))
+            {
+                return null;
+            }
+
+            var expectedDir = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             long total = 0;
             foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
             {
-                var name = Path.GetFileName(file);
-                if (!IsOwnedArtifactName(name, baseFileName) || IsReparsePoint(file))
+                var full = Path.GetFullPath(file);
+                if (!full.StartsWith(expectedDir, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
-                total += new FileInfo(file).Length;
+                var name = Path.GetFileName(full);
+                if (!IsOwnedArtifactName(name, baseFileName) || IsReparsePoint(full))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    total += new FileInfo(full).Length;
+                }
+                catch (FileNotFoundException)
+                {
+                    // Concurrent deletion of temp file; skip without failing measurement.
+                }
             }
 
             return total;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
         {
             return null;
         }
     }
 
-    public static bool IsOwnedArtifactName(string fileName, string baseFileName) =>
-        string.Equals(fileName, baseFileName, StringComparison.OrdinalIgnoreCase)
-        || (fileName.StartsWith(baseFileName + ".", StringComparison.OrdinalIgnoreCase)
-            && (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-                || fileName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
-                || fileName.EndsWith(".corrupt.bak", StringComparison.OrdinalIgnoreCase)));
+    private static bool TryResolveOwnedDirectory(
+        string primaryFilePath,
+        string baseFileName,
+        string? expectedStorageRoot,
+        out string fullPrimary,
+        out string directory)
+    {
+        fullPrimary = string.Empty;
+        directory = string.Empty;
+
+        try
+        {
+            if (!Path.IsPathRooted(primaryFilePath))
+            {
+                return false;
+            }
+
+            fullPrimary = Path.GetFullPath(primaryFilePath);
+            if (!string.Equals(Path.GetFileName(fullPrimary), baseFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var dir = Path.GetDirectoryName(fullPrimary);
+            if (string.IsNullOrEmpty(dir))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedStorageRoot))
+            {
+                var rootFull = Path.GetFullPath(expectedStorageRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var dirNorm = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var insideRoot = string.Equals(dirNorm, rootFull, StringComparison.OrdinalIgnoreCase)
+                    || dirNorm.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                if (!insideRoot)
+                {
+                    return false;
+                }
+            }
+
+            directory = dir;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Strictly matches only Moxi-owned store artifact names:
+    /// 1) Exact primary name (e.g. notes.dat)
+    /// 2) GUID temp file: &lt;base&gt;.&lt;32-hex&gt;.tmp
+    /// 3) Store backup: &lt;base&gt;.corrupt-&lt;14-digits&gt;.bak
+    /// 4) Settings backup: &lt;base&gt;.&lt;14..20-digits&gt;-&lt;32-hex&gt;.corrupt.bak
+    /// </summary>
+    public static bool IsOwnedArtifactName(string fileName, string baseFileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(baseFileName))
+        {
+            return false;
+        }
+
+        if (string.Equals(fileName, baseFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!fileName.StartsWith(baseFileName + ".", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var suffix = fileName.AsSpan(baseFileName.Length + 1);
+
+        // <32-hex>.tmp
+        if (suffix.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = suffix[..^4];
+            return IsHexToken(token, 32);
+        }
+
+        // corrupt-<14-digits>.bak
+        if (suffix.StartsWith("corrupt-", StringComparison.OrdinalIgnoreCase)
+            && suffix.EndsWith(".bak", StringComparison.OrdinalIgnoreCase))
+        {
+            var digits = suffix.Slice(8, suffix.Length - 12);
+            return IsDigitToken(digits, 14, 20);
+        }
+
+        // <14..20-digits>-<32-hex>.corrupt.bak
+        if (suffix.EndsWith(".corrupt.bak", StringComparison.OrdinalIgnoreCase))
+        {
+            var core = suffix[..^12];
+            var dash = core.IndexOf('-');
+            if (dash <= 0)
+            {
+                return false;
+            }
+
+            var digits = core[..dash];
+            var guid = core[(dash + 1)..];
+            return IsDigitToken(digits, 14, 20) && IsHexToken(guid, 32);
+        }
+
+        return false;
+    }
+
+    private static bool IsHexToken(ReadOnlySpan<char> span, int exactLength)
+    {
+        if (span.Length != exactLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in span)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsDigitToken(ReadOnlySpan<char> span, int minLength, int maxLength)
+    {
+        if (span.Length < minLength || span.Length > maxLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in span)
+        {
+            if (ch < '0' || ch > '9')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
