@@ -67,7 +67,8 @@
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                    Margin="0,0,8,0"
-                   VerticalAlignment="Center" />
+                   VerticalAlignment="Center"
+                   AutomationProperties.LiveSetting="Polite" />
 
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <Button Content="Today"

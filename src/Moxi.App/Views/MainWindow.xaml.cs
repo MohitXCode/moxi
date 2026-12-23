@@ -395,6 +395,8 @@ public partial class MainWindow : Window
             && !MoreWidgetsMenu.IsOpen
             && !MediaPlayer.IsSeeking
             && !ClipboardPanel.IsInteracting
+            && !_viewModel.Clipboard.IsConfirmingClear
+            && !_viewModel.Clipboard.IsConfirmingDisable
             && !ShelfPanel.IsDraggingOut
             && !_dragSession.IsActive
             && !_viewModel.Shelf.IsConfirmingClear
@@ -1056,6 +1058,14 @@ public partial class MainWindow : Window
         MoreWidgetsMenu.IsOpen = true;
     }
 
+    private void OnMoreWidgetsMenuClosed(object? sender, RoutedEventArgs e)
+    {
+        if (IsKeyboardFocusWithin || NavMoreButton.IsKeyboardFocused)
+        {
+            NavMoreButton.Focus();
+        }
+    }
+
     private void SyncMediaPresentation()
     {
         var hasMedia = _viewModel.Media.HasActiveMedia;
@@ -1631,6 +1641,10 @@ public partial class MainWindow : Window
         if (_viewModel.StateMachine.IsExpandedOrExpanding)
         {
             OverlayWindowHelper.ActivateForKeyboard(this);
+            if (!IsKeyboardFocusWithin)
+            {
+                PinButton.Focus();
+            }
         }
 
         _trayIconService.UpdateState(IsVisible, _viewModel.StateMachine.IsPinned, _viewModel.HoverToExpand);

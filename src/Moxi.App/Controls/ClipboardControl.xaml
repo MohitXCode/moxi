@@ -19,6 +19,23 @@
       <Setter Property="Padding" Value="14,7" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FocusVisualStyle">
+        <Setter.Value>
+          <Style>
+            <Setter Property="Control.Template">
+              <Setter.Value>
+                <ControlTemplate>
+                  <Rectangle Margin="-2"
+                             RadiusX="9"
+                             RadiusY="9"
+                             Stroke="{DynamicResource MoxiPrimaryTextBrush}"
+                             StrokeThickness="1.5" />
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -50,6 +67,23 @@
       <Setter Property="Padding" Value="11,5" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FocusVisualStyle">
+        <Setter.Value>
+          <Style>
+            <Setter Property="Control.Template">
+              <Setter.Value>
+                <ControlTemplate>
+                  <Rectangle Margin="-2"
+                             RadiusX="9"
+                             RadiusY="9"
+                             Stroke="{DynamicResource MoxiAccentBrush}"
+                             StrokeThickness="1.5" />
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -229,14 +263,21 @@
                         Padding="10,6"
                         Margin="0,0,0,4"
                         Cursor="Hand"
-                        MouseLeftButtonUp="OnEntryRowClick">
+                        BorderThickness="1"
+                        MouseLeftButtonUp="OnEntryRowClick"
+                        AutomationProperties.Name="{Binding PreviewText}">
                   <Border.Style>
                     <Style TargetType="Border">
                       <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
+                      <Setter Property="BorderBrush" Value="Transparent" />
                       <Style.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                           <Setter Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
                         </Trigger>
+                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                          <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+                          <Setter Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+                        </DataTrigger>
                       </Style.Triggers>
                     </Style>
                   </Border.Style>
@@ -354,10 +395,10 @@
               Padding="0,8,0,0"
               Margin="0,6,0,0">
         <Grid>
-          <!-- Normal footer -->
-          <DockPanel LastChildFill="False">
-            <DockPanel.Style>
-              <Style TargetType="DockPanel">
+          <!-- Normal footer (2-row responsive Grid prevents status/button clipping at any text size) -->
+          <Grid>
+            <Grid.Style>
+              <Style TargetType="Grid">
                 <Setter Property="Visibility" Value="Visible" />
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding IsConfirmingClear}" Value="True">
@@ -368,36 +409,54 @@
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
-            </DockPanel.Style>
-            <Button DockPanel.Dock="Left"
-                    Content="{Binding PauseButtonLabel}"
-                    Command="{Binding TogglePauseCommand}"
-                    Style="{StaticResource MoxiSecondaryPillButton}"
-                    Click="OnActionClick"
-                    AutomationProperties.Name="Pause or resume clipboard monitoring" />
-            <TextBlock DockPanel.Dock="Left"
+            </Grid.Style>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <Button Grid.Column="0"
+                      Content="{Binding PauseButtonLabel}"
+                      Command="{Binding TogglePauseCommand}"
+                      Style="{StaticResource MoxiSecondaryPillButton}"
+                      Click="OnActionClick"
+                      AutomationProperties.AutomationId="ClipboardPauseButton"
+                      AutomationProperties.Name="Pause or resume clipboard monitoring" />
+              <Button Grid.Column="2"
+                      Content="Clear"
+                      Command="{Binding RequestClearCommand}"
+                      Style="{StaticResource MoxiSecondaryPillButton}"
+                      Click="OnActionClick"
+                      ToolTip="Clear all history entries"
+                      AutomationProperties.AutomationId="ClipboardClearButton"
+                      AutomationProperties.Name="Clear clipboard history" />
+              <Button Grid.Column="3"
+                      Content="Disable"
+                      Command="{Binding RequestDisableCommand}"
+                      Style="{StaticResource MoxiSecondaryPillButton}"
+                      Click="OnActionClick"
+                      Margin="6,0,0,0"
+                      ToolTip="Disable monitoring and erase all history including pinned entries"
+                      AutomationProperties.AutomationId="ClipboardDisableButton"
+                      AutomationProperties.Name="Disable and erase clipboard history" />
+            </Grid>
+
+            <TextBlock Grid.Row="1"
                        Text="{Binding FeedbackText}"
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiAccentBrush}"
-                       VerticalAlignment="Center"
-                       Margin="8,0,0,0"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="2,4,0,0"
+                       AutomationProperties.LiveSetting="Polite"
                        Visibility="{Binding HasFeedback, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <Button DockPanel.Dock="Right"
-                    Content="Disable"
-                    Command="{Binding RequestDisableCommand}"
-                    Style="{StaticResource MoxiSecondaryPillButton}"
-                    Click="OnActionClick"
-                    Margin="6,0,0,0"
-                    ToolTip="Disable monitoring and erase all history including pinned entries"
-                    AutomationProperties.Name="Disable and erase clipboard history" />
-            <Button DockPanel.Dock="Right"
-                    Content="Clear"
-                    Command="{Binding RequestClearCommand}"
-                    Style="{StaticResource MoxiSecondaryPillButton}"
-                    Click="OnActionClick"
-                    ToolTip="Clear all history entries"
-                    AutomationProperties.Name="Clear clipboard history" />
-          </DockPanel>
+          </Grid>
 
           <!-- Clear confirmation row -->
           <DockPanel LastChildFill="False"

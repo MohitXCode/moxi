@@ -69,6 +69,31 @@ public partial class MediaPlayerControl : UserControl
         }
     }
 
+    private async void OnSeekKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_viewModel is null || !_viewModel.CanSeek)
+        {
+            return;
+        }
+
+        double? target = e.Key switch
+        {
+            Key.Left => Math.Clamp(_viewModel.ProgressFraction - 0.05, 0.0, 1.0),
+            Key.Right => Math.Clamp(_viewModel.ProgressFraction + 0.05, 0.0, 1.0),
+            Key.Home => 0.0,
+            Key.End => 1.0,
+            _ => null,
+        };
+
+        if (target is { } fraction)
+        {
+            e.Handled = true;
+            _viewModel.BeginSeek();
+            await _viewModel.CommitSeekAsync(fraction);
+            UpdateSeekVisual();
+        }
+    }
+
     private void OnSeekTrackSizeChanged(object sender, SizeChangedEventArgs e) => UpdateSeekVisual();
 
     private void UpdateSeekVisual()

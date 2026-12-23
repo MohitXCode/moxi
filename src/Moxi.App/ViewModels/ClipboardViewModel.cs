@@ -39,6 +39,9 @@ public sealed partial class ClipboardEntryItem : ObservableObject
     [ObservableProperty]
     private bool _isPinned;
 
+    [ObservableProperty]
+    private bool _isSelected;
+
     public void Update(string previewText, string rawText, string relativeTime, bool isPinned)
     {
         PreviewText = previewText;
@@ -114,6 +117,14 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             : "Active (memory only)";
 
     partial void OnSearchQueryChanged(string value) => RefreshList();
+
+    partial void OnSelectedEntryChanged(ClipboardEntryItem? value)
+    {
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            Entries[i].IsSelected = ReferenceEquals(Entries[i], value);
+        }
+    }
 
     partial void OnIsEnabledChanged(bool value)
     {

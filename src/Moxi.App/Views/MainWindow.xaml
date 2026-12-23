@@ -36,8 +36,23 @@
           MouseLeftButtonUp="OnNotchLeftClick"
           MouseRightButtonUp="OnNotchRightClick"
           Focusable="True"
-          FocusVisualStyle="{x:Null}"
+          AutomationProperties.AutomationId="NotchSurface"
           AutomationProperties.Name="Moxi notch surface">
+      <Path.FocusVisualStyle>
+        <Style>
+          <Setter Property="Control.Template">
+            <Setter.Value>
+              <ControlTemplate>
+                <Rectangle Margin="2"
+                           RadiusX="14"
+                           RadiusY="14"
+                           Stroke="{DynamicResource MoxiAccentBrush}"
+                           StrokeThickness="1.5" />
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </Path.FocusVisualStyle>
       <Path.ContextMenu>
         <ContextMenu x:Name="NotchContextMenu" Style="{StaticResource MoxiContextMenuStyle}">
           <MenuItem x:Name="MenuPinItem"
@@ -261,6 +276,7 @@
                       Margin="0,0,6,0"
                       Click="OnNavMoreClick"
                       ToolTip="More widgets"
+                      AutomationProperties.AutomationId="NavMoreButton"
                       AutomationProperties.Name="More widgets menu">
                 <Path Width="13"
                       Height="13"
@@ -268,7 +284,9 @@
                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z" />
                 <Button.ContextMenu>
-                  <ContextMenu x:Name="MoreWidgetsMenu" Style="{StaticResource MoxiContextMenuStyle}" />
+                  <ContextMenu x:Name="MoreWidgetsMenu"
+                               Style="{StaticResource MoxiContextMenuStyle}"
+                               Closed="OnMoreWidgetsMenuClosed" />
                 </Button.ContextMenu>
               </Button>
 
@@ -278,6 +296,7 @@
                       Width="28"
                       Height="28"
                       ToolTip="Pin notch open"
+                      AutomationProperties.AutomationId="PinButton"
                       AutomationProperties.Name="Pin or unpin Moxi notch">
                 <Path Width="13"
                       Height="13"
