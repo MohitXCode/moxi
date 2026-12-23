@@ -64,14 +64,15 @@ public static class Program
         const bool isPreview = false;
 #endif
 
-        using var singleInstance = isPreview ? null : new SingleInstanceGuard();
+        var appPaths = isPreview ? null : new WindowsAppPaths();
+        using var singleInstance = isPreview ? null : new SingleInstanceGuard(appPaths);
         if (singleInstance is not null && !singleInstance.IsPrimaryInstance)
         {
             return;
         }
 
         using var host = Host.CreateDefaultBuilder(args)
-            .ConfigureServices(services => ConfigureServices(services, isPreview,
+            .ConfigureServices(services => ConfigureServices(services, isPreview, appPaths,
 #if DEBUG
                 args,
                 previewScenario,
@@ -348,9 +349,17 @@ public static class Program
         }
     }
 
-    private static void ConfigureServices(IServiceCollection services, bool isPreview, string[]? args, string? previewScenario, string? previewMonitorScenario)
+    private static void ConfigureServices(IServiceCollection services, bool isPreview, WindowsAppPaths? appPaths, string[]? args, string? previewScenario, string? previewMonitorScenario)
     {
-        services.AddSingleton<IAppPaths, WindowsAppPaths>();
+        if (appPaths is not null)
+        {
+            services.AddSingleton<IAppPaths>(appPaths);
+        }
+        else
+        {
+            services.AddSingleton<IAppPaths, WindowsAppPaths>();
+        }
+
         services.AddSingleton<IPlatformWindowService, WindowsPlatformWindowService>();
         services.AddSingleton<ISettingsStore>(provider =>
         {
@@ -365,9 +374,18 @@ public static class Program
         });
         services.AddSingleton<MoxiSettingsService>();
         services.AddSingleton<ThemeService>();
-        services.AddSingleton<IStartupService, WindowsStartupService>();
+        if (appPaths?.IsSandboxed == true)
+        {
+            services.AddSingleton<IStartupService, SandboxedStartupService>();
+            services.AddSingleton<IShortcutRegistrationService, SandboxedShortcutService>();
+        }
+        else
+        {
+            services.AddSingleton<IStartupService, WindowsStartupService>();
+            services.AddSingleton<IShortcutRegistrationService, WindowsHotkeyService>();
+        }
+
         services.AddSingleton<IFullscreenService, WindowsFullscreenService>();
-        services.AddSingleton<IShortcutRegistrationService, WindowsHotkeyService>();
         services.AddSingleton<IDiagnosticEnvironmentProvider, WindowsDiagnosticInfoProvider>();
         services.AddSingleton<IDataFileDialogService, WindowsFileDialogService>();
         services.AddSingleton(provider =>
@@ -698,4 +716,59 @@ public static class Program
         }
     }
 #endif
+
+    private sealed class SandboxedStartupService : IStartupService
+    {
+        private bool _enabled;
+
+        public StartupRegistrationResult GetState() =>
+            new(true, _enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "Sandboxed profile.");
+
+        public StartupRegistrationResult SetEnabled(bool enabled)
+        {
+            _enabled = enabled;
+            return new StartupRegistrationResult(true, _enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "Sandboxed profile.");
+        }
+    }
+
+    private sealed class SandboxedShortcutService : IShortcutRegistrationService
+    {
+        private readonly Dictionary<ShortcutAction, ShortcutRegistrationStatus> _statuses = [];
+
+        public event EventHandler<ShortcutAction>? ShortcutPressed { add { } remove { } }
+
+        public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses => _statuses;
+
+        public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding)
+        {
+            var status = new ShortcutRegistrationStatus(
+                binding.Action,
+                OperationSucceeded: true,
+                IsRegistered: binding.IsAssigned && binding.Gesture is not null,
+                EffectiveGesture: binding.Gesture,
+                RequestedGesture: binding.Gesture,
+                NativeErrorCode: 0,
+                ErrorMessage: null);
+            _statuses[binding.Action] = status;
+            return status;
+        }
+
+        public IReadOnlyList<ShortcutRegistrationStatus> ApplyAll(ShortcutSettings settings)
+        {
+            var list = new List<ShortcutRegistrationStatus>(4);
+            foreach (ShortcutAction action in Enum.GetValues<ShortcutAction>())
+            {
+                list.Add(ApplyBinding(settings.GetBinding(action)));
+            }
+
+            return list;
+        }
+
+        public string GetDisplayGesture(ShortcutAction action) =>
+            _statuses.TryGetValue(action, out var s) && s.EffectiveGesture is { } g ? g.DisplayText : string.Empty;
+
+        public void Dispose()
+        {
+        }
+    }
 }

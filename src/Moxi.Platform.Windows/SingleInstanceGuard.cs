@@ -1,44 +1,22 @@
 namespace Moxi.Platform.Windows;
 
 /// <summary>
-/// Prevents duplicate Moxi instances from running simultaneously in the same user session.
+/// Prevents duplicate Moxi instances from running simultaneously against the same configuration store.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
-    private const string MutexName = @"Local\Moxi.DesktopNotch.SingleInstance";
-
     private readonly Mutex _mutex;
     private readonly bool _ownsMutex;
     private bool _disposed;
 
-    public SingleInstanceGuard()
+    public SingleInstanceGuard(WindowsAppPaths? appPaths = null)
     {
-        var isolatedId = Environment.GetEnvironmentVariable("MOXI_ISOLATED_INSTANCE");
-        var name = string.IsNullOrWhiteSpace(isolatedId)
-            ? MutexName
-            : $"{MutexName}.{SanitizeSegment(isolatedId)}";
-        _mutex = new Mutex(initiallyOwned: true, name, out _ownsMutex);
+        var paths = appPaths ?? new WindowsAppPaths();
+        MutexName = paths.SingleInstanceMutexName;
+        _mutex = new Mutex(initiallyOwned: true, MutexName, out _ownsMutex);
     }
 
-    private static string SanitizeSegment(string value)
-    {
-        Span<char> buffer = stackalloc char[Math.Min(value.Length, 32)];
-        var count = 0;
-        foreach (var ch in value)
-        {
-            if (count >= buffer.Length)
-            {
-                break;
-            }
-
-            if (char.IsLetterOrDigit(ch) || ch is '-' or '_')
-            {
-                buffer[count++] = ch;
-            }
-        }
-
-        return count > 0 ? new string(buffer[..count]) : "isolated";
-    }
+    public string MutexName { get; }
 
     public bool IsPrimaryInstance => _ownsMutex;
 

@@ -118,6 +118,50 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
         return NativeMethods.GetMonitorInfoW(hMon, ref info) ? info.DeviceName : null;
     }
 
+    public static bool TryGetWindowPhysicalRect(Window window, out int left, out int top, out int width, out int height)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            left = rect.Left;
+            top = rect.Top;
+            width = Math.Max(1, rect.Right - rect.Left);
+            height = Math.Max(1, rect.Bottom - rect.Top);
+            return true;
+        }
+
+        left = 0;
+        top = 0;
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    public static string? GetMonitorDeviceNameForWindow(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var hMon = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var info = new NativeMethods.MONITORINFOEX
+        {
+            Size = Marshal.SizeOf<NativeMethods.MONITORINFOEX>(),
+            DeviceName = string.Empty,
+        };
+
+        return NativeMethods.GetMonitorInfoW(hMon, ref info) ? info.DeviceName : null;
+    }
+
     public static bool SetWindowPositionPhysical(Window window, int x, int y, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(window);

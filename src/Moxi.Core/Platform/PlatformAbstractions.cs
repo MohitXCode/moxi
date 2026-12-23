@@ -141,4 +141,6 @@ public interface IAppPaths
     string ConfigDirectory { get; }
 
     string SettingsFilePath { get; }
+
+    bool IsSandboxed => false;
 }
