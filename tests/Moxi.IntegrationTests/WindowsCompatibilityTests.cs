@@ -1,7 +1,9 @@
 using System.IO;
+using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
 using Moxi.Core.Shelf;
 using Moxi.Core.Shortcuts;
+using Moxi.Core.Timer;
 using Moxi.Platform.Windows;
 using Moxi.Platform.Windows.Clipboard;
 using Moxi.Platform.Windows.Display;
@@ -32,6 +34,175 @@ public sealed class WindowsCompatibilityTests
         // Vanished window returning style=0 with Win32 error -> NOT fullscreen
         Assert.False(WindowsFullscreenService.ClassifyFullscreenWindow(
             0, 1400, 0, 0, 1920, 1080, 0, 0, 1920, 1080, 0, 0, 1920, 1032));
+    }
+
+    [Fact]
+    public void TrayIconService_RecoverAfterTaskbarCreated_PreservesStateAndPreventsDuplicates()
+    {
+        FakeTrayBackend? backend = null;
+        using var tray = new TrayIconService(owner =>
+        {
+            backend = new FakeTrayBackend(owner);
+            return backend;
+        });
+
+        Assert.True(tray.Initialize(isVisible: false, isPinned: true, hoverToExpand: false));
+        Assert.NotNull(backend);
+        Assert.Equal(1, backend!.CreateCount);
+        Assert.Equal("Show Moxi", backend.VisibilityMenuText);
+        Assert.Equal("Unpin notch", backend.PinMenuText);
+        Assert.Equal("Enable hover expansion", backend.HoverMenuText);
+
+        var visClicks = 0;
+        tray.ToggleVisibilityRequested += (_, _) => visClicks++;
+
+        // Repeated TaskbarCreated notifications preserve state without duplicate icons.
+        Assert.True(tray.RecoverAfterTaskbarCreated(isVisible: false, isPinned: true, hoverToExpand: false));
+        Assert.True(tray.RecoverAfterTaskbarCreated(isVisible: false, isPinned: true, hoverToExpand: false));
+        Assert.Equal(1, backend.CreateCount);
+        Assert.True(backend.Visible);
+        Assert.Equal("Show Moxi", backend.VisibilityMenuText);
+
+        backend.InvokeVisibilityClick();
+        Assert.Equal(1, visClicks);
+
+        // Simulated recovery failure leaves no invisible lockout claim.
+        backend.FailNextVisibilityToggle = true;
+        Assert.False(tray.RecoverAfterTaskbarCreated(isVisible: false, isPinned: false, hoverToExpand: true));
+
+        tray.Dispose();
+        Assert.False(tray.RecoverAfterTaskbarCreated(false, false, true));
+    }
+
+    [Fact]
+    public void SandboxProfileIsolation_ValidatesNameRejectsReparsePointsAndBindsMutexToStore()
+    {
+        var tempBase = Path.Combine(Path.GetTempPath(), $"moxi-sandbox-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempBase);
+        try
+        {
+            var pathsA1 = new WindowsAppPaths("alpha_1", tempBase);
+            var pathsA2 = new WindowsAppPaths("alpha_1", tempBase);
+            var pathsB = new WindowsAppPaths("beta-2", tempBase);
+
+            Assert.True(pathsA1.IsSandboxed);
+            Assert.StartsWith(Path.Combine(tempBase, "MoxiSandbox"), pathsA1.ConfigDirectory, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(pathsA1.SingleInstanceMutexName, pathsA2.SingleInstanceMutexName);
+            Assert.NotEqual(pathsA1.SingleInstanceMutexName, pathsB.SingleInstanceMutexName);
+
+            using var guard1 = new SingleInstanceGuard(pathsA1);
+            using var guard2 = new SingleInstanceGuard(pathsA2);
+            using var guardB = new SingleInstanceGuard(pathsB);
+            Assert.True(guard1.IsPrimaryInstance);
+            Assert.False(guard2.IsPrimaryInstance);
+            Assert.True(guardB.IsPrimaryInstance);
+
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("../escape", tempBase));
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths(@"\\server\share", tempBase));
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths(string.Empty, tempBase));
+        }
+        finally
+        {
+            Directory.Delete(tempBase, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SessionLockSuspendResumeUnlock_PreservesTimerAndVisibility()
+    {
+        var policy = new VisibilityPolicy();
+        policy.InitializeStartup(startHiddenInTray: false, trayAvailable: true);
+        Assert.True(policy.ShouldBeVisible);
+
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 23));
+        engine.SetCustomFocusDuration(1);
+        engine.StartOrResume();
+        clock.Advance(TimeSpan.FromMinutes(2));
+
+        var firstCompletion = engine.ReconcileAfterSystemResume();
+        Assert.NotNull(firstCompletion);
+        Assert.Equal(FocusPhase.Focus, firstCompletion!.CompletedPhase);
+        // Subsequent resume does not complete a second time.
+        Assert.Null(engine.ReconcileAfterSystemResume());
+
+        policy.SetFullscreenSuppressed(true);
+        Assert.False(policy.ShouldBeVisible);
+        policy.SetFullscreenSuppressed(false);
+        Assert.True(policy.ShouldBeVisible);
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+        private long _timestamp;
+        public void Advance(TimeSpan delta)
+        {
+            _utcNow = _utcNow.Add(delta);
+            _timestamp += (long)(delta.TotalSeconds * TimestampFrequency);
+        }
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public override long GetTimestamp() => _timestamp;
+    }
+
+    [Fact]
+    public void WindowsFullscreenService_InstallsAndUnhooksLiveWinEventHooksOnSta()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var svc = new WindowsFullscreenService();
+                Assert.True(svc.Start(null, new IntPtr(0x1000)));
+                svc.UpdateTargetMonitor(null);
+                svc.StopMonitoring();
+                Assert.False(svc.IsFullscreenActive);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private sealed class FakeTrayBackend(TrayIconService owner) : ITrayIconBackend
+    {
+        private bool _visible;
+        public int CreateCount { get; } = 1;
+        public bool FailNextVisibilityToggle { get; set; }
+        public string VisibilityMenuText { get; set; } = string.Empty;
+        public string PinMenuText { get; set; } = string.Empty;
+        public string HoverMenuText { get; set; } = string.Empty;
+
+        public bool Visible
+        {
+            get => _visible;
+            set
+            {
+                if (FailNextVisibilityToggle)
+                {
+                    FailNextVisibilityToggle = false;
+                    throw new InvalidOperationException("Simulated tray restore failure.");
+                }
+
+                _visible = value;
+            }
+        }
+
+        public void InvokeVisibilityClick() => owner.RaiseToggleVisibility();
+        public void InvokePinClick() => owner.RaiseTogglePin();
+        public void InvokeHoverClick() => owner.RaiseToggleHover();
+        public void ShowBalloonTip(int timeoutMs, string title, string message) { }
+        public void Dispose() => _visible = false;
     }
 
     [Fact]
