@@ -813,6 +813,13 @@ public sealed class PrivacyDataManagementTests
             release.SetResult((true, true, []));
             var result = await resetTask.WaitAsync(TimeSpan.FromSeconds(2));
             Assert.True(result.Succeeded);
+
+            var resetDeadline = DateTime.UtcNow.AddSeconds(2);
+            while (h.Timer.IsResetting && DateTime.UtcNow < resetDeadline)
+            {
+                await Task.Delay(10);
+            }
+
             Assert.False(h.Timer.IsResetting);
             Assert.Equal(FocusTimerState.Idle, h.Timer.State);
         }
