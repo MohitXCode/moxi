@@ -969,4 +969,88 @@ public sealed class PrivacyDataManagementTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task QueuedDispatcher_CancellationWhileQueued_PreventsLateNativeExecution_AndAsyncShutdownReconciles()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            await h.SettingsService.UpdateAsync(s => s with { Theme = "Light" });
+            await h.Notes.InitializeAsync();
+            await h.Timer.InitializeAsync();
+
+            var queuedCallbacks = new Queue<Action>();
+            Action<Action> queuedUiDispatch = action => queuedCallbacks.Enqueue(action);
+
+            // Force unresolved reconciliation first (via sync dispatch)
+            h.ShortcutSvc.FailNextApply = true;
+            var failRes = await h.DataSvc.ResetApplicationPreferencesAsync();
+            Assert.False(failRes.Succeeded);
+            Assert.True(h.DataSvc.HasUnresolvedReconciliation);
+            h.ShortcutSvc.FailNextApply = false;
+
+            using var privacyVm = new PrivacySettingsViewModel(
+                h.DataSvc,
+                h.Clipboard,
+                uiDispatch: queuedUiDispatch);
+
+            // 1. Cancel while queued: callback is enqueued, then cancelled before queue drains.
+            using var cts = new CancellationTokenSource();
+            var retryTask = privacyVm.RetryRollbackRestorationAsync(cts.Token);
+            Assert.Single(queuedCallbacks);
+
+            cts.Cancel();
+            var cancelResult = await retryTask.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(cancelResult.Succeeded);
+
+            // Drain late callback: cancelled work MUST NOT invoke ApplyAll!
+            var applyBeforeDrain = h.ShortcutSvc.LastApplied;
+            queuedCallbacks.Dequeue().Invoke();
+            Assert.Same(applyBeforeDrain, h.ShortcutSvc.LastApplied);
+            Assert.True(h.DataSvc.HasUnresolvedReconciliation);
+
+            // 2. Async shutdown reconciliation via promptSettingsFailureAsync with delayed dispatcher
+            var delayRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var settingsVm = new SettingsViewModel(
+                h.SettingsService,
+                clipboardViewModel: h.Clipboard,
+                startupService: h.StartupSvc,
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: h.DataSvc,
+                uiDispatch: a => a());
+
+            // Simulate FlushPendingAsync failing once, then promptSettingsFailureAsync awaiting DiscardPendingChangesAsync
+            h.ShortcutSvc.FailNextApply = true;
+            var canExit = await ShutdownCoordinator.RunAsync(
+                hasUnsavedNotes: () => h.Notes.HasUnsavedChanges,
+                flushNotesAsync: () => h.Notes.FlushPendingSaveAsync(),
+                promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+                flushTimerAsync: () => h.Timer.FlushPendingSavesAsync(),
+                promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+                cancelTimerShutdown: () => h.Timer.CancelShutdown(),
+                flushSettingsAsync: () => settingsVm.FlushPendingAsync(),
+                hasUnsavedSettings: () => settingsVm.HasPendingChanges,
+                promptSettingsFailureAsync: async () =>
+                {
+                    // Allow restoration to succeed during async discard
+                    h.ShortcutSvc.FailNextApply = false;
+                    await Task.Yield();
+                    var rb = await settingsVm.DiscardPendingChangesAsync();
+                    Assert.True(rb.Succeeded);
+                    return ShutdownFailureChoice.Discard;
+                });
+
+            Assert.True(canExit);
+            Assert.False(h.DataSvc.HasUnresolvedReconciliation);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
 }

@@ -403,30 +403,24 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             : SettingsReconciliationResult.Fail(result.Message);
     }
 
-    public SettingsReconciliationResult RetryRollbackRestoration() =>
-        RetryRollbackRestorationAsync().GetAwaiter().GetResult();
-
-    private Task<IReadOnlyList<ShortcutRegistrationStatus>> DispatchShortcutsAsync(
+    private async Task<IReadOnlyList<ShortcutRegistrationStatus>> DispatchShortcutsAsync(
         Func<IReadOnlyList<ShortcutRegistrationStatus>> work,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (_uiDispatchAsync is not null)
         {
-            return _uiDispatchAsync(work, cancellationToken);
+            return await _uiDispatchAsync(work, cancellationToken).ConfigureAwait(false);
         }
 
         if (_uiDispatch is not null)
         {
-            if (_uiContext is not null && SynchronizationContext.Current == _uiContext)
-            {
-                return Task.FromResult(work());
-            }
-
             var tcs = new TaskCompletionSource<IReadOnlyList<ShortcutRegistrationStatus>>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
             _uiDispatch(() =>
             {
-                if (cancellationToken.IsCancellationRequested)
+                if (cancellationToken.IsCancellationRequested || tcs.Task.IsCompleted)
                 {
                     tcs.TrySetCanceled(cancellationToken);
                     return;
@@ -441,7 +435,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     tcs.TrySetException(ex);
                 }
             });
-            return tcs.Task;
+            return await tcs.Task.ConfigureAwait(false);
         }
 
         if (_uiContext is not null && SynchronizationContext.Current != _uiContext)
@@ -450,7 +444,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             using var reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
             _uiContext.Post(_ =>
             {
-                if (cancellationToken.IsCancellationRequested)
+                if (cancellationToken.IsCancellationRequested || tcs.Task.IsCompleted)
                 {
                     tcs.TrySetCanceled(cancellationToken);
                     return;
@@ -465,7 +459,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     tcs.TrySetException(ex);
                 }
             }, null);
-            return tcs.Task;
+            return await tcs.Task.ConfigureAwait(false);
         }
 
         if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
@@ -475,10 +469,17 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                 throw new InvalidOperationException("WPF dispatcher is shutting down.");
             }
 
-            return dispatcher.InvokeAsync(work, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task;
+            return await dispatcher.InvokeAsync(
+                () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return work();
+                },
+                System.Windows.Threading.DispatcherPriority.Normal,
+                cancellationToken).Task.ConfigureAwait(false);
         }
 
-        return Task.FromResult(work());
+        return work();
     }
 
     [RelayCommand]

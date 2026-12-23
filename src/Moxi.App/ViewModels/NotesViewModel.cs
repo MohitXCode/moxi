@@ -818,7 +818,13 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return DataManagementResult.Fail("Quick Notes deletion is already in progress.");
         }
 
-        PostToUi(() => IsDeleting = true);
+        var previousSaveState = SaveState;
+        var previousSaveStatusText = SaveStatusText;
+        PostToUi(() =>
+        {
+            IsDeleting = true;
+            SetSaveState(NoteSaveState.Saving, "Deleting…");
+        });
         CancelDebounce();
 
         var acquired = false;
@@ -841,6 +847,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 // If the primary store could not be deleted, preserve all in-memory notes and drafts.
                 if (!result.PrimaryDeleted)
                 {
+                    PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
                     return DataManagementResult.Fail(
                         "Could not delete Quick Notes storage. Your notes and drafts were preserved in memory.",
                         partial: false,
@@ -890,10 +897,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
+            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Cancelled("Quick Notes deletion was cancelled. Your notes were preserved.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly. Your notes were preserved.");
         }
         finally

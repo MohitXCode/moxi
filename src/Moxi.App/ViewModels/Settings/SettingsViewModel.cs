@@ -297,11 +297,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         if (Privacy is { HasUnresolvedReconciliation: true } privacy)
         {
-            var privacyResult = privacy.RetryRollbackRestoration();
-            if (!privacyResult.Succeeded && !string.IsNullOrWhiteSpace(privacyResult.ErrorMessage))
-            {
-                errors.Add(privacyResult.ErrorMessage);
-            }
+            var msg = string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage)
+                ? "Preferences reset reconciliation is unresolved."
+                : privacy.ReconciliationErrorMessage;
+            errors.Add(msg);
         }
 
         return errors.Count == 0

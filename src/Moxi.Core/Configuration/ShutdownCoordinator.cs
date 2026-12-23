@@ -36,7 +36,8 @@ public static class ShutdownCoordinator
         Action cancelTimerShutdown,
         Func<Task<bool>>? flushSettingsAsync = null,
         Func<ShutdownFailureChoice>? promptSettingsFailure = null,
-        Func<bool>? hasUnsavedSettings = null)
+        Func<bool>? hasUnsavedSettings = null,
+        Func<Task<ShutdownFailureChoice>>? promptSettingsFailureAsync = null)
     {
         ArgumentNullException.ThrowIfNull(hasUnsavedNotes);
         ArgumentNullException.ThrowIfNull(flushNotesAsync);
@@ -87,7 +88,9 @@ public static class ShutdownCoordinator
                 }
                 else
                 {
-                    var choice = promptSettingsFailure?.Invoke() ?? ShutdownFailureChoice.Discard;
+                    var choice = promptSettingsFailureAsync is not null
+                        ? await promptSettingsFailureAsync().ConfigureAwait(true)
+                        : (promptSettingsFailure?.Invoke() ?? ShutdownFailureChoice.Discard);
                     switch (choice)
                     {
                         case ShutdownFailureChoice.Cancel:

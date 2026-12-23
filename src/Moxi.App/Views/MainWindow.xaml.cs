@@ -1681,14 +1681,14 @@ public partial class MainWindow : Window
                     "Unsaved Focus Timer"),
                 cancelTimerShutdown: () => _viewModel.Timer.CancelShutdown(),
                 flushSettingsAsync: () => _settingsWindowService.FlushPendingAsync(),
-                promptSettingsFailure: () =>
+                promptSettingsFailureAsync: async () =>
                 {
                     var choice = PromptShutdownChoice(
                         "Moxi could not save your Settings locally.\n\nYes: Retry saving\nNo: Exit and discard unsaved settings\nCancel: Keep Moxi open",
                         "Unsaved Settings");
                     if (choice == ShutdownFailureChoice.Discard)
                     {
-                        var reconcile = _settingsWindowService.DiscardPendingChanges();
+                        var reconcile = await _settingsWindowService.DiscardPendingChangesAsync();
                         while (!reconcile.Succeeded)
                         {
                             var rbChoice = PromptShutdownChoice(
@@ -1705,7 +1705,7 @@ public partial class MainWindow : Window
                                 return ShutdownFailureChoice.Discard;
                             }
 
-                            reconcile = _settingsWindowService.DiscardPendingChanges();
+                            reconcile = await _settingsWindowService.DiscardPendingChangesAsync();
                         }
                     }
 
