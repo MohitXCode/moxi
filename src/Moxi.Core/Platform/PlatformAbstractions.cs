@@ -12,7 +12,11 @@ public sealed record DisplayInfo(
     double DpiScaleX,
     double DpiScaleY,
     double BoundsLeft = 0,
-    double BoundsTop = 0)
+    double BoundsTop = 0,
+    double? WorkLeft = null,
+    double? WorkTop = null,
+    double? WorkWidth = null,
+    double? WorkHeight = null)
 {
     public double EffectiveDpiScaleX => DpiScaleX > 0 ? DpiScaleX : 1.0;
 
@@ -29,6 +33,18 @@ public sealed record DisplayInfo(
 
     /// <summary>Gets the monitor height in WPF device-independent units (DIPs).</summary>
     public double DipHeight => Height / EffectiveDpiScaleY;
+
+    /// <summary>Gets the working-area left edge in physical pixels.</summary>
+    public double EffectiveWorkLeft => WorkLeft ?? BoundsLeft;
+
+    /// <summary>Gets the working-area top edge in physical pixels.</summary>
+    public double EffectiveWorkTop => WorkTop ?? BoundsTop;
+
+    /// <summary>Gets the working-area width in physical pixels.</summary>
+    public double EffectiveWorkWidth => WorkWidth ?? Width;
+
+    /// <summary>Gets the working-area height in physical pixels.</summary>
+    public double EffectiveWorkHeight => WorkHeight ?? Height;
 }
 
 /// <summary>
@@ -107,6 +123,10 @@ public interface IPlatformWindowService
     event EventHandler? SystemSuspended;
 
     event EventHandler? SystemResumed;
+
+    event EventHandler? SessionLocked;
+
+    event EventHandler? SessionUnlocked;
 
     IReadOnlyList<DisplayInfo> GetDisplays();
 

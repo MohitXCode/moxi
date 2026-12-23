@@ -14,6 +14,8 @@ public sealed class WindowsFullscreenService : IFullscreenService
     private readonly NativeMethods.WinEventDelegate _callback;
     private IntPtr _foregroundHook;
     private IntPtr _locationHook;
+    private IntPtr _minimizeHook;
+    private IntPtr _hideHook;
     private nint _ownWindowHandle;
     private string? _targetMonitorDeviceName;
     private bool _isFullscreenActive;
@@ -63,7 +65,31 @@ public sealed class WindowsFullscreenService : IFullscreenService
                 NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
         }
 
-        if (_foregroundHook == IntPtr.Zero || _locationHook == IntPtr.Zero)
+        if (_minimizeHook == IntPtr.Zero)
+        {
+            _minimizeHook = NativeMethods.SetWinEventHook(
+                NativeMethods.EVENT_SYSTEM_MINIMIZESTART,
+                NativeMethods.EVENT_SYSTEM_MINIMIZESTART,
+                IntPtr.Zero,
+                _callback,
+                0,
+                0,
+                NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        }
+
+        if (_hideHook == IntPtr.Zero)
+        {
+            _hideHook = NativeMethods.SetWinEventHook(
+                NativeMethods.EVENT_OBJECT_HIDE,
+                NativeMethods.EVENT_OBJECT_HIDE,
+                IntPtr.Zero,
+                _callback,
+                0,
+                0,
+                NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        }
+
+        if (_foregroundHook == IntPtr.Zero || _locationHook == IntPtr.Zero || _minimizeHook == IntPtr.Zero || _hideHook == IntPtr.Zero)
         {
             // Clean up any partial hook installation so no dangling WinEvent hook remains.
             StopMonitoring();
@@ -97,6 +123,18 @@ public sealed class WindowsFullscreenService : IFullscreenService
             _locationHook = IntPtr.Zero;
         }
 
+        if (_minimizeHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_minimizeHook);
+            _minimizeHook = IntPtr.Zero;
+        }
+
+        if (_hideHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_hideHook);
+            _hideHook = IntPtr.Zero;
+        }
+
         SetState(false);
     }
 
@@ -125,7 +163,8 @@ public sealed class WindowsFullscreenService : IFullscreenService
             return;
         }
 
-        if (eventType == NativeMethods.EVENT_OBJECT_LOCATIONCHANGE && hwnd != NativeMethods.GetForegroundWindow())
+        if ((eventType == NativeMethods.EVENT_OBJECT_LOCATIONCHANGE || eventType == NativeMethods.EVENT_OBJECT_HIDE)
+            && hwnd != NativeMethods.GetForegroundWindow())
         {
             return;
         }
@@ -136,7 +175,7 @@ public sealed class WindowsFullscreenService : IFullscreenService
     private void EvaluateCurrentForeground()
     {
         var fg = NativeMethods.GetForegroundWindow();
-        if (fg == IntPtr.Zero || fg == _ownWindowHandle || !NativeMethods.IsWindowVisible(fg))
+        if (fg == IntPtr.Zero || fg == _ownWindowHandle || !NativeMethods.IsWindowVisible(fg) || NativeMethods.IsIconic(fg))
         {
             SetState(false);
             return;
@@ -182,26 +221,64 @@ public sealed class WindowsFullscreenService : IFullscreenService
             return;
         }
 
-        var coversMonitor = rect.Left <= info.Monitor.Left
-            && rect.Top <= info.Monitor.Top
-            && rect.Right >= info.Monitor.Right
-            && rect.Bottom >= info.Monitor.Bottom;
+        // Ordinary maximized windows still retain caption/frame styles and respect taskbar work area.
+        var style = NativeMethods.GetWindowLongPtr(fg, NativeMethods.GWL_STYLE).ToInt64();
+        var win32Error = style == 0 ? Marshal.GetLastWin32Error() : 0;
+        SetState(ClassifyFullscreenWindow(
+            style,
+            win32Error,
+            rect.Left,
+            rect.Top,
+            rect.Right,
+            rect.Bottom,
+            info.Monitor.Left,
+            info.Monitor.Top,
+            info.Monitor.Right,
+            info.Monitor.Bottom,
+            info.WorkArea.Left,
+            info.WorkArea.Top,
+            info.WorkArea.Right,
+            info.WorkArea.Bottom));
+    }
+
+    internal static bool ClassifyFullscreenWindow(
+        long style,
+        int win32Error,
+        int left,
+        int top,
+        int right,
+        int bottom,
+        int monLeft,
+        int monTop,
+        int monRight,
+        int monBottom,
+        int workLeft,
+        int workTop,
+        int workRight,
+        int workBottom)
+    {
+        if (style == 0 && win32Error != 0)
+        {
+            return false;
+        }
+
+        var coversMonitor = left <= monLeft
+            && top <= monTop
+            && right >= monRight
+            && bottom >= monBottom;
 
         if (!coversMonitor)
         {
-            SetState(false);
-            return;
+            return false;
         }
 
-        // Ordinary maximized windows still retain caption/frame styles and respect taskbar work area.
-        var style = NativeMethods.GetWindowLongPtr(fg, NativeMethods.GWL_STYLE).ToInt64();
         var hasFrame = (style & (NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME)) != 0;
-        var strictlyLargerThanWorkArea = rect.Bottom > info.WorkArea.Bottom
-            || rect.Top < info.WorkArea.Top
-            || rect.Left < info.WorkArea.Left
-            || rect.Right > info.WorkArea.Right;
+        var strictlyLargerThanWorkArea = bottom > workBottom
+            || top < workTop
+            || left < workLeft
+            || right > workRight;
 
-        SetState(!hasFrame || strictlyLargerThanWorkArea);
+        return !hasFrame || strictlyLargerThanWorkArea;
     }
 
     private void SetState(bool fullscreen)

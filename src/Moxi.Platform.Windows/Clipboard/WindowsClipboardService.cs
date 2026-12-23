@@ -298,6 +298,11 @@ public sealed class WindowsClipboardService : IClipboardService
             {
                 retryNeeded = attempt < MaxClipboardRetries - 1;
             }
+            catch (Exception ex) when (ex is InvalidOperationException or ThreadStateException)
+            {
+                // Dispatcher or STA apartment is shutting down; abort cleanly.
+                return;
+            }
 
             if (!retryNeeded)
             {

@@ -426,7 +426,8 @@
                       Margin="0,0,6,4"
                       AutomationProperties.AutomationId="ClipboardPauseButton"
                       AutomationProperties.Name="Pause or resume clipboard monitoring" />
-              <Button Content="Clear"
+              <Button x:Name="ClearButton"
+                      Content="Clear"
                       Command="{Binding RequestClearCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Click="OnActionClick"
@@ -434,7 +435,8 @@
                       ToolTip="Clear all history entries"
                       AutomationProperties.AutomationId="ClipboardClearButton"
                       AutomationProperties.Name="Clear clipboard history" />
-              <Button Content="Disable"
+              <Button x:Name="DisableButton"
+                      Content="Disable"
                       Command="{Binding RequestDisableCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Click="OnActionClick"
@@ -462,17 +464,21 @@
                        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                        VerticalAlignment="Center"
                        Margin="0,0,8,4" />
-            <Button Content="Confirm clear"
+            <Button x:Name="ConfirmClearButton"
+                    Content="Confirm clear"
                     Command="{Binding ConfirmClearCommand}"
                     Style="{StaticResource MoxiPrimaryPillButton}"
                     Padding="10,4"
                     Margin="0,0,6,4"
-                    Click="OnActionClick" />
-            <Button Content="Cancel"
+                    Click="OnActionClick"
+                    AutomationProperties.AutomationId="ClipboardConfirmClearButton" />
+            <Button x:Name="CancelClearButton"
+                    Content="Cancel"
                     Command="{Binding CancelClearCommand}"
                     Style="{StaticResource MoxiSecondaryPillButton}"
                     Margin="0,0,0,4"
-                    Click="OnActionClick" />
+                    Click="OnCancelClearClick"
+                    AutomationProperties.AutomationId="ClipboardCancelClearButton" />
           </WrapPanel>
 
           <!-- Disable and erase confirmation row -->
@@ -483,17 +489,21 @@
                        TextWrapping="Wrap"
                        Margin="0,0,0,6" />
             <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <Button Content="Confirm disable"
+              <Button x:Name="ConfirmDisableButton"
+                      Content="Confirm disable"
                       Command="{Binding ConfirmDisableCommand}"
                       Style="{StaticResource MoxiPrimaryPillButton}"
                       Padding="10,4"
                       Margin="0,0,6,4"
-                      Click="OnActionClick" />
-              <Button Content="Cancel"
+                      Click="OnActionClick"
+                      AutomationProperties.AutomationId="ClipboardConfirmDisableButton" />
+              <Button x:Name="CancelDisableButton"
+                      Content="Cancel"
                       Command="{Binding CancelDisableCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Margin="0,0,0,4"
-                      Click="OnActionClick" />
+                      Click="OnCancelDisableClick"
+                      AutomationProperties.AutomationId="ClipboardCancelDisableButton" />
             </WrapPanel>
           </StackPanel>
         </Grid>

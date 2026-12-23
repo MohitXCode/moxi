@@ -84,6 +84,42 @@ public static class DisplaySelectionPolicy
         return new WindowPlacement(left, top, hostWidthDip, hostHeightDip);
     }
 
+    /// <summary>
+    /// Computes clamped top-edge window coordinates in physical pixels (rounded) for direct
+    /// <c>SetWindowPos</c> placement across mixed-DPI multi-monitor topologies without double DPI scaling.
+    /// </summary>
+    public static (int X, int Y, int Width, int Height) CalculatePhysicalPlacement(
+        DisplayInfo monitor,
+        double hostWidthDip,
+        double hostHeightDip,
+        HorizontalNotchPosition position,
+        int offsetDip,
+        double edgeMarginDip = 0)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+
+        var scaleX = monitor.EffectiveDpiScaleX;
+        var scaleY = monitor.EffectiveDpiScaleY;
+        var physWidth = Math.Max(1, (int)Math.Round(hostWidthDip * scaleX));
+        var physHeight = Math.Max(1, (int)Math.Round(hostHeightDip * scaleY));
+        var physMargin = Math.Max(0, (int)Math.Round(edgeMarginDip * scaleX));
+        var minLeft = (int)Math.Round(monitor.BoundsLeft);
+        var maxLeft = Math.Max(minLeft, (int)Math.Round(monitor.BoundsLeft + monitor.Width) - physWidth);
+
+        var anchorLeft = position switch
+        {
+            HorizontalNotchPosition.Left => monitor.BoundsLeft + physMargin,
+            HorizontalNotchPosition.Right => monitor.BoundsLeft + monitor.Width - physWidth - physMargin,
+            _ => monitor.BoundsLeft + ((monitor.Width - physWidth) / 2.0),
+        };
+
+        var clampedOffsetDip = Math.Clamp(offsetDip, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
+        var physOffset = clampedOffsetDip * scaleX;
+        var x = Math.Clamp((int)Math.Round(anchorLeft + physOffset), minLeft, maxLeft);
+        var y = (int)Math.Round(monitor.BoundsTop);
+        return (x, y, physWidth, physHeight);
+    }
+
     private static DisplayInfo? FindByDeviceName(IReadOnlyList<DisplayInfo> displays, string deviceName)
     {
         for (var i = 0; i < displays.Count; i++)

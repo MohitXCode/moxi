@@ -41,6 +41,34 @@ public partial class SettingsWindow : Window
 
     public SettingsViewModel ViewModel => _viewModel;
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        ClampToWorkArea();
+    }
+
+    private void ClampToWorkArea()
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (workArea.Width <= 0 || workArea.Height <= 0)
+        {
+            return;
+        }
+
+        if (Width > workArea.Width)
+        {
+            Width = Math.Max(MinWidth, workArea.Width);
+        }
+
+        if (Height > workArea.Height)
+        {
+            Height = Math.Max(MinHeight, workArea.Height);
+        }
+
+        Left = Math.Clamp(Left, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
+        Top = Math.Clamp(Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Height));
+    }
+
     public void ForceCloseWithoutPrompt()
     {
         _allowClose = true;

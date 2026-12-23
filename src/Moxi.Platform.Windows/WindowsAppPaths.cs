@@ -10,8 +10,17 @@ public sealed class WindowsAppPaths : IAppPaths
 {
     public WindowsAppPaths()
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        ConfigDirectory = Path.Combine(localAppData, "Moxi");
+        var isolatedDir = Environment.GetEnvironmentVariable("MOXI_ISOLATED_PROFILE_DIR");
+        if (!string.IsNullOrWhiteSpace(isolatedDir) && Path.IsPathFullyQualified(isolatedDir))
+        {
+            ConfigDirectory = Path.GetFullPath(isolatedDir);
+        }
+        else
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            ConfigDirectory = Path.Combine(localAppData, "Moxi");
+        }
+
         SettingsFilePath = Path.Combine(ConfigDirectory, "settings.json");
     }
 

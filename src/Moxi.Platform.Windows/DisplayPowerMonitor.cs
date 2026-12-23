@@ -61,7 +61,7 @@ public sealed class DisplayPowerMonitor : IDisposable
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == NativeMethods.WM_POWERBROADCAST
-            && wParam.ToInt32() == NativeMethods.PBT_POWERSETTINGCHANGE
+            && unchecked((int)wParam.ToInt64()) == NativeMethods.PBT_POWERSETTINGCHANGE
             && lParam != IntPtr.Zero)
         {
             var setting = Marshal.PtrToStructure<NativeMethods.POWERBROADCAST_SETTING>(lParam);

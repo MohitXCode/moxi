@@ -10,6 +10,20 @@ public partial class ClipboardControl : UserControl
     public ClipboardControl()
     {
         InitializeComponent();
+        ConfirmClearButton.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => CancelClearButton.Focus());
+            }
+        };
+        ConfirmDisableButton.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => CancelDisableButton.Focus());
+            }
+        };
     }
 
     public event EventHandler? CloseRequested;
@@ -23,6 +37,18 @@ public partial class ClipboardControl : UserControl
     private void OnActionClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+    }
+
+    private void OnCancelClearClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ClearButton.Focus());
+    }
+
+    private void OnCancelDisableClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => DisableButton.Focus());
     }
 
     private void OnNotNowClick(object sender, RoutedEventArgs e)

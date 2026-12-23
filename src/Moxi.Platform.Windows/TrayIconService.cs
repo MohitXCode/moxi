@@ -31,6 +31,11 @@ public sealed class TrayIconService : IDisposable
 
     public bool Initialize(bool isVisible, bool isPinned, bool hoverToExpand)
     {
+        if (_disposed)
+        {
+            return false;
+        }
+
         if (_notifyIcon is not null)
         {
             UpdateState(isVisible, isPinned, hoverToExpand);
@@ -92,6 +97,35 @@ public sealed class TrayIconService : IDisposable
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
         {
             Dispose();
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Re-asserts tray icon visibility and menu state after Windows Explorer restarts
+    /// and broadcasts <c>TaskbarCreated</c>. Returns <c>false</c> if the icon could not be restored.
+    /// </summary>
+    public bool RecoverAfterTaskbarCreated(bool isVisible, bool isPinned, bool hoverToExpand)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (_notifyIcon is null)
+        {
+            return Initialize(isVisible, isPinned, hoverToExpand);
+        }
+
+        try
+        {
+            _notifyIcon.Visible = false;
+            _notifyIcon.Visible = true;
+            UpdateState(isVisible, isPinned, hoverToExpand);
+            return _notifyIcon.Visible;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
+        {
             return false;
         }
     }

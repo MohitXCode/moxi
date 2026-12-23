@@ -60,7 +60,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             SyncActiveSession();
             await RefreshSnapshotAsync();
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException or FileNotFoundException or TypeLoadException)
         {
             PublishSnapshot(MediaSessionSnapshot.Empty);
         }
@@ -148,6 +148,17 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
         }
 
         _userSelectedSessionId = sessionId;
+        SyncActiveSession();
+        await RefreshSnapshotAsync();
+    }
+
+    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _manager is null || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         SyncActiveSession();
         await RefreshSnapshotAsync();
     }
