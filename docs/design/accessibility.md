@@ -26,8 +26,9 @@ Moxi aims to be usable with keyboard, assistive technologies, and motion/contras
 
 ## Screen Reader, High Contrast & Motion Policy
 
-- **UI Automation:** Interactive controls and icon buttons expose `AutomationProperties.Name` and stable `AutomationProperties.AutomationId`; restrained `LiveSetting="Polite"` announcements are used for explicit status changes (never for per-second timer ticks, clock updates, or background clipboard/note contents).
-- **High Contrast:** `ThemeService.ApplyHighContrastBrushes` maps notch and Settings brushes to `SystemColors` when Windows High Contrast is active.
+- **UI Automation:** Interactive controls and icon buttons expose `AutomationProperties.Name` and stable `AutomationProperties.AutomationId`; `MediaPlayerControl` exposes `SeekTrackGrid` (`SeekTrackAutomationPeer`) with `AutomationControlType.Slider`, `IRangeValueProvider` (`IsReadOnly` when seeking is unavailable), and position/duration `ItemStatus`; restrained `LiveSetting="Polite"` announcements are used for explicit status changes (never for per-second timer ticks, clock updates, or background clipboard/note contents).
+- **Keyboard Event Routing & Collapse Safety:** Widget `PreviewKeyDown` handlers respect focused `ButtonBase` controls, confirmation dialogs, and text inputs (`ClipboardControl`, `CalendarControl`, `TimerControl`, `NotesControl`); `MainWindow.OnMouseLeaveTick` preserves expansion while `IsKeyboardFocusWithin` is true and closes via `Esc` or external focus loss.
+- **High Contrast & Scaling:** `ThemeService.ApplyHighContrastBrushes` maps notch and Settings brushes to `SystemColors` when Windows High Contrast is active. Simulated text scaling inside the fixed `380 DIP` notch fits cleanly at `125%`, while `150%–200%` text scaling clips horizontal footer buttons inside the fixed notch width (OS display DPI scaling scales the entire window proportionally).
 - **Reduced Motion:** `IPlatformWindowService.ShouldReduceMotion()` and `AppearanceSettings.MotionMode` disable/shorten decorative transitions while preserving status feedback.
 
 ## Planned Verification
