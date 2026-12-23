@@ -126,6 +126,10 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _selectedIndex = -1;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    private bool _isDeleting;
+
     private int _deleteInProgress;
 
     public NotesViewModel(
@@ -149,7 +153,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
 
-    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked;
+    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked && !IsDeleting;
 
     /// <summary>
     /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
@@ -171,7 +175,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (IsLoading)
+        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -354,7 +358,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CreateNoteAsync()
     {
-        if (IsLoading)
+        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -511,7 +515,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmDeleteAsync()
     {
-        if (ActiveNoteId is not Guid id || IsStorageBlocked)
+        if (ActiveNoteId is not Guid id || IsStorageBlocked || Volatile.Read(ref _deleteInProgress) != 0)
         {
             IsConfirmingDelete = false;
             return;
@@ -814,6 +818,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return DataManagementResult.Fail("Quick Notes deletion is already in progress.");
         }
 
+        PostToUi(() => IsDeleting = true);
         CancelDebounce();
 
         var acquired = false;
@@ -899,6 +904,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             }
 
             Interlocked.Exchange(ref _deleteInProgress, 0);
+            PostToUi(() => IsDeleting = false);
         }
     }
 
@@ -929,6 +935,6 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
         _disposeCts.Cancel();
         _disposeCts.Dispose();
-        _saveGate.Dispose();
+        // Do not dispose _saveGate while an async save/delete might still hold it; GC reclaims WaitHandle-free SemaphoreSlim.
     }
 }

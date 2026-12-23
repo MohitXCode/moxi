@@ -35,6 +35,8 @@ public sealed class DataManagementService
     private readonly string _notesFilePath;
     private readonly string _timerFilePath;
     private readonly string _storageRoot;
+    private MoxiSettings? _pendingRollbackPreviousSettings;
+    private bool _pendingRollbackStartupWasEnabled;
 
     public DataManagementService(
         MoxiSettingsService settingsService,
@@ -100,8 +102,32 @@ public sealed class DataManagementService
 
     public void AcknowledgeReconciliationFailure()
     {
+        _pendingRollbackPreviousSettings = null;
+        _pendingRollbackStartupWasEnabled = false;
         HasUnresolvedReconciliation = false;
         ReconciliationErrorMessage = string.Empty;
+    }
+
+    public DataManagementResult RetryRollbackRestoration(Action<Action>? runOnUi = null)
+    {
+        if (!HasUnresolvedReconciliation || _pendingRollbackPreviousSettings is null)
+        {
+            return DataManagementResult.Ok("No unresolved OS reconciliation remains.");
+        }
+
+        var rollbackError = RollbackNativeRegistrations(
+            _pendingRollbackPreviousSettings,
+            _pendingRollbackStartupWasEnabled,
+            runOnUi);
+        if (rollbackError is null)
+        {
+            AcknowledgeReconciliationFailure();
+            return DataManagementResult.Ok("Previous OS startup and shortcut registrations restored.");
+        }
+
+        HasUnresolvedReconciliation = true;
+        ReconciliationErrorMessage = rollbackError;
+        return DataManagementResult.Fail(rollbackError);
     }
 
     public Task<IReadOnlyList<DataCategoryInfo>> GetDataOverviewAsync(CancellationToken cancellationToken = default)
@@ -287,6 +313,8 @@ public sealed class DataManagementService
                 var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
                 if (rollbackError is not null)
                 {
+                    _pendingRollbackPreviousSettings = previous;
+                    _pendingRollbackStartupWasEnabled = startupWasEnabled;
                     HasUnresolvedReconciliation = true;
                     ReconciliationErrorMessage = rollbackError;
                     return DataManagementResult.Fail(rollbackError);
@@ -300,8 +328,7 @@ public sealed class DataManagementService
         try
         {
             await _settingsService.UpdateAsync(_ => new MoxiSettings(), cancellationToken).ConfigureAwait(false);
-            HasUnresolvedReconciliation = false;
-            ReconciliationErrorMessage = string.Empty;
+            AcknowledgeReconciliationFailure();
             return DataManagementResult.Ok(
                 "Application preferences restored to defaults. Quick Notes and Focus Timer data were preserved.");
         }
@@ -310,6 +337,8 @@ public sealed class DataManagementService
             var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
             if (rollbackError is not null)
             {
+                _pendingRollbackPreviousSettings = previous;
+                _pendingRollbackStartupWasEnabled = startupWasEnabled;
                 HasUnresolvedReconciliation = true;
                 ReconciliationErrorMessage = rollbackError;
                 return DataManagementResult.Fail(rollbackError);
@@ -322,6 +351,8 @@ public sealed class DataManagementService
             var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
             if (rollbackError is not null)
             {
+                _pendingRollbackPreviousSettings = previous;
+                _pendingRollbackStartupWasEnabled = startupWasEnabled;
                 HasUnresolvedReconciliation = true;
                 ReconciliationErrorMessage = rollbackError;
                 return DataManagementResult.Fail(rollbackError);

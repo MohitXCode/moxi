@@ -238,7 +238,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var widgetsOk = await Widgets.FlushPendingAsync().ConfigureAwait(false);
         var behaviorOk = Behavior is null || await Behavior.FlushPendingAsync().ConfigureAwait(false);
         var shortcutsOk = await Shortcuts.FlushPendingAsync().ConfigureAwait(false);
-        return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk;
+        var privacyOk = Privacy is not { HasUnresolvedReconciliation: true }
+            || Privacy.RetryRollbackRestoration().Succeeded;
+        return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk && privacyOk;
     }
 
     public SettingsReconciliationResult DiscardPendingChanges()
@@ -260,9 +262,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             errors.Add(shortcutsResult.ErrorMessage);
         }
 
-        if (Privacy is { HasUnresolvedReconciliation: true } privacy && !string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage))
+        if (Privacy is { HasUnresolvedReconciliation: true } privacy)
         {
-            errors.Add(privacy.ReconciliationErrorMessage);
+            var privacyResult = privacy.RetryRollbackRestoration();
+            if (!privacyResult.Succeeded && !string.IsNullOrWhiteSpace(privacyResult.ErrorMessage))
+            {
+                errors.Add(privacyResult.ErrorMessage);
+            }
         }
 
         return errors.Count == 0

@@ -184,4 +184,84 @@ public sealed class PrivacyAndDiagnosticsTests
             Directory.Delete(otherRoot, recursive: true);
         }
     }
+
+    private sealed class FakeFileSystem : IFileCleanupFileSystem
+    {
+        public Dictionary<string, FileAttributes> Attrs { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, Exception> AttrExceptions { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<string> EnumeratedFiles { get; } = [];
+        public HashSet<string> DeletedFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, Exception> DeleteExceptions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public FileAttributes GetAttributes(string path)
+        {
+            if (AttrExceptions.TryGetValue(path, out var ex))
+            {
+                throw ex;
+            }
+
+            if (Attrs.TryGetValue(path, out var a))
+            {
+                return a;
+            }
+
+            throw new FileNotFoundException("Not found", path);
+        }
+
+        public IEnumerable<string> EnumerateFiles(string directory) => EnumeratedFiles;
+
+        public void DeleteFile(string path)
+        {
+            if (DeleteExceptions.TryGetValue(path, out var ex))
+            {
+                throw ex;
+            }
+
+            DeletedFiles.Add(path);
+        }
+
+        public long GetFileLength(string path) => 128;
+    }
+
+    [Fact]
+    public void SafeFileCleanup_DistinguishesConfirmedMissingFromAccessDenied_AndPartialDeletion()
+    {
+        var root = @"C:\MoxiTestRoot";
+        var notesDir = @"C:\MoxiTestRoot\notes";
+        var primary = @"C:\MoxiTestRoot\notes\notes.dat";
+        var backup = @"C:\MoxiTestRoot\notes\notes.dat.corrupt-20261223100000.bak";
+
+        // 1. Confirmed missing directory -> success and 0 bytes
+        var missingFs = new FakeFileSystem();
+        missingFs.Attrs[root] = FileAttributes.Directory;
+        missingFs.AttrExceptions[notesDir] = new DirectoryNotFoundException();
+        var missingDel = SafeFileCleanup.DeleteOwnedStoreFilesCore(primary, "notes.dat", root, missingFs);
+        Assert.True(missingDel.AllSucceeded);
+        Assert.True(missingDel.PrimaryDeletedOrAbsent);
+        Assert.Equal(0L, SafeFileCleanup.TryMeasureOwnedStoreBytesCore(primary, "notes.dat", root, missingFs));
+
+        // 2. Access denied on directory -> NOT treated as absent
+        var deniedFs = new FakeFileSystem();
+        deniedFs.Attrs[root] = FileAttributes.Directory;
+        deniedFs.AttrExceptions[notesDir] = new UnauthorizedAccessException("Access denied");
+        var deniedDel = SafeFileCleanup.DeleteOwnedStoreFilesCore(primary, "notes.dat", root, deniedFs);
+        Assert.False(deniedDel.AllSucceeded);
+        Assert.False(deniedDel.PrimaryDeletedOrAbsent);
+        Assert.Null(SafeFileCleanup.TryMeasureOwnedStoreBytesCore(primary, "notes.dat", root, deniedFs));
+
+        // 3. Partial deletion: primary deleted, backup access denied
+        var partialFs = new FakeFileSystem();
+        partialFs.Attrs[root] = FileAttributes.Directory;
+        partialFs.Attrs[notesDir] = FileAttributes.Directory;
+        partialFs.Attrs[primary] = FileAttributes.Normal;
+        partialFs.Attrs[backup] = FileAttributes.Normal;
+        partialFs.EnumeratedFiles.AddRange([primary, backup]);
+        partialFs.DeleteExceptions[backup] = new UnauthorizedAccessException("Locked backup");
+
+        var partialDel = SafeFileCleanup.DeleteOwnedStoreFilesCore(primary, "notes.dat", root, partialFs);
+        Assert.False(partialDel.AllSucceeded);
+        Assert.True(partialDel.PrimaryDeletedOrAbsent);
+        Assert.Contains("notes.dat.corrupt-20261223100000.bak", partialDel.FailedNames);
+        Assert.Contains(primary, partialFs.DeletedFiles);
+    }
 }

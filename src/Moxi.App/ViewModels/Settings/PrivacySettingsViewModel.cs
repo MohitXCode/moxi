@@ -5,6 +5,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.App.Services;
+using Moxi.Core.Configuration;
 using Moxi.Core.Privacy;
 
 namespace Moxi.App.ViewModels.Settings;
@@ -382,6 +383,20 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         {
             DispatchToUi(() => IsBusy = false);
         }
+    }
+
+    public SettingsReconciliationResult RetryRollbackRestoration()
+    {
+        if (_disposed)
+        {
+            return SettingsReconciliationResult.Ok;
+        }
+
+        var result = _dataService.RetryRollbackRestoration(DispatchToUi);
+        DispatchToUi(SyncReconciliationState);
+        return result.Succeeded
+            ? SettingsReconciliationResult.Ok
+            : SettingsReconciliationResult.Fail(result.Message);
     }
 
     [RelayCommand]

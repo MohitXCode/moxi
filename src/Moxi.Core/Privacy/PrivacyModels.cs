@@ -225,6 +225,24 @@ public static class NotesExporter
     }
 }
 
+internal interface IFileCleanupFileSystem
+{
+    FileAttributes GetAttributes(string path);
+    IEnumerable<string> EnumerateFiles(string directory);
+    void DeleteFile(string path);
+    long GetFileLength(string path);
+}
+
+internal sealed class PhysicalFileCleanupFileSystem : IFileCleanupFileSystem
+{
+    public static readonly PhysicalFileCleanupFileSystem Instance = new();
+
+    public FileAttributes GetAttributes(string path) => File.GetAttributes(path);
+    public IEnumerable<string> EnumerateFiles(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly);
+    public void DeleteFile(string path) => File.Delete(path);
+    public long GetFileLength(string path) => new FileInfo(path).Length;
+}
+
 /// <summary>
 /// Safe, allowlisted, reparse-point-aware file cleanup for Moxi-owned local storage artifacts.
 /// Never recursively deletes directories, never follows junctions/symlinks, and never deletes
@@ -232,26 +250,35 @@ public static class NotesExporter
 /// </summary>
 public static class SafeFileCleanup
 {
+    private enum PathPresence
+    {
+        Present,
+        ConfirmedMissing,
+        InaccessibleOrReparsePoint,
+    }
+
     public static bool IsReparsePoint(string path)
     {
         try
         {
-            if (!File.Exists(path) && !Directory.Exists(path))
-            {
-                return false;
-            }
-
             var attrs = File.GetAttributes(path);
             return (attrs & FileAttributes.ReparsePoint) != 0;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
         {
             // Conservative: treat unreadable attributes as unsafe to traverse/delete.
             return true;
         }
     }
 
-    public static bool HasReparsePointInHierarchy(string path, string? stopAtAncestor = null)
+    public static bool HasReparsePointInHierarchy(string path, string? stopAtAncestor = null) =>
+        HasReparsePointInHierarchyCore(path, stopAtAncestor, PhysicalFileCleanupFileSystem.Instance);
+
+    internal static bool HasReparsePointInHierarchyCore(string path, string? stopAtAncestor, IFileCleanupFileSystem fs)
     {
         try
         {
@@ -262,7 +289,19 @@ public static class SafeFileCleanup
 
             while (!string.IsNullOrEmpty(current))
             {
-                if (IsReparsePoint(current))
+                try
+                {
+                    var attrs = fs.GetAttributes(current);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Ancestor missing is handled by directory presence check.
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
                 {
                     return true;
                 }
@@ -284,16 +323,67 @@ public static class SafeFileCleanup
 
             return false;
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return true;
+        }
+    }
+
+    private static PathPresence ProbeDirectoryPresence(string directory, IFileCleanupFileSystem fs)
+    {
+        try
+        {
+            var attrs = fs.GetAttributes(directory);
+            if ((attrs & FileAttributes.ReparsePoint) != 0 || (attrs & FileAttributes.Directory) == 0)
+            {
+                return PathPresence.InaccessibleOrReparsePoint;
+            }
+
+            return PathPresence.Present;
+        }
+        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
+        {
+            return PathPresence.ConfirmedMissing;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+        {
+            return PathPresence.InaccessibleOrReparsePoint;
+        }
+    }
+
+    private static PathPresence ProbeFilePresence(string filePath, IFileCleanupFileSystem fs)
+    {
+        try
+        {
+            var attrs = fs.GetAttributes(filePath);
+            if ((attrs & FileAttributes.ReparsePoint) != 0 || (attrs & FileAttributes.Directory) != 0)
+            {
+                return PathPresence.InaccessibleOrReparsePoint;
+            }
+
+            return PathPresence.Present;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return PathPresence.ConfirmedMissing;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+        {
+            return PathPresence.InaccessibleOrReparsePoint;
         }
     }
 
     public static (bool AllSucceeded, bool PrimaryDeletedOrAbsent, List<string> FailedNames) DeleteOwnedStoreFiles(
         string primaryFilePath,
         string baseFileName,
-        string? expectedStorageRoot = null)
+        string? expectedStorageRoot = null) =>
+        DeleteOwnedStoreFilesCore(primaryFilePath, baseFileName, expectedStorageRoot, PhysicalFileCleanupFileSystem.Instance);
+
+    internal static (bool AllSucceeded, bool PrimaryDeletedOrAbsent, List<string> FailedNames) DeleteOwnedStoreFilesCore(
+        string primaryFilePath,
+        string baseFileName,
+        string? expectedStorageRoot,
+        IFileCleanupFileSystem fs)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(primaryFilePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseFileName);
@@ -305,12 +395,14 @@ public static class SafeFileCleanup
             return (false, false, failed);
         }
 
-        if (!Directory.Exists(directory))
+        var dirPresence = ProbeDirectoryPresence(directory, fs);
+        if (dirPresence == PathPresence.ConfirmedMissing)
         {
             return (true, true, failed);
         }
 
-        if (HasReparsePointInHierarchy(directory, expectedStorageRoot))
+        if (dirPresence == PathPresence.InaccessibleOrReparsePoint
+            || HasReparsePointInHierarchyCore(directory, expectedStorageRoot, fs))
         {
             failed.Add(baseFileName);
             return (false, false, failed);
@@ -320,7 +412,7 @@ public static class SafeFileCleanup
         List<string> ownedFiles;
         try
         {
-            ownedFiles = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
+            ownedFiles = fs.EnumerateFiles(directory)
                 .Where(f =>
                 {
                     try
@@ -336,31 +428,35 @@ public static class SafeFileCleanup
                 })
                 .ToList();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (DirectoryNotFoundException)
+        {
+            return (true, true, failed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             failed.Add(baseFileName);
             return (false, false, failed);
         }
 
-        // Delete the primary store file first; if it fails, abort before touching any backup files.
-        var primaryExists = File.Exists(fullPrimary);
-        if (primaryExists)
+        // Delete the primary store file first; if it fails or is inaccessible, abort before touching backups.
+        var primaryPresence = ProbeFilePresence(fullPrimary, fs);
+        if (primaryPresence == PathPresence.InaccessibleOrReparsePoint)
         {
-            if (IsReparsePoint(fullPrimary))
-            {
-                failed.Add(baseFileName);
-                return (false, false, failed);
-            }
+            failed.Add(baseFileName);
+            return (false, false, failed);
+        }
 
+        if (primaryPresence == PathPresence.Present)
+        {
             try
             {
-                File.Delete(fullPrimary);
+                fs.DeleteFile(fullPrimary);
             }
             catch (FileNotFoundException)
             {
-                // Disappeared concurrently; primary is absent.
+                // Confirmed absent concurrently.
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
                 failed.Add(baseFileName);
                 return (false, false, failed);
@@ -385,7 +481,7 @@ public static class SafeFileCleanup
             }
 
             var name = Path.GetFileName(fullFile);
-            if (IsReparsePoint(fullFile))
+            if (ProbeFilePresence(fullFile, fs) == PathPresence.InaccessibleOrReparsePoint)
             {
                 failed.Add(name);
                 continue;
@@ -393,13 +489,13 @@ public static class SafeFileCleanup
 
             try
             {
-                File.Delete(fullFile);
+                fs.DeleteFile(fullFile);
             }
             catch (FileNotFoundException)
             {
                 // File disappeared between enumeration and deletion.
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
                 failed.Add(name);
             }
@@ -411,7 +507,14 @@ public static class SafeFileCleanup
     public static long? TryMeasureOwnedStoreBytes(
         string primaryFilePath,
         string baseFileName,
-        string? expectedStorageRoot = null)
+        string? expectedStorageRoot = null) =>
+        TryMeasureOwnedStoreBytesCore(primaryFilePath, baseFileName, expectedStorageRoot, PhysicalFileCleanupFileSystem.Instance);
+
+    internal static long? TryMeasureOwnedStoreBytesCore(
+        string primaryFilePath,
+        string baseFileName,
+        string? expectedStorageRoot,
+        IFileCleanupFileSystem fs)
     {
         try
         {
@@ -420,19 +523,21 @@ public static class SafeFileCleanup
                 return null;
             }
 
-            if (!Directory.Exists(directory))
+            var dirPresence = ProbeDirectoryPresence(directory, fs);
+            if (dirPresence == PathPresence.ConfirmedMissing)
             {
                 return 0;
             }
 
-            if (HasReparsePointInHierarchy(directory, expectedStorageRoot))
+            if (dirPresence == PathPresence.InaccessibleOrReparsePoint
+                || HasReparsePointInHierarchyCore(directory, expectedStorageRoot, fs))
             {
                 return null;
             }
 
             var expectedDir = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             long total = 0;
-            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
+            foreach (var file in fs.EnumerateFiles(directory))
             {
                 var full = Path.GetFullPath(file);
                 if (!full.StartsWith(expectedDir, StringComparison.OrdinalIgnoreCase))
@@ -441,14 +546,19 @@ public static class SafeFileCleanup
                 }
 
                 var name = Path.GetFileName(full);
-                if (!IsOwnedArtifactName(name, baseFileName) || IsReparsePoint(full))
+                if (!IsOwnedArtifactName(name, baseFileName))
                 {
                     continue;
                 }
 
+                if (ProbeFilePresence(full, fs) == PathPresence.InaccessibleOrReparsePoint)
+                {
+                    return null;
+                }
+
                 try
                 {
-                    total += new FileInfo(full).Length;
+                    total += fs.GetFileLength(full);
                 }
                 catch (FileNotFoundException)
                 {
@@ -458,7 +568,7 @@ public static class SafeFileCleanup
 
             return total;
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
         {
             return null;
         }

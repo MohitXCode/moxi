@@ -638,4 +638,190 @@ public sealed class PrivacyDataManagementTests
             Directory.Delete(h.RootDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ShutdownCoordinator_WithUnresolvedPrivacyReconciliation_DoesNotLoop_AndSupportsRetryCancelAndAcknowledge()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            await h.SettingsService.UpdateAsync(s => s with { Theme = "Light" });
+            await h.Notes.InitializeAsync();
+            await h.Timer.InitializeAsync();
+
+            h.StartupSvc.Enabled = true;
+            h.StartupSvc.FailEnableOnly = true;
+            h.SettingsStore.ThrowOnSave = true;
+
+            using var settingsVm = new SettingsViewModel(
+                h.SettingsService,
+                clipboardViewModel: h.Clipboard,
+                startupService: h.StartupSvc,
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: h.DataSvc,
+                uiDispatch: a => a());
+
+            settingsVm.Privacy!.RequestResetPreferencesConfirmationCommand.Execute(null);
+            await settingsVm.Privacy.ConfirmPendingActionCommand.ExecuteAsync(null);
+            Assert.True(settingsVm.HasPendingChanges);
+            Assert.True(settingsVm.Privacy.HasUnresolvedReconciliation);
+
+            // 1. Retry fails -> user cancels -> does not loop, preserves unresolved reconciliation
+            var flushCalls = 0;
+            var canExitCancelled = await ShutdownCoordinator.RunAsync(
+                hasUnsavedNotes: () => h.Notes.HasUnsavedChanges,
+                flushNotesAsync: () => h.Notes.FlushPendingSaveAsync(),
+                promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+                flushTimerAsync: () => h.Timer.FlushPendingSavesAsync(),
+                promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+                cancelTimerShutdown: () => h.Timer.CancelShutdown(),
+                flushSettingsAsync: async () =>
+                {
+                    flushCalls++;
+                    return await settingsVm.FlushPendingAsync();
+                },
+                promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+                hasUnsavedSettings: () => settingsVm.HasPendingChanges);
+
+            Assert.False(canExitCancelled);
+            Assert.Equal(1, flushCalls);
+            Assert.True(settingsVm.HasPendingChanges);
+
+            // 2. Retry succeeds on next exit -> restores startup (NOT defaults) and exits in 1 pass
+            h.StartupSvc.FailEnableOnly = false;
+            var secondFlushCalls = 0;
+            var canExitRetrySuccess = await ShutdownCoordinator.RunAsync(
+                hasUnsavedNotes: () => h.Notes.HasUnsavedChanges,
+                flushNotesAsync: () => h.Notes.FlushPendingSaveAsync(),
+                promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+                flushTimerAsync: () => h.Timer.FlushPendingSavesAsync(),
+                promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+                cancelTimerShutdown: () => h.Timer.CancelShutdown(),
+                flushSettingsAsync: async () =>
+                {
+                    secondFlushCalls++;
+                    return await settingsVm.FlushPendingAsync();
+                },
+                promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+                hasUnsavedSettings: () => settingsVm.HasPendingChanges);
+
+            Assert.True(canExitRetrySuccess);
+            Assert.Equal(1, secondFlushCalls);
+            Assert.False(settingsVm.HasPendingChanges);
+            Assert.True(h.StartupSvc.Enabled);
+            Assert.Equal("Light", h.SettingsService.Current.Theme);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NotesViewModel_DeleteAll_DisablesEditingDuringOperation_AndSafeUnderConcurrentDisposal()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.Notes.InitializeAsync();
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "Protected note";
+            await h.Notes.FlushPendingSaveAsync();
+
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var deleteTask = h.Notes.DeleteAllNotesAsync(async () =>
+            {
+                entered.TrySetResult();
+                return await release.Task;
+            });
+
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(h.Notes.IsDeleting);
+            Assert.False(h.Notes.CanCreateOrEdit);
+
+            // Editing/creating during active deletion must not mutate or lose data
+            await h.Notes.CreateNoteCommand.ExecuteAsync(null);
+            Assert.Single(h.Notes.GetNotesSnapshot());
+
+            // Fail primary deletion -> note preserved and interaction restored
+            release.SetResult((false, false, ["notes.dat"]));
+            var result = await deleteTask.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(result.Succeeded);
+            Assert.False(h.Notes.IsDeleting);
+            Assert.True(h.Notes.CanCreateOrEdit);
+            Assert.Single(h.Notes.GetNotesSnapshot());
+
+            // Disposal during an active DeleteAllNotesAsync must not throw ObjectDisposedException
+            var entered2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release2 = new TaskCompletionSource<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var deleteTask2 = h.Notes.DeleteAllNotesAsync(async () =>
+            {
+                entered2.TrySetResult();
+                return await release2.Task;
+            });
+            await entered2.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            h.Notes.Dispose();
+            release2.SetResult((true, true, []));
+            var result2 = await deleteTask2.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(result2.Succeeded);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TimerViewModel_ResetAll_RejectsBeforeInit_AndBlocksConflictingCommandsDuringReset()
+    {
+        var h = CreateHarness();
+        try
+        {
+            // Before InitializeAsync -> rejected
+            var preInit = await h.Timer.ResetAllStateAsync();
+            Assert.False(preInit.Succeeded);
+
+            await h.Timer.InitializeAsync();
+            await h.Timer.StartOrPauseCommand.ExecuteAsync(null);
+            Assert.Equal(FocusTimerState.Running, h.Timer.State);
+
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var resetTask = h.Timer.ResetAllStateAsync(async () =>
+            {
+                entered.TrySetResult();
+                return await release.Task;
+            });
+
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(h.Timer.IsResetting);
+
+            // Conflicting StartOrPause must not pause/mutate while resetting
+            await h.Timer.StartOrPauseCommand.ExecuteAsync(null);
+            Assert.Equal(FocusTimerState.Running, h.Timer.State);
+
+            release.SetResult((true, true, []));
+            var result = await resetTask.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(result.Succeeded);
+            Assert.False(h.Timer.IsResetting);
+            Assert.Equal(FocusTimerState.Idle, h.Timer.State);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
 }
