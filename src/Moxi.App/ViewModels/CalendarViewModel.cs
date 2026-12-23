@@ -8,6 +8,88 @@ using Moxi.Core.Configuration;
 namespace Moxi.App.ViewModels;
 
 /// <summary>
+/// Reusable observable day cell inside the fixed 6×7 calendar grid so month navigation
+/// and selection updates mutate cell properties in place without tearing down WPF visual trees.
+/// </summary>
+public sealed partial class CalendarDayCellItem : ObservableObject
+{
+    private static readonly string[] DayStrings =
+    [
+        string.Empty,
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+        "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+        "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+    ];
+
+    [ObservableProperty]
+    private DateOnly _date;
+
+    [ObservableProperty]
+    private string _dayNumberText = string.Empty;
+
+    [ObservableProperty]
+    private string _accessibleName = string.Empty;
+
+    [ObservableProperty]
+    private bool _isCurrentMonth;
+
+    [ObservableProperty]
+    private bool _isToday;
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    [ObservableProperty]
+    private bool _isWeekend;
+
+    [ObservableProperty]
+    private bool _isSupported;
+
+    public void UpdateFrom(CalendarDayCell cell, CultureInfo culture)
+    {
+        if (Date != cell.Date)
+        {
+            Date = cell.Date;
+            var day = cell.Date.Day;
+            DayNumberText = (uint)day < (uint)DayStrings.Length
+                ? DayStrings[day]
+                : day.ToString(CultureInfo.InvariantCulture);
+            AccessibleName = cell.Date.ToString("D", culture);
+        }
+        else if (string.IsNullOrEmpty(AccessibleName))
+        {
+            AccessibleName = cell.Date.ToString("D", culture);
+        }
+
+        IsCurrentMonth = cell.IsCurrentMonth;
+        IsToday = cell.IsToday;
+        IsSelected = cell.IsSelected;
+        IsWeekend = cell.IsWeekend;
+        IsSupported = cell.IsSupported;
+    }
+}
+
+/// <summary>
+/// Reusable observable week row containing a fixed 7-element <see cref="Days"/> array.
+/// </summary>
+public sealed partial class CalendarWeekRowItem : ObservableObject
+{
+    public CalendarWeekRowItem()
+    {
+        Days = new CalendarDayCellItem[CalendarGridBuilder.DaysPerWeek];
+        for (var i = 0; i < Days.Length; i++)
+        {
+            Days[i] = new CalendarDayCellItem();
+        }
+    }
+
+    [ObservableProperty]
+    private int _isoWeekNumber;
+
+    public CalendarDayCellItem[] Days { get; }
+}
+
+/// <summary>
 /// View model driving Moxi's offline monthly Calendar widget.
 /// Reuses the existing application clock tick for midnight rollover (no extra timer).
 /// </summary>
@@ -16,6 +98,7 @@ public sealed partial class CalendarViewModel : ObservableObject
     private readonly TimeProvider _timeProvider;
     private readonly MoxiSettingsService _settingsService;
     private readonly CultureInfo _culture;
+    private readonly CalendarWeekRowItem[] _weeks;
 
     private DateOnly _today;
     private int _displayYear;
@@ -28,9 +111,6 @@ public sealed partial class CalendarViewModel : ObservableObject
 
     [ObservableProperty]
     private IReadOnlyList<string> _weekdayHeaders = [];
-
-    [ObservableProperty]
-    private IReadOnlyList<CalendarWeekRow> _weeks = [];
 
     [ObservableProperty]
     private bool _canNavigatePrevious = true;
@@ -69,8 +149,16 @@ public sealed partial class CalendarViewModel : ObservableObject
         _selectedDate = _today;
         _displayYear = _today.Year;
         _displayMonth = _today.Month;
+        _weeks = new CalendarWeekRowItem[CalendarGridBuilder.WeeksPerGrid];
+        for (var i = 0; i < _weeks.Length; i++)
+        {
+            _weeks[i] = new CalendarWeekRowItem();
+        }
+
         RebuildGrid();
     }
+
+    public IReadOnlyList<CalendarWeekRowItem> Weeks => _weeks;
 
     public DateOnly Today => _today;
 
@@ -175,18 +263,35 @@ public sealed partial class CalendarViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void SelectDay(CalendarDayCell? cell)
+    public void SelectDay(object? cell)
     {
-        if (cell is null || !cell.IsSupported)
+        DateOnly date;
+        bool isSupported;
+        if (cell is CalendarDayCellItem item)
+        {
+            date = item.Date;
+            isSupported = item.IsSupported;
+        }
+        else if (cell is CalendarDayCell recordCell)
+        {
+            date = recordCell.Date;
+            isSupported = recordCell.IsSupported;
+        }
+        else
         {
             return;
         }
 
-        _selectedDate = cell.Date;
-        if (cell.Date.Year != _displayYear || cell.Date.Month != _displayMonth)
+        if (!isSupported)
         {
-            _displayYear = cell.Date.Year;
-            _displayMonth = cell.Date.Month;
+            return;
+        }
+
+        _selectedDate = date;
+        if (date.Year != _displayYear || date.Month != _displayMonth)
+        {
+            _displayYear = date.Year;
+            _displayMonth = date.Month;
         }
 
         RebuildGrid();
@@ -286,11 +391,43 @@ public sealed partial class CalendarViewModel : ObservableObject
             _culture);
 
         MonthTitle = grid.MonthTitle;
-        WeekdayHeaders = grid.WeekdayHeaders;
-        Weeks = grid.Weeks;
+        if (!WeekdayHeadersEqual(WeekdayHeaders, grid.WeekdayHeaders))
+        {
+            WeekdayHeaders = grid.WeekdayHeaders;
+        }
+
+        for (var w = 0; w < _weeks.Length && w < grid.Weeks.Count; w++)
+        {
+            var srcWeek = grid.Weeks[w];
+            var dstWeek = _weeks[w];
+            dstWeek.IsoWeekNumber = srcWeek.IsoWeekNumber;
+            for (var d = 0; d < dstWeek.Days.Length && d < srcWeek.Days.Count; d++)
+            {
+                dstWeek.Days[d].UpdateFrom(srcWeek.Days[d], _culture);
+            }
+        }
+
         CanNavigatePrevious = grid.CanNavigatePrevious;
         CanNavigateNext = grid.CanNavigateNext;
         SelectedDateText = CalendarRelativeDateFormatter.FormatFullDate(_selectedDate, _culture);
         RelativeDateText = CalendarRelativeDateFormatter.Format(_selectedDate, _today);
+    }
+
+    private static bool WeekdayHeadersEqual(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

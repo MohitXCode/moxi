@@ -173,7 +173,7 @@
                             Click="OnActionClick"
                             Cursor="Hand"
                             Margin="1"
-                            AutomationProperties.Name="{Binding Date, StringFormat='{}{0:D}'}">
+                            AutomationProperties.Name="{Binding AccessibleName}">
                       <Button.Template>
                         <ControlTemplate TargetType="Button">
                           <Border x:Name="CellBorder"
