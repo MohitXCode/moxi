@@ -310,4 +310,27 @@ public sealed class ClipboardViewModelTests
         Assert.Empty(vm.Entries);
         Assert.Null(vm.SelectedEntry);
     }
+
+    [Fact]
+    public void SearchFilter_ReleasesObsoleteRows_AndUpdatesSelectionOffRemovedEntry()
+    {
+        var service = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("alpha-item");
+        service.Emit("beta-item");
+        var beta = vm.Entries[0];
+        vm.SelectedEntry = beta;
+
+        vm.SearchQuery = "alpha";
+        var remaining = Assert.Single(vm.Entries);
+        Assert.Equal("alpha-item", remaining.RawText);
+        Assert.Same(remaining, vm.SelectedEntry);
+
+        vm.SearchQuery = "no-match";
+        Assert.Empty(vm.Entries);
+        Assert.Null(vm.SelectedEntry);
+        Assert.True(vm.IsEmptyAfterSearch);
+    }
 }

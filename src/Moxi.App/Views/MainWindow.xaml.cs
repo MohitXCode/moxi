@@ -771,6 +771,7 @@ public partial class MainWindow : Window
     {
         var primaryItems = NotchNavigationCatalog.GetGroup(layout, WidgetPlacement.Primary);
         _lastPrimaryLayoutSignature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+        _moreMenuDirty = true;
 
         PrimaryNavPanel.Children.Clear();
         _primaryButtons.Clear();
@@ -1021,7 +1022,9 @@ public partial class MainWindow : Window
 
             if (overflowItems.Count > 0)
             {
-                MoreWidgetsMenu.Items.Add(new Separator { Background = (Brush)FindResource("MoxiSubtleBorderBrush") });
+                var separator = new Separator();
+                separator.SetResourceReference(Control.BackgroundProperty, "MoxiSubtleBorderBrush");
+                MoreWidgetsMenu.Items.Add(separator);
             }
 
             var settingsItem = new MenuItem
