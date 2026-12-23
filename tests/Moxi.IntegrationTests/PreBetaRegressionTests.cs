@@ -321,6 +321,10 @@ public sealed class PreBetaRegressionTests
             if (IsMonitoring && !IsPaused)
             {
                 TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, false, true));
+                if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d && !d.CheckAccess())
+                {
+                    d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
             }
         }
         public void Dispose() { }

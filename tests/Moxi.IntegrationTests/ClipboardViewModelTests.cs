@@ -59,8 +59,14 @@ public sealed class ClipboardViewModelTests
             return true;
         }
 
-        public void Emit(string text, bool excluded = false, bool canInclude = true) =>
+        public void Emit(string text, bool excluded = false, bool canInclude = true)
+        {
             TextCaptured?.Invoke(this, new ClipboardCapture(text, DateTimeOffset.UtcNow, excluded, canInclude));
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d && !d.CheckAccess())
+            {
+                d.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+        }
 
         public void Dispose() => StopMonitoring();
     }
