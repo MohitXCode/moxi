@@ -46,12 +46,13 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 
 ## 5. Performance and Accessibility
 
-- [x] Measure idle CPU (60s Release window: 0.104% 1-core; Phase 11A.1 continuous WPF Dispatcher `app.Run` 3x median `0.833%` 1-core / `0.34 MB` alloc), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
-- [x] Sustained Release-mode startup/shutdown and active playback benchmarks (Phase 11A.1 5x Release `startup-only`: `InitAndShowMs` median `630.40 ms` [`616.80–652.06 ms`], `ShutdownMs` median `17.21 ms` [`17.06–18.38 ms`]; 60s continuous WPF Dispatcher Release: collapsed `4.635%` 1-core / `7.06 MB`, expanded `3.098%` / `6.10 MB`, paused `0.703%` / `0.28 MB`, hidden `0.547%` / `0.30 MB`)
-- [x] Sustained Release-mode active focus timer and combined media+timer benchmarks (Phase 11A.1 60s continuous WPF Dispatcher Release: active timer `2.422%` 1-core / `2.20 MB`; Media + Timer `0.807%` / `2.46 MB`; Monitor + Media + Timer 3x median `1.172%` 1-core / `4.94 MB` alloc vs `1.302%` / `8.35 MB` baseline, `-40.8%` alloc)
-- [x] Sustained Release-mode active System Monitor, widget-switching, and allocation-attribution benchmarks (Phase 11A.1: `WindowsSystemMetricsProvider` 3x 100-sample micro `9.094 ms` / `106.65 KB` → `0.451 ms` / `27.56 KB` per sample, `-95.0%` latency / `-74.2%` alloc; 60s active System Monitor `D18` 3x median `1.120%` 1-core / `4.64 MB` alloc vs `1.354%` / `7.36 MB` baseline, `-37.0%` alloc; sustained 2/sec notch widget switching `E22` 3x median `9.192%` / `68.41 MB` vs `8.775%` / `69.73 MB`; `WidgetsSettingsViewModel` 114 ops without WPF UI `4.233 MB` in-memory / `4.351 MB` disk vs `423.61–797.86 MB/min` with live `MainWindow` visual rendering)
-- [ ] Calendar high-contrast compatibility, long localized month title rendering, and live `More` menu visual verification
-- [ ] Physical display power-off and wake testing
+- [x] Measure idle CPU (60s Release window: 0.104% 1-core; Phase 11A.1 continuous WPF Dispatcher `app.Run` 3x median on 20 logical processors: `0.833%` 1-core / `0.34 MB` alloc), memory, and optimize playback bar animations (`ScaleTransform.ScaleY`)
+- [x] Sustained Release-mode isolated-harness startup/shutdown and active playback benchmarks (Phase 11A.1 on 20 logical processors: 5x isolated `Perf11A` `startup-only` `InitAndShowMs` median `630.40 ms` [`616.80–652.06 ms`], `ShutdownMs` median `17.21 ms` [`17.06–18.38 ms`], distinct from full production process startup; 60s continuous WPF Dispatcher Release: collapsed `4.635%` 1-core / `7.06 MB`, expanded `3.098%` / `6.10 MB`, paused `0.703%` / `0.28 MB`, hidden `0.547%` / `0.30 MB`; synthetic `IFullscreenService` `A4` `1.041%` / `0.33 MB`)
+- [x] Sustained Release-mode active focus timer, productivity, and combined benchmarks (Phase 11A.1 60s continuous WPF Dispatcher Release on 20 logical processors: active timer `2.422%` 1-core / `2.20 MB`; Media + Timer `0.807%` / `2.46 MB`; Monitor + Media + Timer 3x median `1.172%` 1-core / `4.94 MB` alloc vs `1.302%` / `8.35 MB` baseline, `-40.8%` alloc; awaited Quick Notes autosave `F30` `1.823%` / `9.02 MB`, `120/120` completed; awaited Privacy storage inspection `F32` `0.078%` / `0.38 MB`, `59/60` completed, `1` timer-cancelled, `0` failed, `0` outstanding)
+- [x] Sustained Release-mode active System Monitor, widget-switching, and headless allocation isolation benchmarks (Phase 11A.1 on 20 logical processors: `WindowsSystemMetricsProvider` 3x 100-sample micro `9.094 ms` / `106.65 KB` → `0.451 ms` / `27.56 KB` per sample, `-95.0%` latency / `-74.2%` alloc; 60s active System Monitor `D18` 3x median `1.120%` 1-core / `4.64 MB` alloc vs `1.354%` / `7.36 MB` baseline, `-37.0%` alloc; sustained 2/sec direct widget switching `E22` 3x median `9.192%` 1-core / `68.41 MB` alloc vs `8.775%` / `69.73 MB` baseline — no CPU improvement claimed; headless `WidgetsSettingsViewModel` 114 ops without live UI `4.233 MB` in-memory / `4.351 MB` disk; direct `Calendar <-> Notes` tab switching `E25` `8.072%` / `44.61 MB`)
+- [ ] Calendar high-contrast compatibility, long localized month title rendering, and actual `More` popup + Primary/More navigation lifecycle verification
+- [ ] Real Windows `SetWinEventHook` (`WindowsFullscreenService`) fullscreen monitoring, physical display power-off and wake testing
+- [ ] Full production process startup/shutdown verification (separate from isolated `Perf11A` harness)
 - [ ] Sleep and resume testing
 - [ ] Mixed-DPI multi-monitor testing
 - [ ] Real Spotify, Chrome, Edge, and VLC integration testing
@@ -66,13 +67,13 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
   - Repeated theme switching
   - Repeated geometry adjustments
   - Post-Settings idle
-  - Phase 11 performance follow-ups (observed during 60s Phase 10C Release benchmarks; not classified as confirmed leaks without longer-duration profiling):
-    - Sustained actual notch widget switching
-    - Private memory growth during the 60s real notch widget switching run (`75.47 MB` → `132.33 MB`)
-    - Managed allocations during rapid real notch widget switching (`~93.56 MB`)
-    - Managed allocations during repeated widget reordering (`~145.57 MB`)
-    - Managed allocations during repeated visibility changes (`~143.39 MB`)
-    - Longer-duration resource stabilization testing
+  - Phase 11B performance follow-ups (cumulative managed allocations observed during 60s Phase 11A.1 Release synthetic stress benchmarks on 20 logical processors; NOT classified as memory leaks without retained memory evidence):
+    - Widget reordering: `797.86 MB` allocated per minute (`E23`)
+    - Widget visibility changes: `776.16 MB` allocated per minute (`E24`)
+    - Calendar navigation: `741.19 MB` allocated per minute (`F31`)
+    - Synthetic clipboard updates: `423.61 MB` allocated per minute (`F28`)
+    - Widget switching: `~68.41 MB` allocated per minute (`E22` 3x median)
+    - Allocation-stack profiling, long-duration endurance testing, and lifecycle analysis (note: headless `WidgetsSettingsViewModel` isolation shows much lower allocations without the live UI, which does not independently prove WPF layout is the sole allocation source)
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
