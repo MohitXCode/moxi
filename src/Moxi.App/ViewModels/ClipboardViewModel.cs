@@ -7,13 +7,46 @@ namespace Moxi.App.ViewModels;
 
 /// <summary>
 /// Presentation row model for an individual in-memory clipboard history entry.
+/// Updates properties in place so list refreshes do not tear down unchanged WPF item containers.
 /// </summary>
-public sealed record ClipboardEntryItem(
-    Guid Id,
-    string PreviewText,
-    string RawText,
-    string RelativeTime,
-    bool IsPinned);
+public sealed partial class ClipboardEntryItem : ObservableObject
+{
+    public ClipboardEntryItem(
+        Guid id,
+        string previewText,
+        string rawText,
+        string relativeTime,
+        bool isPinned)
+    {
+        Id = id;
+        _previewText = previewText;
+        _rawText = rawText;
+        _relativeTime = relativeTime;
+        _isPinned = isPinned;
+    }
+
+    public Guid Id { get; }
+
+    [ObservableProperty]
+    private string _previewText;
+
+    [ObservableProperty]
+    private string _rawText;
+
+    [ObservableProperty]
+    private string _relativeTime;
+
+    [ObservableProperty]
+    private bool _isPinned;
+
+    public void Update(string previewText, string rawText, string relativeTime, bool isPinned)
+    {
+        PreviewText = previewText;
+        RawText = rawText;
+        RelativeTime = relativeTime;
+        IsPinned = isPinned;
+    }
+}
 
 /// <summary>
 /// View model driving Moxi's privacy-first, opt-in, memory-only clipboard history widget.
@@ -99,28 +132,82 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     public void RefreshList(DateTimeOffset nowUtc)
     {
         var matches = _history.Search(SearchQuery);
-        Entries.Clear();
+        if (matches.Count == 0)
+        {
+            if (Entries.Count > 0)
+            {
+                Entries.Clear();
+            }
+
+            HasEntries = false;
+            IsEmptyAfterSearch = !string.IsNullOrWhiteSpace(SearchQuery);
+            SelectedEntry = null;
+            return;
+        }
+
+        // Remove entries no longer present in matches (reverse order avoids index shifts).
+        for (var i = Entries.Count - 1; i >= 0; i--)
+        {
+            var existingId = Entries[i].Id;
+            var stillPresent = false;
+            for (var m = 0; m < matches.Count; m++)
+            {
+                if (matches[m].Id == existingId)
+                {
+                    stillPresent = true;
+                    break;
+                }
+            }
+
+            if (!stillPresent)
+            {
+                Entries.RemoveAt(i);
+            }
+        }
+
+        // Reconcile remaining and newly added entries in place.
         for (var i = 0; i < matches.Count; i++)
         {
             var e = matches[i];
-            Entries.Add(new ClipboardEntryItem(
-                e.Id,
-                e.PreviewText,
-                e.Text,
-                FormatRelativeTime(e.CopiedAtUtc, nowUtc),
-                e.IsPinned));
+            var relTime = FormatRelativeTime(e.CopiedAtUtc, nowUtc);
+            if (i < Entries.Count && Entries[i].Id == e.Id)
+            {
+                Entries[i].Update(e.PreviewText, e.Text, relTime, e.IsPinned);
+                continue;
+            }
+
+            var existingIndex = -1;
+            for (var j = i + 1; j < Entries.Count; j++)
+            {
+                if (Entries[j].Id == e.Id)
+                {
+                    existingIndex = j;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                Entries[existingIndex].Update(e.PreviewText, e.Text, relTime, e.IsPinned);
+                Entries.Move(existingIndex, i);
+            }
+            else
+            {
+                Entries.Insert(i, new ClipboardEntryItem(
+                    e.Id,
+                    e.PreviewText,
+                    e.Text,
+                    relTime,
+                    e.IsPinned));
+            }
         }
 
         HasEntries = Entries.Count > 0;
-        IsEmptyAfterSearch = !HasEntries && !string.IsNullOrWhiteSpace(SearchQuery);
+        IsEmptyAfterSearch = false;
 
-        if (Entries.Count > 0 && (SelectedEntry is null || !Entries.Any(e => e.Id == SelectedEntry.Id)))
+        if (SelectedEntry is null || !Entries.Any(e => e.Id == SelectedEntry.Id))
         {
             SelectedEntry = Entries[0];
-        }
-        else if (Entries.Count == 0)
-        {
-            SelectedEntry = null;
         }
     }
 

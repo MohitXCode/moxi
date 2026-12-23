@@ -54,32 +54,50 @@ public static class WidgetLayoutValidator
         }
 
         // Keep Home permanently first in Primary.
-        var home = collected.First(e => string.Equals(e.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase));
-        var primaryRest = collected
-            .Where(e => e.Placement == WidgetPlacement.Primary && !string.Equals(e.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(e => e.Order)
-            .ThenBy(e => DefaultsById[e.WidgetId].Order)
-            .ToList();
+        WidgetLayoutEntry? home = null;
+        var primaryRest = new List<WidgetLayoutEntry>(WidgetLayoutSettings.MaxPrimaryWidgets);
+        var more = new List<WidgetLayoutEntry>(collected.Count);
+        var hidden = new List<WidgetLayoutEntry>(collected.Count);
 
-        var more = collected
-            .Where(e => e.Placement == WidgetPlacement.More)
-            .OrderBy(e => e.Order)
-            .ThenBy(e => DefaultsById[e.WidgetId].Order)
-            .ToList();
+        for (var i = 0; i < collected.Count; i++)
+        {
+            var entry = collected[i];
+            if (string.Equals(entry.WidgetId, WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase))
+            {
+                home = entry;
+                continue;
+            }
 
-        var hidden = collected
-            .Where(e => e.Placement == WidgetPlacement.Hidden)
-            .OrderBy(e => e.Order)
-            .ThenBy(e => DefaultsById[e.WidgetId].Order)
-            .ToList();
+            switch (entry.Placement)
+            {
+                case WidgetPlacement.Primary:
+                    primaryRest.Add(entry);
+                    break;
+                case WidgetPlacement.More:
+                    more.Add(entry);
+                    break;
+                default:
+                    hidden.Add(entry);
+                    break;
+            }
+        }
+
+        home ??= new WidgetLayoutEntry(WidgetLayoutSettings.HomeWidgetId, WidgetPlacement.Primary, 0);
+        primaryRest.Sort(CompareEntries);
+        more.Sort(CompareEntries);
+        hidden.Sort(CompareEntries);
 
         // Demote excess Primary entries beyond MaxPrimaryWidgets (including Home) to the top of More.
         var maxOthers = WidgetLayoutSettings.MaxPrimaryWidgets - 1;
         if (primaryRest.Count > maxOthers)
         {
-            var overflow = primaryRest.Skip(maxOthers).ToList();
-            primaryRest = primaryRest.Take(maxOthers).ToList();
-            more.InsertRange(0, overflow);
+            var overflowCount = primaryRest.Count - maxOthers;
+            for (var i = 0; i < overflowCount; i++)
+            {
+                more.Insert(i, primaryRest[maxOthers + i]);
+            }
+
+            primaryRest.RemoveRange(maxOthers, overflowCount);
         }
 
         var normalized = new List<WidgetLayoutEntry>(collected.Count)
@@ -151,4 +169,15 @@ public static class WidgetLayoutValidator
             .Where(e => e.Placement == placement)
             .OrderBy(e => e.Order)
             .ToArray();
+
+    private static int CompareEntries(WidgetLayoutEntry x, WidgetLayoutEntry y)
+    {
+        var cmp = x.Order.CompareTo(y.Order);
+        if (cmp != 0)
+        {
+            return cmp;
+        }
+
+        return DefaultsById[x.WidgetId].Order.CompareTo(DefaultsById[y.WidgetId].Order);
+    }
 }

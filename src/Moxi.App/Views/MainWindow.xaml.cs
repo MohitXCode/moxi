@@ -56,6 +56,7 @@ public partial class MainWindow : Window
     private string? _lastMonitorDeviceName;
     private bool _fullscreenMonitoringEnabled;
     private string? _lastPositionSignature;
+    private bool _moreMenuDirty = true;
     private Task? _initializationTask;
 
     private readonly DispatcherTimer _hoverIntentTimer;
@@ -671,6 +672,8 @@ public partial class MainWindow : Window
                 RebuildWidgetNavigation(settings.Widgets);
             }
 
+            _moreMenuDirty = true;
+
             if (!NotchNavigationCoordinator.CanAcceptFileDrop(settings.Widgets) && _dragSession.IsActive)
             {
                 ClearFileDragState(restoreTab: true);
@@ -768,6 +771,7 @@ public partial class MainWindow : Window
     {
         var primaryItems = NotchNavigationCatalog.GetGroup(layout, WidgetPlacement.Primary);
         _lastPrimaryLayoutSignature = string.Join("|", primaryItems.Select(i => i.WidgetId));
+        _moreMenuDirty = true;
 
         PrimaryNavPanel.Children.Clear();
         _primaryButtons.Clear();
@@ -993,38 +997,59 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         var active = _viewModel.ActiveTab;
-        var overflowItems = NotchNavigationCatalog.GetOverflowItems(layout: _viewModel.CurrentSettings.Widgets);
-        MoreWidgetsMenu.Items.Clear();
-
-        foreach (var item in overflowItems)
+        if (_moreMenuDirty || MoreWidgetsMenu.Items.Count == 0)
         {
-            var menuItem = new MenuItem
+            var overflowItems = NotchNavigationCatalog.GetOverflowItems(layout: _viewModel.CurrentSettings.Widgets);
+            MoreWidgetsMenu.Items.Clear();
+
+            foreach (var item in overflowItems)
             {
-                Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName,
+                var menuItem = new MenuItem
+                {
+                    Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName,
+                    Tag = item,
+                    Style = (Style)FindResource("MoxiMenuItemStyle"),
+                };
+                System.Windows.Automation.AutomationProperties.SetName(menuItem, item.AccessibleName);
+                var tab = item.Tab;
+                menuItem.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    ActivateTab(tab);
+                };
+                MoreWidgetsMenu.Items.Add(menuItem);
+            }
+
+            if (overflowItems.Count > 0)
+            {
+                var separator = new Separator();
+                separator.SetResourceReference(Control.BackgroundProperty, "MoxiSubtleBorderBrush");
+                MoreWidgetsMenu.Items.Add(separator);
+            }
+
+            var settingsItem = new MenuItem
+            {
+                Header = "Settings…",
                 Style = (Style)FindResource("MoxiMenuItemStyle"),
             };
-            System.Windows.Automation.AutomationProperties.SetName(menuItem, item.AccessibleName);
-            var tab = item.Tab;
-            menuItem.Click += (_, args) =>
+            settingsItem.Click += OnMenuSettingsClick;
+            MoreWidgetsMenu.Items.Add(settingsItem);
+            _moreMenuDirty = false;
+        }
+        else
+        {
+            foreach (var obj in MoreWidgetsMenu.Items)
             {
-                args.Handled = true;
-                ActivateTab(tab);
-            };
-            MoreWidgetsMenu.Items.Add(menuItem);
+                if (obj is MenuItem { Tag: NotchNavigationItem item } menuItem)
+                {
+                    var expected = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName;
+                    if (!string.Equals(menuItem.Header as string, expected, StringComparison.Ordinal))
+                    {
+                        menuItem.Header = expected;
+                    }
+                }
+            }
         }
-
-        if (overflowItems.Count > 0)
-        {
-            MoreWidgetsMenu.Items.Add(new Separator { Background = (Brush)FindResource("MoxiSubtleBorderBrush") });
-        }
-
-        var settingsItem = new MenuItem
-        {
-            Header = "Settings…",
-            Style = (Style)FindResource("MoxiMenuItemStyle"),
-        };
-        settingsItem.Click += OnMenuSettingsClick;
-        MoreWidgetsMenu.Items.Add(settingsItem);
 
         MoreWidgetsMenu.PlacementTarget = NavMoreButton;
         MoreWidgetsMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;

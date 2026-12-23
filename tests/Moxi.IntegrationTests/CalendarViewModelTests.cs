@@ -154,6 +154,62 @@ public sealed class CalendarViewModelTests
         Assert.False(NotchNavigationCatalog.SuppressesAutoMediaSwitch(NotchTab.Home));
     }
 
+    [Fact]
+    public async Task CalendarViewModel_ReusesGridRowAndCellInstances_AndWeekdayHeadersAcrossMonthNavigation()
+    {
+        var clock = new FakeCalendarTimeProvider(new DateTimeOffset(2026, 5, 15, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemorySettingsStore();
+        using var settingsService = new MoxiSettingsService(store);
+        await settingsService.LoadAsync();
+        var vm = new CalendarViewModel(settingsService, clock, CultureInfo.InvariantCulture);
+
+        var initialWeeks = vm.Weeks;
+        var initialFirstRow = vm.Weeks[0];
+        var initialCell = vm.Weeks[2].Days[3];
+        var initialHeaders = vm.WeekdayHeaders;
+
+        vm.NextMonth();
+        Assert.Same(initialWeeks, vm.Weeks);
+        Assert.Same(initialFirstRow, vm.Weeks[0]);
+        Assert.Same(initialCell, vm.Weeks[2].Days[3]);
+        Assert.Same(initialHeaders, vm.WeekdayHeaders);
+        Assert.Equal("June 2026", vm.MonthTitle);
+
+        vm.SelectDay(vm.Weeks[1].Days[2]);
+        Assert.Same(initialWeeks, vm.Weeks);
+        Assert.Same(initialCell, vm.Weeks[2].Days[3]);
+        Assert.True(vm.Weeks[1].Days[2].IsSelected);
+
+        vm.PreviousMonth();
+        Assert.Same(initialWeeks, vm.Weeks);
+        Assert.Same(initialHeaders, vm.WeekdayHeaders);
+        Assert.Equal("May 2026", vm.MonthTitle);
+    }
+
+    [Fact]
+    public async Task CalendarViewModel_UnsupportedMinBoundaryCells_RemainDisabled_AndAccessibleNamesMatchCulture()
+    {
+        var clock = new FakeCalendarTimeProvider(new DateTimeOffset(2026, 5, 15, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemorySettingsStore();
+        using var settingsService = new MoxiSettingsService(store);
+        await settingsService.LoadAsync();
+        var deCulture = new CultureInfo("de-DE");
+        var vm = new CalendarViewModel(settingsService, clock, deCulture);
+
+        vm.SetDisplayDate(1, 1, new DateOnly(1, 1, 1));
+        Assert.False(vm.CanNavigatePrevious);
+
+        vm.SetDisplayDate(9999, 12, new DateOnly(9999, 12, 31));
+        Assert.False(vm.CanNavigateNext);
+        var trailingUnsupported = vm.Weeks[5].Days[6];
+        Assert.False(trailingUnsupported.IsSupported);
+        vm.SelectDay(trailingUnsupported);
+        Assert.Equal(new DateOnly(9999, 12, 31), vm.SelectedDate);
+
+        var supportedCell = vm.Weeks[0].Days.First(c => c.IsSupported);
+        Assert.Equal(supportedCell.Date.ToString("D", deCulture), supportedCell.AccessibleName);
+    }
+
     private sealed class InMemorySettingsStore : ISettingsStore
     {
         public MoxiSettings Current { get; private set; } = new() { HoverToExpand = true };

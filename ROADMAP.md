@@ -67,13 +67,11 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
   - Repeated theme switching
   - Repeated geometry adjustments
   - Post-Settings idle
-  - Phase 11B performance follow-ups (cumulative managed allocations observed during 60s Phase 11A.1 Release synthetic stress benchmarks on 20 logical processors; NOT classified as memory leaks without retained memory evidence):
-    - Widget reordering: `797.86 MB` allocated per minute (`E23`)
-    - Widget visibility changes: `776.16 MB` allocated per minute (`E24`)
-    - Calendar navigation: `741.19 MB` allocated per minute (`F31`)
-    - Synthetic clipboard updates: `423.61 MB` allocated per minute (`F28`)
-    - Widget switching: `~68.41 MB` allocated per minute (`E22` 3x median)
-    - Allocation-stack profiling, long-duration endurance testing, and lifecycle analysis (note: headless `WidgetsSettingsViewModel` isolation shows much lower allocations without the live UI, which does not independently prove WPF layout is the sole allocation source)
+  - Phase 11B memory management, allocation profiling, and endurance engineering (completed on `perf/memory-lifecycle`, 20 logical processors, `dotnet-trace` 11.0.756701 + `TraceEvent` 3.1.18):
+    - [x] Allocation-stack profiling & hotspot fixes: `CalendarViewModel` reusable 6×7 `CalendarWeekRowItem`/`CalendarDayCellItem` + cached `WeekdayHeaders` (`F31` 15s Release: `185.99 MB` -> `18.44 MB`, `-90.1%` alloc, `29.368%` -> `4.686%` 1-core CPU); `ClipboardViewModel` observable `ClipboardEntryItem` in-place reconciliation (`F28` 15s: `88.89 MB` -> `7.15 MB`, `-92.0%` alloc, `Gen0/1/2` `7/3/1` -> `0/0/0`); `MainWindow.OnNavMoreClick` `MenuItem` reuse (`E25` corrected real `More` popup + `Quick Notes` primary nav 15s `29/30` ops: `21.60 MB` / `19.573%` -> `16.21 MB` / `15.403%`, `-25.0%` alloc / `-21.3%` CPU; earlier `E25` run with missing `NavNotesButton` lookup replaced); `WidgetLayoutValidator.Normalize` `List.Sort` (`E23` `-26.4%` alloc, `E24` `-45.3%` alloc)
+    - [x] 200-cycle lifecycle & `WeakReference` retention verification: `EmptyWpfWindow_200` (`0` alive), `MoxiSettingsWindow_200` (`0` alive windows/VMs, handles flat `786` from cycle 150–200), `SettingsViewModelOnly_200` (`0` alive, `3.20 -> 3.20 MB` live heap), `MorePopup_200` (handles flat `814` from cycle 50–200), `NativeServices_DisplayPower_Fullscreen_200` (`814 -> 814` handles, `0` handle growth)
+    - [x] Sustained Release endurance & visual regression checks: four 15m (900s) runs (`2.10–6.42 MB` live heap post-recovery) + 5m (300s) corrected `Endurance C` (`300/300` verified alternating reorder/hide-restore/calendar/popup ops, `4.01%` 1-core CPU, `6.36 MB` live heap post-recovery, `802` handles); 30 synthetic visual QA screenshots inspected across Calendar, Clipboard, More popup, Light theme, and reduced motion
+    - [ ] Optional 30-minute continuous mixed-workload endurance verification and real physical-hardware endurance testing
 - [ ] Full keyboard navigation and visible focus indicators across all widgets
 - [ ] Screen reader audit (Windows Narrator / UI Automation tree)
 - [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
