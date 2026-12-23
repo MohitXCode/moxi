@@ -49,7 +49,7 @@ public sealed partial class AboutSettingsViewModel
 
     private static string ReadAppVersion()
     {
-        var assembly = Assembly.GetEntryAssembly() ?? typeof(AboutSettingsViewModel).Assembly;
+        var assembly = typeof(AboutSettingsViewModel).Assembly;
         var info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         if (!string.IsNullOrWhiteSpace(info))
         {

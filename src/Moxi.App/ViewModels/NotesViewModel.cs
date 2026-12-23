@@ -719,14 +719,36 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     private void PostToUi(Action action)
     {
-        if (_uiContext is null || SynchronizationContext.Current == _uiContext)
+        if (_uiContext is not null)
         {
-            action();
+            if (SynchronizationContext.Current == _uiContext)
+            {
+                action();
+            }
+            else
+            {
+                _uiContext.Post(_ => action(), null);
+            }
+
+            return;
         }
-        else
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
         {
-            _uiContext.Post(_ => action(), null);
+            if (dispatcher.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                dispatcher.BeginInvoke(action);
+            }
+
+            return;
         }
+
+        action();
     }
 
     private void OpenNoteInternal(Note note)

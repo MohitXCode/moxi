@@ -37,7 +37,7 @@
             BorderBrush="{DynamicResource SettingsBorderBrush}"
             BorderThickness="0,0,1,0"
             Padding="14,18,14,16">
-      <DockPanel LastChildFill="False">
+      <DockPanel LastChildFill="True">
         <!-- Brand -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,16">
           <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,10,0">
@@ -75,8 +75,28 @@
           </TextBlock>
         </Grid>
 
+        <!-- Footer: About + Version (docked before ScrollViewer so it stays visible/reachable on short windows) -->
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <RadioButton GroupName="SettingsNav"
+                       Style="{StaticResource SettingsNavigationItemStyle}"
+                       IsChecked="{Binding IsAboutSelected}"
+                       AutomationProperties.Name="About Moxi">
+            <StackPanel Orientation="Horizontal">
+              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                    Data="{StaticResource IconAbout}" />
+              <TextBlock Text="About" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+          <TextBlock Text="{Binding About.VersionText, StringFormat='Version {0}'}"
+                     FontSize="11"
+                     Foreground="{DynamicResource SettingsMutedTextBrush}"
+                     Margin="12,6,0,0" />
+        </StackPanel>
+
         <!-- Primary navigation -->
-        <StackPanel DockPanel.Dock="Top">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
           <RadioButton GroupName="SettingsNav"
                        Style="{StaticResource SettingsNavigationItemStyle}"
                        IsChecked="{Binding IsGeneralSelected}"
@@ -143,26 +163,8 @@
               <TextBlock Text="Privacy &amp; Data" VerticalAlignment="Center" />
             </StackPanel>
           </RadioButton>
-        </StackPanel>
-
-        <!-- Footer: About + Version -->
-        <StackPanel DockPanel.Dock="Bottom">
-          <RadioButton GroupName="SettingsNav"
-                       Style="{StaticResource SettingsNavigationItemStyle}"
-                       IsChecked="{Binding IsAboutSelected}"
-                       AutomationProperties.Name="About Moxi">
-            <StackPanel Orientation="Horizontal">
-              <Path Width="14" Height="14" Stretch="Uniform" Margin="0,0,10,0"
-                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                    Data="{StaticResource IconAbout}" />
-              <TextBlock Text="About" VerticalAlignment="Center" />
-            </StackPanel>
-          </RadioButton>
-          <TextBlock Text="{Binding About.VersionText, StringFormat='Version {0}'}"
-                     FontSize="11"
-                     Foreground="{DynamicResource SettingsMutedTextBrush}"
-                     Margin="12,6,0,0" />
-        </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
       </DockPanel>
     </Border>
 
@@ -1025,7 +1027,7 @@
               <DockPanel Margin="16,14">
                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding LaunchAtStartup}" VerticalAlignment="Center" AutomationProperties.Name="Launch Moxi when I sign in to Windows" />
                 <StackPanel Margin="0,0,16,0">
-                  <TextBlock Text="Launch Moxi when I sign in to Windows" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Launch Moxi when I sign in to Windows" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" TextWrapping="Wrap" />
                   <TextBlock Text="{Binding StartupStatusMessage}" FontSize="11.5" Margin="0,2,0,0" TextWrapping="Wrap">
                     <TextBlock.Style>
                       <Style TargetType="TextBlock">
@@ -1044,7 +1046,7 @@
               <DockPanel Margin="16,14">
                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource SettingsToggleStyle}" IsChecked="{Binding StartHiddenInTray}" VerticalAlignment="Center" AutomationProperties.Name="Start Moxi hidden in the system tray" />
                 <StackPanel Margin="0,0,16,0">
-                  <TextBlock Text="Start Moxi hidden in the system tray" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Start Moxi hidden in the system tray" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" TextWrapping="Wrap" />
                   <TextBlock Text="Launches silently without flashing the notch. Tray icon and shortcuts remain available." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Pre-Beta Regression & QA (Phase 11E)** (`AboutSettingsViewModel`, `SettingsWindow`, `TimerViewModel`, `NotesViewModel`, `PreBetaRegressionTests`):
+  - Fixed `AboutSettingsViewModel.ReadAppVersion()` to inspect `typeof(AboutSettingsViewModel).Assembly` instead of `Assembly.GetEntryAssembly()` so Settings/About consistently reports `0.1.0-dev` even when hosted inside a preview or test runner.
+  - Fixed `TimerViewModel.PostToUi` and `NotesViewModel.PostToUi` to fall back to `Application.Current?.Dispatcher` when `_uiContext` is `null`, preventing an unhandled cross-thread `InvalidOperationException` on background `ThreadPool` timer completions (caught during the 30-minute endurance run).
+  - Added `TextWrapping="Wrap"` to `SettingsWindow` Startup toggle titles and wrapped the Settings sidebar navigation in a vertical `ScrollViewer` (`DockPanel LastChildFill="True"`), keeping `About` and `Version 0.1.0-dev` visible and Startup labels unclipped at `520×360`.
+  - Added `PreBetaRegressionTests` covering version reporting, concurrent cross-feature workflows, multi-subsystem shutdown cancel/retry coordination, schema v1->v4 migration without automatic Clipboard/Startup opt-in, and `PostToUi` dispatcher marshaling (**407 total passing tests across 3 consecutive Release runs**, plus completed 30-minute Release endurance verification).
+
 - **Windows Compatibility & Native Integration Reliability (Phase 11D / 11D.1)** (`DisplaySelectionPolicy`, `WindowsPlatformWindowService`, `MainWindow`, `SettingsWindow`, `WindowsAppPaths`, `SingleInstanceGuard`, `WindowsFullscreenService`, `TrayIconService`, `DisplayPowerMonitor`, `WindowsMediaSessionService`, `WindowsClipboardService`, `ClipboardControl`):
   - Fixed mixed-DPI cross-monitor positioning by applying `DisplaySelectionPolicy.CalculatePhysicalPlacement` via `SetWindowPos`, monitor-aware `SettingsWindow` work-area clamping (`CalculateSettingsWindowPlacement` via `MonitorFromWindow`, avoiding primary-only `SystemParameters.WorkArea`), and `OnDpiChanged` on `MainWindow` and `SettingsWindow`.
   - Replaced split isolation variables with a single `MOXI_SANDBOX_PROFILE` model (`%TEMP%\MoxiSandbox\<name>` with reserved Windows device name rejection, directory-junction reparse-point rejection, SHA-256-bound `SingleInstanceGuard` mutex, and sandboxed no-op startup/shortcut services).
