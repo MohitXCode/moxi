@@ -68,6 +68,10 @@ public partial class MainWindow : Window
     private static readonly SineEase BarEase = CreateFrozenSineEase();
     private bool _barsAnimating;
     private bool _isSystemSuspended;
+    private bool _isSessionLocked;
+    private bool _isRepositioning;
+    private uint _taskbarCreatedMessage;
+    private System.Windows.Interop.HwndSource? _mainHwndSource;
     private readonly FileDragSession<NotchTab> _dragSession = new();
 
     private readonly Dictionary<NotchTab, Button> _primaryButtons = [];
@@ -152,6 +156,8 @@ public partial class MainWindow : Window
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
         _windowService.SystemResumed += OnSystemResumed;
+        _windowService.SessionLocked += OnSessionLocked;
+        _windowService.SessionUnlocked += OnSessionUnlocked;
         IsVisibleChanged += OnWindowIsVisibleChanged;
 
         _trayIconService.ToggleVisibilityRequested += (_, _) => Dispatcher.Invoke(ToggleVisibility);
@@ -207,6 +213,14 @@ public partial class MainWindow : Window
 
         _displayPowerMonitor.Attach(this);
         _displayPowerMonitor.DisplayStateChanged += OnDisplayPowerChanged;
+
+        var mainHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (mainHwnd != IntPtr.Zero)
+        {
+            _taskbarCreatedMessage = WindowsPlatformWindowService.RegisterTaskbarCreatedMessage();
+            _mainHwndSource = System.Windows.Interop.HwndSource.FromHwnd(mainHwnd);
+            _mainHwndSource?.AddHook(OnMainWindowMessage);
+        }
 
         if (_clipboardService is WindowsClipboardService winClipboard)
         {
@@ -283,7 +297,15 @@ public partial class MainWindow : Window
         _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _windowService.SystemSuspended -= OnSystemSuspended;
         _windowService.SystemResumed -= OnSystemResumed;
+        _windowService.SessionLocked -= OnSessionLocked;
+        _windowService.SessionUnlocked -= OnSessionUnlocked;
         IsVisibleChanged -= OnWindowIsVisibleChanged;
+
+        if (_mainHwndSource is not null)
+        {
+            _mainHwndSource.RemoveHook(OnMainWindowMessage);
+            _mainHwndSource = null;
+        }
 
         _displayPowerMonitor.DisplayStateChanged -= OnDisplayPowerChanged;
         _displayPowerMonitor.Dispose();
@@ -892,7 +914,7 @@ public partial class MainWindow : Window
             _viewModel.StateMachine.IsExpandedOrExpanding,
             IsVisible,
             _displayPowerMonitor.IsDisplayOn,
-            _isSystemSuspended);
+            _isSystemSuspended || _isSessionLocked);
         _ = activeItem;
 
         _viewModel.Monitor.SetActive(shouldSample);
@@ -902,6 +924,7 @@ public partial class MainWindow : Window
     {
         var shouldTick = IsVisible
             && !_isSystemSuspended
+            && !_isSessionLocked
             && _displayPowerMonitor.IsDisplayOn
             && _viewModel.Timer.IsRunning;
 
@@ -1146,7 +1169,7 @@ public partial class MainWindow : Window
     {
         var shouldRun = MediaActivityPolicy.ShouldRunProgressTimer(
             isVisible: IsVisible,
-            isSystemSuspended: _isSystemSuspended,
+            isSystemSuspended: _isSystemSuspended || _isSessionLocked,
             isDisplayOn: _displayPowerMonitor.IsDisplayOn,
             hasActiveMedia: _viewModel.Media.HasActiveMedia,
             isPlaying: _viewModel.Media.IsPlaying,
@@ -1170,7 +1193,7 @@ public partial class MainWindow : Window
     {
         var shouldAnimate = MediaActivityPolicy.ShouldAnimatePlaybackBars(
             isVisible: IsVisible,
-            isSystemSuspended: _isSystemSuspended,
+            isSystemSuspended: _isSystemSuspended || _isSessionLocked,
             isDisplayOn: _displayPowerMonitor.IsDisplayOn,
             hasActiveMedia: _viewModel.Media.HasActiveMedia,
             isPlaying: _viewModel.Media.IsPlaying,
@@ -1279,14 +1302,41 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             _isSystemSuspended = false;
-            RepositionOnSelectedMonitor();
-            _viewModel.Calendar.SyncToday();
-            _viewModel.Timer.HandleSystemResumed();
-            UpdateFocusVisualTimer();
+            HandleWakeOrUnlock();
+        });
+    }
+
+    private void OnSessionLocked(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _isSessionLocked = true;
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
             UpdateMonitorSampling();
         });
+    }
+
+    private void OnSessionUnlocked(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _isSessionLocked = false;
+            HandleWakeOrUnlock();
+        });
+    }
+
+    private void HandleWakeOrUnlock()
+    {
+        RepositionOnSelectedMonitor();
+        _fullscreenService?.UpdateTargetMonitor(_lastMonitorDeviceName);
+        _viewModel.Calendar.SyncToday();
+        _viewModel.Timer.HandleSystemResumed();
+        _ = _viewModel.Media.RefreshAsync();
+        UpdateFocusVisualTimer();
+        UpdateMediaProgressTimer();
+        UpdatePlaybackBarsAnimation();
+        UpdateMonitorSampling();
     }
 
     private void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
@@ -1514,6 +1564,11 @@ public partial class MainWindow : Window
 
     private void RepositionOnSelectedMonitor()
     {
+        if (_isRepositioning)
+        {
+            return;
+        }
+
         var displays = _windowService.GetDisplays();
         var activeDeviceName = _windowService is WindowsPlatformWindowService
             ? WindowsPlatformWindowService.GetActiveMonitorDeviceName()
@@ -1532,16 +1587,68 @@ public partial class MainWindow : Window
         _lastMonitorDeviceName = monitor.DeviceName;
         _fullscreenService?.UpdateTargetMonitor(_lastMonitorDeviceName);
 
-        var placement = DisplaySelectionPolicy.CalculatePlacement(
-            monitor,
-            HostWidthDip,
-            HostHeightDip,
-            settings.Behavior.HorizontalPosition,
-            settings.Behavior.HorizontalOffsetDip);
-        Left = placement.Left;
-        Top = placement.Top;
-        Width = placement.Width;
-        Height = placement.Height;
+        _isRepositioning = true;
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var (x, y, width, height) = DisplaySelectionPolicy.CalculatePhysicalPlacement(
+                    monitor,
+                    HostWidthDip,
+                    HostHeightDip,
+                    settings.Behavior.HorizontalPosition,
+                    settings.Behavior.HorizontalOffsetDip);
+
+                if (WindowsPlatformWindowService.SetWindowPositionPhysical(this, x, y, width, height))
+                {
+                    return;
+                }
+            }
+
+            var placement = DisplaySelectionPolicy.CalculatePlacement(
+                monitor,
+                HostWidthDip,
+                HostHeightDip,
+                settings.Behavior.HorizontalPosition,
+                settings.Behavior.HorizontalOffsetDip);
+            Left = placement.Left;
+            Top = placement.Top;
+            Width = placement.Width;
+            Height = placement.Height;
+        }
+        finally
+        {
+            _isRepositioning = false;
+        }
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (!_isRepositioning)
+        {
+            RepositionOnSelectedMonitor();
+        }
+    }
+
+    private IntPtr OnMainWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_taskbarCreatedMessage != 0 && unchecked((uint)msg) == _taskbarCreatedMessage && !_isExiting)
+        {
+            var restored = _trayIconService.RecoverAfterTaskbarCreated(
+                isVisible: IsVisible,
+                isPinned: _viewModel.StateMachine.IsPinned,
+                hoverToExpand: _viewModel.HoverToExpand);
+
+            if (!restored && !IsVisible)
+            {
+                _visibilityPolicy.RequestExplicitShow();
+                ApplyEffectiveVisibility();
+            }
+        }
+
+        return IntPtr.Zero;
     }
 
     private void SyncShortcutHint()

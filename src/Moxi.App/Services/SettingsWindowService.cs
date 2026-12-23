@@ -73,7 +73,7 @@ public sealed class SettingsWindowService : IDisposable
         {
             SelectedSection = section,
         };
-        var window = new SettingsWindow(vm, OnWindowClosed, _themeService);
+        var window = new SettingsWindow(vm, OnWindowClosed, _themeService, _windowService);
         _currentWindow = window;
         window.Show();
         window.Activate();

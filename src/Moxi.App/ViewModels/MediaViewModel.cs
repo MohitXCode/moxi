@@ -83,6 +83,9 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
 
     public bool IsUserSeeking => _isUserSeeking;
 
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        _disposed ? Task.CompletedTask : _mediaService.RefreshAsync(cancellationToken);
+
     public MediaViewModel(IMediaSessionService mediaService)
     {
         _mediaService = mediaService;

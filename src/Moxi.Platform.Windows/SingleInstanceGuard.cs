@@ -1,20 +1,22 @@
 namespace Moxi.Platform.Windows;
 
 /// <summary>
-/// Prevents duplicate Moxi instances from running simultaneously in the same user session.
+/// Prevents duplicate Moxi instances from running simultaneously against the same configuration store.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
-    private const string MutexName = @"Local\Moxi.DesktopNotch.SingleInstance";
-
     private readonly Mutex _mutex;
     private readonly bool _ownsMutex;
     private bool _disposed;
 
-    public SingleInstanceGuard()
+    public SingleInstanceGuard(WindowsAppPaths? appPaths = null)
     {
+        var paths = appPaths ?? new WindowsAppPaths();
+        MutexName = paths.SingleInstanceMutexName;
         _mutex = new Mutex(initiallyOwned: true, MutexName, out _ownsMutex);
     }
+
+    public string MutexName { get; }
 
     public bool IsPrimaryInstance => _ownsMutex;
 

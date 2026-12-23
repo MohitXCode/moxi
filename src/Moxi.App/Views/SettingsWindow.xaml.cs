@@ -3,6 +3,9 @@ using System.Windows;
 using System.Windows.Input;
 using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
+using Moxi.Core.Behavior;
+using Moxi.Core.Platform;
+using Moxi.Platform.Windows;
 
 namespace Moxi.App.Views;
 
@@ -11,14 +14,20 @@ public partial class SettingsWindow : Window
     private readonly SettingsViewModel _viewModel;
     private readonly Action<SettingsWindow> _onClosedCallback;
     private readonly ThemeService? _themeService;
+    private readonly IPlatformWindowService? _windowService;
     private bool _allowClose;
     private bool _isFlushingOnClose;
+    private bool _isClamping;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
     private System.Windows.Controls.Border? _activeInsertionLine;
 
-    public SettingsWindow(SettingsViewModel viewModel, Action<SettingsWindow> onClosedCallback, ThemeService? themeService = null)
+    public SettingsWindow(
+        SettingsViewModel viewModel,
+        Action<SettingsWindow> onClosedCallback,
+        ThemeService? themeService = null,
+        IPlatformWindowService? windowService = null)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(onClosedCallback);
@@ -26,6 +35,7 @@ public partial class SettingsWindow : Window
         _viewModel = viewModel;
         _onClosedCallback = onClosedCallback;
         _themeService = themeService;
+        _windowService = windowService;
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -37,9 +47,100 @@ public partial class SettingsWindow : Window
         {
             _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
         }
+
+        if (_windowService is not null)
+        {
+            _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        }
     }
 
     public SettingsViewModel ViewModel => _viewModel;
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (!_isClamping)
+        {
+            ClampToWorkArea();
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClamping && IsLoaded)
+            {
+                ClampToWorkArea();
+            }
+        });
+    }
+
+    private void ClampToWorkArea()
+    {
+        if (_isClamping)
+        {
+            return;
+        }
+
+        _isClamping = true;
+        try
+        {
+            if (_windowService is not null
+                && WindowsPlatformWindowService.TryGetWindowPhysicalRect(this, out var left, out var top, out var width, out var height))
+            {
+                var displays = _windowService.GetDisplays();
+                if (displays.Count > 0)
+                {
+                    var monitorDevice = WindowsPlatformWindowService.GetMonitorDeviceNameForWindow(this);
+                    var (x, y, w, h, selected) = DisplaySelectionPolicy.CalculateSettingsWindowPlacement(
+                        displays,
+                        left,
+                        top,
+                        width,
+                        height,
+                        preferredWidthDip: double.IsNaN(Width) ? 780 : Width,
+                        preferredHeightDip: double.IsNaN(Height) ? 560 : Height,
+                        minWidthDip: 640,
+                        minHeightDip: 460,
+                        preferredDeviceName: monitorDevice);
+
+                    var workWidthDip = selected.EffectiveWorkWidth / selected.EffectiveDpiScaleX;
+                    var workHeightDip = selected.EffectiveWorkHeight / selected.EffectiveDpiScaleY;
+                    MinWidth = workWidthDip < 640 ? Math.Max(320, workWidthDip) : 640;
+                    MinHeight = workHeightDip < 460 ? Math.Max(280, workHeightDip) : 460;
+
+                    if (WindowsPlatformWindowService.SetWindowPositionPhysical(this, x, y, w, h))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            var workArea = SystemParameters.WorkArea;
+            if (workArea.Width <= 0 || workArea.Height <= 0)
+            {
+                return;
+            }
+
+            if (Width > workArea.Width)
+            {
+                Width = workArea.Width < MinWidth ? workArea.Width : Math.Max(MinWidth, workArea.Width);
+            }
+
+            if (Height > workArea.Height)
+            {
+                Height = workArea.Height < MinHeight ? workArea.Height : Math.Max(MinHeight, workArea.Height);
+            }
+
+            Left = Math.Clamp(Left, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
+            Top = Math.Clamp(Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Height));
+        }
+        finally
+        {
+            _isClamping = false;
+        }
+    }
 
     public void ForceCloseWithoutPrompt()
     {
@@ -515,6 +616,11 @@ public partial class SettingsWindow : Window
         if (_themeService is not null)
         {
             _themeService.EffectiveThemeChanged -= OnEffectiveThemeChanged;
+        }
+
+        if (_windowService is not null)
+        {
+            _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         }
 
         _viewModel.Dispose();

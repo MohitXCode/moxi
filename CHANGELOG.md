@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows Compatibility & Native Integration Reliability (Phase 11D / 11D.1)** (`DisplaySelectionPolicy`, `WindowsPlatformWindowService`, `MainWindow`, `SettingsWindow`, `WindowsAppPaths`, `SingleInstanceGuard`, `WindowsFullscreenService`, `TrayIconService`, `DisplayPowerMonitor`, `WindowsMediaSessionService`, `WindowsClipboardService`, `ClipboardControl`):
+  - Fixed mixed-DPI cross-monitor positioning by applying `DisplaySelectionPolicy.CalculatePhysicalPlacement` via `SetWindowPos`, monitor-aware `SettingsWindow` work-area clamping (`CalculateSettingsWindowPlacement` via `MonitorFromWindow`, avoiding primary-only `SystemParameters.WorkArea`), and `OnDpiChanged` on `MainWindow` and `SettingsWindow`.
+  - Replaced split isolation variables with a single `MOXI_SANDBOX_PROFILE` model (`%TEMP%\MoxiSandbox\<name>` with reserved Windows device name rejection, directory-junction reparse-point rejection, SHA-256-bound `SingleInstanceGuard` mutex, and sandboxed no-op startup/shortcut services).
+  - Added `FallbackValue=Collapsed` to `SettingsWindow.xaml` error/recovery banners so uninitialized/null contexts never render empty red containers, plus `MinWidth`/`MinHeight` relaxation/restoration on small working areas (`SettingsWindow.ClampToWorkArea`).
+  - Added `SessionLocked` / `SessionUnlocked` lifecycle handling (`SystemEvents.SessionSwitch`), `TaskbarCreated` tray recovery (`TrayIconService.RecoverAfterTaskbarCreated` + `ITrayIconBackend`), `WindowsFullscreenService` (`IsIconic`, `MINIMIZESTART`, `HIDE`, Win32 error guard), `WindowsMediaSessionService` missing-WinRT fallback, `WindowsClipboardService` dispatcher-shutdown guard, and `ClipboardControl` confirmation focus preservation.
+  - Added `DisplayCompatibilityTests` (17 notch + 12 Settings monitor/DPI scenarios), `WindowsCompatibilityTests`, and rendered STA UI tests (**402 total passing tests**); documented minimum OS (`Windows 10 Build 19041+`) and compatibility matrix in [docs/windows-compatibility.md](docs/windows-compatibility.md).
+
 ### Added
 
 - **Accessibility, Keyboard Navigation & Inclusive Interaction (Phase 11C)** (`ClipboardControl`, `ClipboardViewModel`, `MediaPlayerControl`, `CalendarControl`, `MainWindow`, `ThemeService`):

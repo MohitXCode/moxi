@@ -24,4 +24,6 @@ public interface IMediaSessionService : IDisposable
     Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default);
 
     Task SelectSessionAsync(string sessionId, CancellationToken cancellationToken = default);
+
+    Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

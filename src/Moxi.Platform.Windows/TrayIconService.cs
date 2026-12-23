@@ -3,19 +3,37 @@ using System.Runtime.InteropServices;
 
 namespace Moxi.Platform.Windows;
 
+internal interface ITrayIconBackend : IDisposable
+{
+    bool Visible { get; set; }
+    int CreateCount { get; }
+    string VisibilityMenuText { get; set; }
+    string PinMenuText { get; set; }
+    string HoverMenuText { get; set; }
+    void InvokeVisibilityClick();
+    void InvokePinClick();
+    void InvokeHoverClick();
+    void ShowBalloonTip(int timeoutMs, string title, string message);
+}
+
 /// <summary>
 /// Manages the monochrome Moxi system tray icon and context menu.
 /// </summary>
 public sealed class TrayIconService : IDisposable
 {
-    private NotifyIcon? _notifyIcon;
-    private Icon? _trayIcon;
-    private IntPtr _iconHandle;
-    private ContextMenuStrip? _menu;
-    private ToolStripMenuItem? _toggleVisibilityItem;
-    private ToolStripMenuItem? _togglePinItem;
-    private ToolStripMenuItem? _toggleHoverItem;
+    private readonly Func<TrayIconService, ITrayIconBackend>? _backendFactory;
+    private ITrayIconBackend? _backend;
     private bool _disposed;
+
+    public TrayIconService()
+        : this(null)
+    {
+    }
+
+    internal TrayIconService(Func<TrayIconService, ITrayIconBackend>? backendFactory)
+    {
+        _backendFactory = backendFactory;
+    }
 
     public event EventHandler? ToggleVisibilityRequested;
 
@@ -31,34 +49,147 @@ public sealed class TrayIconService : IDisposable
 
     public bool Initialize(bool isVisible, bool isPinned, bool hoverToExpand)
     {
-        if (_notifyIcon is not null)
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (_backend is not null)
         {
             UpdateState(isVisible, isPinned, hoverToExpand);
-            return _notifyIcon.Visible;
+            return _backend.Visible;
         }
 
         try
         {
-            _trayIcon = CreateMonochromeNotchIcon(out _iconHandle);
+            _backend = _backendFactory is not null
+                ? _backendFactory(this)
+                : new WinFormsTrayIconBackend(this);
 
+            _backend.Visible = true;
+            UpdateState(isVisible, isPinned, hoverToExpand);
+            return _backend.Visible;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
+        {
+            Dispose();
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Re-asserts tray icon visibility and menu state after Windows Explorer restarts
+    /// and broadcasts <c>TaskbarCreated</c>. Returns <c>false</c> if the icon could not be restored.
+    /// </summary>
+    public bool RecoverAfterTaskbarCreated(bool isVisible, bool isPinned, bool hoverToExpand)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (_backend is null)
+        {
+            return Initialize(isVisible, isPinned, hoverToExpand);
+        }
+
+        try
+        {
+            _backend.Visible = false;
+            _backend.Visible = true;
+            UpdateState(isVisible, isPinned, hoverToExpand);
+            return _backend.Visible;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
+        {
+            return false;
+        }
+    }
+
+    public void UpdateState(bool isVisible, bool isPinned, bool hoverToExpand)
+    {
+        if (_backend is null)
+        {
+            return;
+        }
+
+        _backend.VisibilityMenuText = isVisible ? "Hide Moxi" : "Show Moxi";
+        _backend.PinMenuText = isPinned ? "Unpin notch" : "Pin notch";
+        _backend.HoverMenuText = hoverToExpand ? "Disable hover expansion" : "Enable hover expansion";
+    }
+
+    /// <summary>
+    /// Shows a non-blocking native tray balloon notification without stealing focus.
+    /// </summary>
+    public void ShowNotification(string title, string message)
+    {
+        if (_disposed || _backend is null || !_backend.Visible)
+        {
+            return;
+        }
+
+        try
+        {
+            _backend.ShowBalloonTip(5000, title, message);
+        }
+        catch (InvalidOperationException)
+        {
+            // Tray notification unavailable; ignore gracefully.
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _backend?.Dispose();
+        _backend = null;
+        _disposed = true;
+    }
+
+    internal void RaiseToggleVisibility() => ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
+    internal void RaiseTogglePin() => TogglePinRequested?.Invoke(this, EventArgs.Empty);
+    internal void RaiseToggleHover() => ToggleHoverRequested?.Invoke(this, EventArgs.Empty);
+    internal void RaiseSettings() => SettingsRequested?.Invoke(this, EventArgs.Empty);
+    internal void RaiseAbout() => AboutRequested?.Invoke(this, EventArgs.Empty);
+    internal void RaiseExit() => ExitRequested?.Invoke(this, EventArgs.Empty);
+
+    private sealed class WinFormsTrayIconBackend : ITrayIconBackend
+    {
+        private readonly TrayIconService _owner;
+        private readonly NotifyIcon _notifyIcon;
+        private readonly Icon _trayIcon;
+        private readonly IntPtr _iconHandle;
+        private readonly ContextMenuStrip _menu;
+        private readonly ToolStripMenuItem _toggleVisibilityItem;
+        private readonly ToolStripMenuItem _togglePinItem;
+        private readonly ToolStripMenuItem _toggleHoverItem;
+
+        public WinFormsTrayIconBackend(TrayIconService owner)
+        {
+            _owner = owner;
+            _trayIcon = CreateMonochromeNotchIcon(out _iconHandle);
             _menu = new ContextMenuStrip();
             _toggleVisibilityItem = new ToolStripMenuItem();
-            _toggleVisibilityItem.Click += (_, _) => ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
+            _toggleVisibilityItem.Click += (_, _) => _owner.RaiseToggleVisibility();
 
             _togglePinItem = new ToolStripMenuItem();
-            _togglePinItem.Click += (_, _) => TogglePinRequested?.Invoke(this, EventArgs.Empty);
+            _togglePinItem.Click += (_, _) => _owner.RaiseTogglePin();
 
             _toggleHoverItem = new ToolStripMenuItem();
-            _toggleHoverItem.Click += (_, _) => ToggleHoverRequested?.Invoke(this, EventArgs.Empty);
+            _toggleHoverItem.Click += (_, _) => _owner.RaiseToggleHover();
 
             var settingsItem = new ToolStripMenuItem("Settings…");
-            settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+            settingsItem.Click += (_, _) => _owner.RaiseSettings();
 
             var aboutItem = new ToolStripMenuItem("About Moxi");
-            aboutItem.Click += (_, _) => AboutRequested?.Invoke(this, EventArgs.Empty);
+            aboutItem.Click += (_, _) => _owner.RaiseAbout();
 
             var exitItem = new ToolStripMenuItem("Exit Moxi");
-            exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+            exitItem.Click += (_, _) => _owner.RaiseExit();
 
             _menu.Items.AddRange(
             [
@@ -76,91 +207,62 @@ public sealed class TrayIconService : IDisposable
                 Text = "Moxi",
                 Icon = _trayIcon,
                 ContextMenuStrip = _menu,
-                Visible = true,
+                Visible = false,
             };
             _notifyIcon.MouseClick += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left)
                 {
-                    ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
+                    _owner.RaiseToggleVisibility();
                 }
             };
-
-            UpdateState(isVisible, isPinned, hoverToExpand);
-            return _notifyIcon.Visible;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
-        {
-            Dispose();
-            return false;
-        }
-    }
-
-    public void UpdateState(bool isVisible, bool isPinned, bool hoverToExpand)
-    {
-        if (_toggleVisibilityItem is not null)
-        {
-            _toggleVisibilityItem.Text = isVisible ? "Hide Moxi" : "Show Moxi";
+            CreateCount = 1;
         }
 
-        if (_togglePinItem is not null)
+        public int CreateCount { get; }
+
+        public bool Visible
         {
-            _togglePinItem.Text = isPinned ? "Unpin notch" : "Pin notch";
+            get => _notifyIcon.Visible;
+            set => _notifyIcon.Visible = value;
         }
 
-        if (_toggleHoverItem is not null)
+        public string VisibilityMenuText
         {
-            _toggleHoverItem.Text = hoverToExpand ? "Disable hover expansion" : "Enable hover expansion";
-        }
-    }
-
-    /// <summary>
-    /// Shows a non-blocking native tray balloon notification without stealing focus.
-    /// </summary>
-    public void ShowNotification(string title, string message)
-    {
-        if (_disposed || _notifyIcon is null || !_notifyIcon.Visible)
-        {
-            return;
+            get => _toggleVisibilityItem.Text ?? string.Empty;
+            set => _toggleVisibilityItem.Text = value;
         }
 
-        try
+        public string PinMenuText
         {
-            _notifyIcon.ShowBalloonTip(5000, title, message, ToolTipIcon.Info);
-        }
-        catch (InvalidOperationException)
-        {
-            // Tray notification unavailable; ignore gracefully.
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
+            get => _togglePinItem.Text ?? string.Empty;
+            set => _togglePinItem.Text = value;
         }
 
-        if (_notifyIcon is not null)
+        public string HoverMenuText
+        {
+            get => _toggleHoverItem.Text ?? string.Empty;
+            set => _toggleHoverItem.Text = value;
+        }
+
+        public void InvokeVisibilityClick() => _owner.RaiseToggleVisibility();
+        public void InvokePinClick() => _owner.RaiseTogglePin();
+        public void InvokeHoverClick() => _owner.RaiseToggleHover();
+
+        public void ShowBalloonTip(int timeoutMs, string title, string message) =>
+            _notifyIcon.ShowBalloonTip(timeoutMs, title, message, ToolTipIcon.Info);
+
+        public void Dispose()
         {
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
-            _notifyIcon = null;
+            _menu.Dispose();
+            _trayIcon.Dispose();
+            if (_iconHandle != IntPtr.Zero)
+            {
+                NativeMethods.DestroyIcon(_iconHandle);
+            }
         }
-
-        _menu?.Dispose();
-        _menu = null;
-
-        _trayIcon?.Dispose();
-        _trayIcon = null;
-
-        if (_iconHandle != IntPtr.Zero)
-        {
-            NativeMethods.DestroyIcon(_iconHandle);
-            _iconHandle = IntPtr.Zero;
-        }
-
-        _disposed = true;
     }
 
     private static Icon CreateMonochromeNotchIcon(out IntPtr handle)

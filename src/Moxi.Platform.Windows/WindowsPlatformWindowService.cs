@@ -17,6 +17,7 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
     {
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
     }
 
     public event EventHandler? DisplaySettingsChanged;
@@ -24,6 +25,10 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
     public event EventHandler? SystemSuspended;
 
     public event EventHandler? SystemResumed;
+
+    public event EventHandler? SessionLocked;
+
+    public event EventHandler? SessionUnlocked;
 
     public IReadOnlyList<DisplayInfo> GetDisplays()
     {
@@ -61,7 +66,11 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
                     DpiScaleX: dpiScaleX,
                     DpiScaleY: dpiScaleY,
                     BoundsLeft: info.Monitor.Left,
-                    BoundsTop: info.Monitor.Top));
+                    BoundsTop: info.Monitor.Top,
+                    WorkLeft: info.WorkArea.Left,
+                    WorkTop: info.WorkArea.Top,
+                    WorkWidth: info.WorkArea.Right - info.WorkArea.Left,
+                    WorkHeight: info.WorkArea.Bottom - info.WorkArea.Top));
 
                 return true;
             },
@@ -109,6 +118,72 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
         return NativeMethods.GetMonitorInfoW(hMon, ref info) ? info.DeviceName : null;
     }
 
+    public static bool TryGetWindowPhysicalRect(Window window, out int left, out int top, out int width, out int height)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            left = rect.Left;
+            top = rect.Top;
+            width = Math.Max(1, rect.Right - rect.Left);
+            height = Math.Max(1, rect.Bottom - rect.Top);
+            return true;
+        }
+
+        left = 0;
+        top = 0;
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    public static string? GetMonitorDeviceNameForWindow(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var hMon = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var info = new NativeMethods.MONITORINFOEX
+        {
+            Size = Marshal.SizeOf<NativeMethods.MONITORINFOEX>(),
+            DeviceName = string.Empty,
+        };
+
+        return NativeMethods.GetMonitorInfoW(hMon, ref info) ? info.DeviceName : null;
+    }
+
+    public static bool SetWindowPositionPhysical(Window window, int x, int y, int width, int height)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        return NativeMethods.SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            x,
+            y,
+            width,
+            height,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    public static uint RegisterTaskbarCreatedMessage() =>
+        NativeMethods.RegisterWindowMessageW("TaskbarCreated");
+
     public void Dispose()
     {
         if (_disposed)
@@ -118,6 +193,7 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
 
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _disposed = true;
     }
 
@@ -135,6 +211,18 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
         else if (e.Mode == PowerModes.Resume)
         {
             SystemResumed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            SessionLocked?.Invoke(this, EventArgs.Empty);
+        }
+        else if (e.Reason == SessionSwitchReason.SessionUnlock)
+        {
+            SessionUnlocked?.Invoke(this, EventArgs.Empty);
         }
     }
 }
