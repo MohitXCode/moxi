@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Pre-Beta Regression & QA (Phase 11E)** (`AboutSettingsViewModel`, `SettingsWindow`, `PreBetaRegressionTests`):
+  - Fixed `AboutSettingsViewModel.ReadAppVersion()` to inspect `typeof(AboutSettingsViewModel).Assembly` instead of `Assembly.GetEntryAssembly()` so Settings/About consistently reports `0.1.0-dev` even when hosted inside a preview or test runner.
+  - Added `TextWrapping="Wrap"` to `SettingsWindow` Startup toggle titles and wrapped the Settings sidebar navigation in a vertical `ScrollViewer` (`DockPanel LastChildFill="True"`), keeping `About` and `Version 0.1.0-dev` visible and Startup labels unclipped at `520×360`.
+  - Added `PreBetaRegressionTests` covering version reporting, concurrent cross-feature workflows (Media + Timer + Quick Notes + Clipboard + rapid widget switching), multi-subsystem shutdown cancellation, and schema v1->v4 migration without automatic Clipboard/Startup opt-in (**406 total passing tests across 3 consecutive Release runs**).
+
 - **Windows Compatibility & Native Integration Reliability (Phase 11D / 11D.1)** (`DisplaySelectionPolicy`, `WindowsPlatformWindowService`, `MainWindow`, `SettingsWindow`, `WindowsAppPaths`, `SingleInstanceGuard`, `WindowsFullscreenService`, `TrayIconService`, `DisplayPowerMonitor`, `WindowsMediaSessionService`, `WindowsClipboardService`, `ClipboardControl`):
   - Fixed mixed-DPI cross-monitor positioning by applying `DisplaySelectionPolicy.CalculatePhysicalPlacement` via `SetWindowPos`, monitor-aware `SettingsWindow` work-area clamping (`CalculateSettingsWindowPlacement` via `MonitorFromWindow`, avoiding primary-only `SystemParameters.WorkArea`), and `OnDpiChanged` on `MainWindow` and `SettingsWindow`.
   - Replaced split isolation variables with a single `MOXI_SANDBOX_PROFILE` model (`%TEMP%\MoxiSandbox\<name>` with reserved Windows device name rejection, directory-junction reparse-point rejection, SHA-256-bound `SingleInstanceGuard` mutex, and sandboxed no-op startup/shortcut services).
