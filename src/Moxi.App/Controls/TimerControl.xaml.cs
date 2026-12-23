@@ -109,21 +109,10 @@ public partial class TimerControl : UserControl
             return;
         }
 
-        switch (e.Key)
+        if (vm.IsCustomDialogOpen || vm.IsConfirmingResetStats || vm.IsSettingsOpen)
         {
-            case Key.Space:
-                _ = vm.StartOrPauseCommand.ExecuteAsync(null);
-                e.Handled = true;
-                break;
-            case Key.R:
-                _ = vm.ResetCommand.ExecuteAsync(null);
-                e.Handled = true;
-                break;
-            case Key.S:
-                _ = vm.SkipPhaseCommand.ExecuteAsync(null);
-                e.Handled = true;
-                break;
-            case Key.Escape:
+            if (e.Key == Key.Escape)
+            {
                 if (vm.IsCustomDialogOpen)
                 {
                     vm.IsCustomDialogOpen = false;
@@ -134,7 +123,29 @@ public partial class TimerControl : UserControl
                     vm.CancelResetStatsCommand.Execute(null);
                     e.Handled = true;
                 }
+                else if (vm.IsSettingsOpen)
+                {
+                    vm.IsSettingsOpen = false;
+                    e.Handled = true;
+                }
+            }
 
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Space when Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase:
+                _ = vm.StartOrPauseCommand.ExecuteAsync(null);
+                e.Handled = true;
+                break;
+            case Key.R when Keyboard.Modifiers == ModifierKeys.None:
+                _ = vm.ResetCommand.ExecuteAsync(null);
+                e.Handled = true;
+                break;
+            case Key.S when Keyboard.Modifiers == ModifierKeys.None:
+                _ = vm.SkipPhaseCommand.ExecuteAsync(null);
+                e.Handled = true;
                 break;
         }
     }

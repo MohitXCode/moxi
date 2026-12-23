@@ -44,14 +44,16 @@ public sealed class ThemeService : IDisposable
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
-    public void Apply(MoxiSettings settings)
+    public void Apply(MoxiSettings settings) => Apply(settings, forceHighContrast: false);
+
+    internal void Apply(MoxiSettings settings, bool forceHighContrast)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
         var normalized = AppearanceValidator.Normalize(settings.Appearance);
         var bgAlpha = (byte)Math.Clamp(Math.Round(normalized.NotchBackgroundOpacity * 255.0), 0, 255);
         var isDark = ResolveIsDark(settings.Theme);
-        var isHighContrast = SystemParameters.HighContrast;
+        var isHighContrast = forceHighContrast || SystemParameters.HighContrast;
         var key = (isDark, normalized.NotchBackgroundHex, bgAlpha, normalized.AccentColorHex, isHighContrast);
 
         bool themeChanged;
@@ -68,7 +70,7 @@ public sealed class ThemeService : IDisposable
                 return;
             }
 
-            themeChanged = _lastAppliedKey is null || _lastAppliedKey.Value.IsDark != isDark;
+            themeChanged = _lastAppliedKey is null || _lastAppliedKey.Value.IsDark != isDark || _lastAppliedKey.Value.HighContrast != isHighContrast;
             _lastAppliedKey = key;
         }
 
@@ -79,8 +81,9 @@ public sealed class ThemeService : IDisposable
         {
             void ApplyResources()
             {
-                if (SystemParameters.HighContrast)
+                if (isHighContrast)
                 {
+                    ApplyHighContrastBrushes(app.Resources);
                     return;
                 }
 
@@ -140,6 +143,46 @@ public sealed class ThemeService : IDisposable
         }
 
         return Color.FromArgb(alpha, r, g, b);
+    }
+
+    public static void ApplyHighContrastBrushes(ResourceDictionary resources)
+    {
+        var windowBg = SystemColors.WindowColor;
+        var windowText = SystemColors.WindowTextColor;
+        var highlight = SystemColors.HighlightColor;
+        var highlightText = SystemColors.HighlightTextColor;
+        var controlBg = SystemColors.ControlColor;
+        var grayText = SystemColors.GrayTextColor;
+        var hotTrack = SystemColors.HotTrackColor;
+
+        SetFrozenBrush(resources, "MoxiBackgroundBrush", windowBg);
+        SetFrozenBrush(resources, "MoxiAccentBrush", highlight);
+        SetFrozenBrush(resources, "MoxiAccentSubtleBrush", controlBg);
+        SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", controlBg);
+        SetFrozenBrush(resources, "MoxiSecondarySurfaceBrush", controlBg);
+        SetFrozenBrush(resources, "MoxiPrimaryTextBrush", windowText);
+        SetFrozenBrush(resources, "MoxiSecondaryTextBrush", windowText);
+        SetFrozenBrush(resources, "MoxiMutedTextBrush", grayText);
+        SetFrozenBrush(resources, "MoxiSubtleBorderBrush", windowText);
+        SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", highlight);
+        SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", hotTrack);
+        SetFrozenBrush(resources, "MoxiScrollThumbBrush", windowText);
+
+        SetFrozenBrush(resources, "SettingsAccentBrush", highlight);
+        SetFrozenBrush(resources, "SettingsAccentInkBrush", highlightText);
+        SetFrozenBrush(resources, "SettingsWindowBgBrush", windowBg);
+        SetFrozenBrush(resources, "SettingsSidebarBgBrush", controlBg);
+        SetFrozenBrush(resources, "SettingsContentSurfaceBrush", windowBg);
+        SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", controlBg);
+        SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", highlight);
+        SetFrozenBrush(resources, "SettingsPrimaryTextBrush", windowText);
+        SetFrozenBrush(resources, "SettingsSecondaryTextBrush", windowText);
+        SetFrozenBrush(resources, "SettingsMutedTextBrush", grayText);
+        SetFrozenBrush(resources, "SettingsBorderBrush", windowText);
+        SetFrozenBrush(resources, "SettingsScrollThumbBrush", windowText);
+        SetFrozenBrush(resources, "SettingsErrorBrush", hotTrack);
+        SetFrozenBrush(resources, "SettingsErrorBgBrush", controlBg);
+        SetFrozenBrush(resources, "SettingsSuccessBrush", highlight);
     }
 
     private static void ApplyBrushes(ResourceDictionary resources, AppearanceSettings appearance, byte bgAlpha, bool isDark)
