@@ -239,8 +239,41 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var behaviorOk = Behavior is null || await Behavior.FlushPendingAsync().ConfigureAwait(false);
         var shortcutsOk = await Shortcuts.FlushPendingAsync().ConfigureAwait(false);
         var privacyOk = Privacy is not { HasUnresolvedReconciliation: true }
-            || Privacy.RetryRollbackRestoration().Succeeded;
+            || (await Privacy.RetryRollbackRestorationAsync().ConfigureAwait(false)).Succeeded;
         return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk && privacyOk;
+    }
+
+    public async Task<SettingsReconciliationResult> DiscardPendingChangesAsync()
+    {
+        General.DiscardPendingChanges();
+        Appearance.DiscardPendingChanges();
+        Widgets.DiscardPendingChanges();
+
+        var errors = new List<string>();
+        var behaviorResult = Behavior?.DiscardPendingChanges();
+        if (behaviorResult is { Succeeded: false, ErrorMessage: not null })
+        {
+            errors.Add(behaviorResult.ErrorMessage);
+        }
+
+        var shortcutsResult = Shortcuts.DiscardPendingChanges();
+        if (!shortcutsResult.Succeeded && shortcutsResult.ErrorMessage is not null)
+        {
+            errors.Add(shortcutsResult.ErrorMessage);
+        }
+
+        if (Privacy is { HasUnresolvedReconciliation: true } privacy)
+        {
+            var privacyResult = await privacy.RetryRollbackRestorationAsync().ConfigureAwait(false);
+            if (!privacyResult.Succeeded && !string.IsNullOrWhiteSpace(privacyResult.ErrorMessage))
+            {
+                errors.Add(privacyResult.ErrorMessage);
+            }
+        }
+
+        return errors.Count == 0
+            ? SettingsReconciliationResult.Ok
+            : SettingsReconciliationResult.Fail(string.Join("\n", errors));
     }
 
     public SettingsReconciliationResult DiscardPendingChanges()

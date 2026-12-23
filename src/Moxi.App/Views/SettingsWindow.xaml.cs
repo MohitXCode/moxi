@@ -185,7 +185,7 @@ public partial class SettingsWindow : Window
 
                 if (choice == MessageBoxResult.No)
                 {
-                    var reconcile = _viewModel.DiscardPendingChanges();
+                    var reconcile = await _viewModel.DiscardPendingChangesAsync();
                     while (!reconcile.Succeeded)
                     {
                         var rbChoice = MessageBox.Show(
@@ -205,7 +205,7 @@ public partial class SettingsWindow : Window
                             break;
                         }
 
-                        reconcile = _viewModel.DiscardPendingChanges();
+                        reconcile = await _viewModel.DiscardPendingChangesAsync();
                     }
 
                     break;

@@ -411,6 +411,7 @@
           </TextBlock>
           <TextBox x:Name="EditorBox"
                    Text="{Binding EditorText, UpdateSourceTrigger=PropertyChanged}"
+                   IsEnabled="{Binding CanCreateOrEdit}"
                    AcceptsReturn="True"
                    TextWrapping="Wrap"
                    VerticalScrollBarVisibility="Auto"

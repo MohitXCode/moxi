@@ -824,4 +824,142 @@ public sealed class PrivacyDataManagementTests
             Directory.Delete(h.RootDir, recursive: true);
         }
     }
+
+    private sealed class ControllableTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow = new(2026, 12, 23, 10, 0, 0, TimeSpan.Zero);
+        private long _timestamp = 1_000_000_000L;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public override long GetTimestamp() => _timestamp;
+        public void Advance(TimeSpan delta)
+        {
+            _utcNow += delta;
+            _timestamp += (long)(delta.TotalSeconds * TimestampFrequency);
+        }
+    }
+
+    [Fact]
+    public async Task DelayedDispatcher_AwaitsShortcutRegistrationAndRollback_AndHandlesCancellation()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            await h.SettingsService.UpdateAsync(s => s with { Theme = "Light" });
+            await h.Notes.InitializeAsync();
+            await h.Timer.InitializeAsync();
+
+            var dispatchCalls = 0;
+            var releaseDispatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>> delayedDispatch =
+                async (work, ct) =>
+                {
+                    dispatchCalls++;
+                    await releaseDispatch.Task.WaitAsync(ct);
+                    return work();
+                };
+
+            using var privacyVm = new PrivacySettingsViewModel(
+                h.DataSvc,
+                h.Clipboard,
+                uiDispatch: a => a(),
+                uiDispatchAsync: delayedDispatch);
+
+            // Simulate shortcut conflict -> awaits delayed dispatcher, then awaits delayed rollback
+            h.ShortcutSvc.FailNextApply = true;
+            var resetTask = h.DataSvc.ResetApplicationPreferencesAsync(null, delayedDispatch);
+
+            // Must still be awaiting the delayed dispatcher (never treat uninitialized empty list as success)
+            Assert.False(resetTask.IsCompleted);
+            Assert.Equal(1, dispatchCalls);
+
+            releaseDispatch.SetResult();
+            var result = await resetTask.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(result.Succeeded);
+            Assert.True(dispatchCalls >= 2);
+            Assert.True(h.DataSvc.HasUnresolvedReconciliation);
+
+            // Retry restoration succeeds when FailNextApply is cleared and awaits delayed dispatcher
+            h.ShortcutSvc.FailNextApply = false;
+            var retryRes = await privacyVm.RetryRollbackRestorationAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(retryRes.Succeeded);
+            Assert.False(h.DataSvc.HasUnresolvedReconciliation);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TimerViewModel_ResetAll_ReconcilesExpirationOnFailedReset_AndIgnoresStaleCompletionOnSuccess()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"moxi-timer-race-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var time = new ControllableTimeProvider();
+            var store = new WindowsFocusTimerStore(Path.Combine(root, "timer.json"));
+            var completionCount = 0;
+            using var vm = new TimerViewModel(
+                new FocusTimerEngine(time),
+                store,
+                time,
+                (_, _) => completionCount++);
+
+            await vm.InitializeAsync();
+            await vm.StartOrPauseCommand.ExecuteAsync(null);
+            Assert.Equal(FocusTimerState.Running, vm.State);
+
+            // 1. Successful reset while timer expires -> completion MUST NOT fire
+            var entered1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release1 = new TaskCompletionSource<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reset1 = vm.ResetAllStateAsync(async () =>
+            {
+                entered1.TrySetResult();
+                return await release1.Task;
+            });
+
+            await entered1.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            time.Advance(TimeSpan.FromMinutes(30));
+            release1.SetResult((true, true, []));
+            var res1 = await reset1.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(res1.Succeeded);
+            Assert.Equal(0, completionCount);
+            Assert.Equal(FocusTimerState.Idle, vm.State);
+
+            // 2. Failed reset while timer expires -> reconciles expiration exactly once
+            await vm.StartOrPauseCommand.ExecuteAsync(null);
+            var entered2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release2 = new TaskCompletionSource<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reset2 = vm.ResetAllStateAsync(async () =>
+            {
+                entered2.TrySetResult();
+                return await release2.Task;
+            });
+
+            await entered2.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            time.Advance(TimeSpan.FromMinutes(30));
+            release2.SetResult((false, false, ["timer.json"]));
+            var res2 = await reset2.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(res2.Succeeded);
+
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (!vm.HasCompletionBanner && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(1, completionCount);
+            Assert.True(vm.HasCompletionBanner);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

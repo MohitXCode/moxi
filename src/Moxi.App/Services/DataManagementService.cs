@@ -108,26 +108,56 @@ public sealed class DataManagementService
         ReconciliationErrorMessage = string.Empty;
     }
 
-    public DataManagementResult RetryRollbackRestoration(Action<Action>? runOnUi = null)
+    public async Task<DataManagementResult> RetryRollbackRestorationAsync(
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? dispatchShortcutsAsync = null,
+        CancellationToken cancellationToken = default)
     {
         if (!HasUnresolvedReconciliation || _pendingRollbackPreviousSettings is null)
         {
             return DataManagementResult.Ok("No unresolved OS reconciliation remains.");
         }
 
-        var rollbackError = RollbackNativeRegistrations(
-            _pendingRollbackPreviousSettings,
-            _pendingRollbackStartupWasEnabled,
-            runOnUi);
-        if (rollbackError is null)
+        try
         {
-            AcknowledgeReconciliationFailure();
-            return DataManagementResult.Ok("Previous OS startup and shortcut registrations restored.");
-        }
+            var rollbackError = await RollbackNativeRegistrationsAsync(
+                _pendingRollbackPreviousSettings,
+                _pendingRollbackStartupWasEnabled,
+                dispatchShortcutsAsync,
+                cancellationToken).ConfigureAwait(false);
+            if (rollbackError is null)
+            {
+                AcknowledgeReconciliationFailure();
+                return DataManagementResult.Ok("Previous OS startup and shortcut registrations restored.");
+            }
 
-        HasUnresolvedReconciliation = true;
-        ReconciliationErrorMessage = rollbackError;
-        return DataManagementResult.Fail(rollbackError);
+            HasUnresolvedReconciliation = true;
+            ReconciliationErrorMessage = rollbackError;
+            return DataManagementResult.Fail(rollbackError);
+        }
+        catch (OperationCanceledException)
+        {
+            return DataManagementResult.Cancelled("Rollback restoration was cancelled.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TaskCanceledException)
+        {
+            var msg = "Could not dispatch OS shortcut restoration to the UI thread.";
+            HasUnresolvedReconciliation = true;
+            ReconciliationErrorMessage = msg;
+            return DataManagementResult.Fail(msg);
+        }
+    }
+
+    public DataManagementResult RetryRollbackRestoration(Action<Action>? runOnUi = null)
+    {
+        return RetryRollbackRestorationAsync(
+            runOnUi is null
+                ? null
+                : (work, _) =>
+                {
+                    IReadOnlyList<ShortcutRegistrationStatus> res = [];
+                    runOnUi(() => res = work());
+                    return Task.FromResult(res);
+                }).GetAwaiter().GetResult();
     }
 
     public Task<IReadOnlyList<DataCategoryInfo>> GetDataOverviewAsync(CancellationToken cancellationToken = default)
@@ -267,9 +297,25 @@ public sealed class DataManagementService
             cancellationToken);
     }
 
-    public async Task<DataManagementResult> ResetApplicationPreferencesAsync(
+    public Task<DataManagementResult> ResetApplicationPreferencesAsync(
         Action? cancelPendingEdits = null,
         Action<Action>? runOnUi = null,
+        CancellationToken cancellationToken = default) =>
+        ResetApplicationPreferencesAsync(
+            cancelPendingEdits,
+            runOnUi is null
+                ? null
+                : (work, _) =>
+                {
+                    IReadOnlyList<ShortcutRegistrationStatus> res = [];
+                    runOnUi(() => res = work());
+                    return Task.FromResult(res);
+                },
+            cancellationToken);
+
+    public async Task<DataManagementResult> ResetApplicationPreferencesAsync(
+        Action? cancelPendingEdits,
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? dispatchShortcutsAsync,
         CancellationToken cancellationToken = default)
     {
         if (_settingsService.IsReadOnly)
@@ -305,23 +351,43 @@ public sealed class DataManagementService
         var defaultShortcuts = ShortcutSettings.CreateDefault();
         if (_shortcutService is not null)
         {
-            IReadOnlyList<ShortcutRegistrationStatus> statuses = [];
-            InvokeOnUi(runOnUi, () => statuses = _shortcutService.ApplyAll(defaultShortcuts));
-            var failed = statuses.FirstOrDefault(s => !s.OperationSucceeded);
-            if (failed is not null)
+            IReadOnlyList<ShortcutRegistrationStatus> statuses;
+            try
             {
-                var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+                statuses = await DispatchShortcutsAsync(
+                    dispatchShortcutsAsync,
+                    () => _shortcutService.ApplyAll(defaultShortcuts),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
+            {
+                var rollbackError = await RollbackNativeRegistrationsSafeAsync(
+                    previous, startupWasEnabled, dispatchShortcutsAsync, CancellationToken.None).ConfigureAwait(false);
                 if (rollbackError is not null)
                 {
-                    _pendingRollbackPreviousSettings = previous;
-                    _pendingRollbackStartupWasEnabled = startupWasEnabled;
-                    HasUnresolvedReconciliation = true;
-                    ReconciliationErrorMessage = rollbackError;
+                    SetUnresolvedReconciliation(previous, startupWasEnabled, rollbackError);
+                    return DataManagementResult.Fail(rollbackError);
+                }
+
+                return ex is OperationCanceledException
+                    ? DataManagementResult.Cancelled("Preferences reset was cancelled.")
+                    : DataManagementResult.Fail("Could not apply default global keyboard shortcuts on the UI thread.");
+            }
+
+            var emptyUnexpected = defaultShortcuts.Bindings.Count > 0 && statuses.Count == 0;
+            var failed = statuses.FirstOrDefault(s => !s.OperationSucceeded);
+            if (emptyUnexpected || failed is not null)
+            {
+                var rollbackError = await RollbackNativeRegistrationsSafeAsync(
+                    previous, startupWasEnabled, dispatchShortcutsAsync, CancellationToken.None).ConfigureAwait(false);
+                if (rollbackError is not null)
+                {
+                    SetUnresolvedReconciliation(previous, startupWasEnabled, rollbackError);
                     return DataManagementResult.Fail(rollbackError);
                 }
 
                 return DataManagementResult.Fail(
-                    failed.ErrorMessage ?? "Could not restore default global keyboard shortcuts. Previous settings were preserved.");
+                    failed?.ErrorMessage ?? "Could not restore default global keyboard shortcuts. Previous settings were preserved.");
             }
         }
 
@@ -334,13 +400,11 @@ public sealed class DataManagementService
         }
         catch (OperationCanceledException)
         {
-            var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+            var rollbackError = await RollbackNativeRegistrationsSafeAsync(
+                previous, startupWasEnabled, dispatchShortcutsAsync, CancellationToken.None).ConfigureAwait(false);
             if (rollbackError is not null)
             {
-                _pendingRollbackPreviousSettings = previous;
-                _pendingRollbackStartupWasEnabled = startupWasEnabled;
-                HasUnresolvedReconciliation = true;
-                ReconciliationErrorMessage = rollbackError;
+                SetUnresolvedReconciliation(previous, startupWasEnabled, rollbackError);
                 return DataManagementResult.Fail(rollbackError);
             }
 
@@ -348,13 +412,11 @@ public sealed class DataManagementService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            var rollbackError = RollbackNativeRegistrations(previous, startupWasEnabled, runOnUi);
+            var rollbackError = await RollbackNativeRegistrationsSafeAsync(
+                previous, startupWasEnabled, dispatchShortcutsAsync, CancellationToken.None).ConfigureAwait(false);
             if (rollbackError is not null)
             {
-                _pendingRollbackPreviousSettings = previous;
-                _pendingRollbackStartupWasEnabled = startupWasEnabled;
-                HasUnresolvedReconciliation = true;
-                ReconciliationErrorMessage = rollbackError;
+                SetUnresolvedReconciliation(previous, startupWasEnabled, rollbackError);
                 return DataManagementResult.Fail(rollbackError);
             }
 
@@ -546,18 +608,48 @@ public sealed class DataManagementService
         }
     }
 
-    private string? RollbackNativeRegistrations(
+    private void SetUnresolvedReconciliation(MoxiSettings previous, bool startupWasEnabled, string error)
+    {
+        _pendingRollbackPreviousSettings = previous;
+        _pendingRollbackStartupWasEnabled = startupWasEnabled;
+        HasUnresolvedReconciliation = true;
+        ReconciliationErrorMessage = error;
+    }
+
+    private async Task<string?> RollbackNativeRegistrationsSafeAsync(
         MoxiSettings previous,
         bool startupWasEnabled,
-        Action<Action>? runOnUi)
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? dispatchShortcutsAsync,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RollbackNativeRegistrationsAsync(
+                previous, startupWasEnabled, dispatchShortcutsAsync, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
+        {
+            return "Preferences reset failed and OS rollback could not be dispatched cleanly.";
+        }
+    }
+
+    private async Task<string?> RollbackNativeRegistrationsAsync(
+        MoxiSettings previous,
+        bool startupWasEnabled,
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? dispatchShortcutsAsync,
+        CancellationToken cancellationToken)
     {
         var errors = new List<string>();
 
         if (_shortcutService is not null)
         {
-            IReadOnlyList<ShortcutRegistrationStatus> rollbackStatuses = [];
-            InvokeOnUi(runOnUi, () => rollbackStatuses = _shortcutService.ApplyAll(previous.Shortcuts));
-            if (rollbackStatuses.Any(s => !s.OperationSucceeded))
+            var rollbackStatuses = await DispatchShortcutsAsync(
+                dispatchShortcutsAsync,
+                () => _shortcutService.ApplyAll(previous.Shortcuts),
+                cancellationToken).ConfigureAwait(false);
+
+            var emptyUnexpected = previous.Shortcuts.Bindings.Count > 0 && rollbackStatuses.Count == 0;
+            if (emptyUnexpected || rollbackStatuses.Any(s => !s.OperationSucceeded))
             {
                 errors.Add("Previous global keyboard shortcuts could not be restored.");
             }
@@ -577,15 +669,14 @@ public sealed class DataManagementService
             : $"Preferences reset failed and OS rollback did not complete: {string.Join(" ", errors)}";
     }
 
-    private static void InvokeOnUi(Action<Action>? runOnUi, Action action)
+    private static Task<IReadOnlyList<ShortcutRegistrationStatus>> DispatchShortcutsAsync(
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? dispatchShortcutsAsync,
+        Func<IReadOnlyList<ShortcutRegistrationStatus>> work,
+        CancellationToken cancellationToken)
     {
-        if (runOnUi is not null)
-        {
-            runOnUi(action);
-        }
-        else
-        {
-            action();
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return dispatchShortcutsAsync is not null
+            ? dispatchShortcutsAsync(work, cancellationToken)
+            : Task.FromResult(work());
     }
 }

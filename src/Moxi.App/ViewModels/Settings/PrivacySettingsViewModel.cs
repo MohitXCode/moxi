@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using Moxi.App.Services;
 using Moxi.Core.Configuration;
 using Moxi.Core.Privacy;
+using Moxi.Core.Shortcuts;
 
 namespace Moxi.App.ViewModels.Settings;
 
@@ -29,6 +30,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     private readonly DataManagementService _dataService;
     private readonly ClipboardViewModel _clipboard;
     private readonly Action<Action>? _uiDispatch;
+    private readonly Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? _uiDispatchAsync;
     private readonly Action? _cancelPendingEdits;
     private readonly SynchronizationContext? _uiContext;
     private CancellationTokenSource? _overviewCts;
@@ -77,7 +79,8 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         DataManagementService dataService,
         ClipboardViewModel clipboard,
         Action<Action>? uiDispatch = null,
-        Action? cancelPendingEdits = null)
+        Action? cancelPendingEdits = null,
+        Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? uiDispatchAsync = null)
     {
         ArgumentNullException.ThrowIfNull(dataService);
         ArgumentNullException.ThrowIfNull(clipboard);
@@ -85,6 +88,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         _dataService = dataService;
         _clipboard = clipboard;
         _uiDispatch = uiDispatch;
+        _uiDispatchAsync = uiDispatchAsync;
         _cancelPendingEdits = cancelPendingEdits;
         _uiContext = SynchronizationContext.Current;
         _hasUnresolvedReconciliation = dataService.HasUnresolvedReconciliation;
@@ -335,7 +339,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                 case ActionResetPreferences:
                     result = await _dataService.ResetApplicationPreferencesAsync(
                         _cancelPendingEdits,
-                        DispatchToUi).ConfigureAwait(false);
+                        DispatchShortcutsAsync).ConfigureAwait(false);
                     DispatchToUi(SyncReconciliationState);
                     break;
                 default:
@@ -368,7 +372,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         {
             var result = await _dataService.ResetApplicationPreferencesAsync(
                 _cancelPendingEdits,
-                DispatchToUi).ConfigureAwait(false);
+                DispatchShortcutsAsync).ConfigureAwait(false);
             DispatchToUi(() =>
             {
                 SyncReconciliationState();
@@ -385,18 +389,96 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         }
     }
 
-    public SettingsReconciliationResult RetryRollbackRestoration()
+    public async Task<SettingsReconciliationResult> RetryRollbackRestorationAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed)
         {
             return SettingsReconciliationResult.Ok;
         }
 
-        var result = _dataService.RetryRollbackRestoration(DispatchToUi);
+        var result = await _dataService.RetryRollbackRestorationAsync(DispatchShortcutsAsync, cancellationToken).ConfigureAwait(false);
         DispatchToUi(SyncReconciliationState);
         return result.Succeeded
             ? SettingsReconciliationResult.Ok
             : SettingsReconciliationResult.Fail(result.Message);
+    }
+
+    public SettingsReconciliationResult RetryRollbackRestoration() =>
+        RetryRollbackRestorationAsync().GetAwaiter().GetResult();
+
+    private Task<IReadOnlyList<ShortcutRegistrationStatus>> DispatchShortcutsAsync(
+        Func<IReadOnlyList<ShortcutRegistrationStatus>> work,
+        CancellationToken cancellationToken)
+    {
+        if (_uiDispatchAsync is not null)
+        {
+            return _uiDispatchAsync(work, cancellationToken);
+        }
+
+        if (_uiDispatch is not null)
+        {
+            if (_uiContext is not null && SynchronizationContext.Current == _uiContext)
+            {
+                return Task.FromResult(work());
+            }
+
+            var tcs = new TaskCompletionSource<IReadOnlyList<ShortcutRegistrationStatus>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            _uiDispatch(() =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(cancellationToken);
+                    return;
+                }
+
+                try
+                {
+                    tcs.TrySetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+            return tcs.Task;
+        }
+
+        if (_uiContext is not null && SynchronizationContext.Current != _uiContext)
+        {
+            var tcs = new TaskCompletionSource<IReadOnlyList<ShortcutRegistrationStatus>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            _uiContext.Post(_ =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(cancellationToken);
+                    return;
+                }
+
+                try
+                {
+                    tcs.TrySetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }, null);
+            return tcs.Task;
+        }
+
+        if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            {
+                throw new InvalidOperationException("WPF dispatcher is shutting down.");
+            }
+
+            return dispatcher.InvokeAsync(work, System.Windows.Threading.DispatcherPriority.Normal, cancellationToken).Task;
+        }
+
+        return Task.FromResult(work());
     }
 
     [RelayCommand]

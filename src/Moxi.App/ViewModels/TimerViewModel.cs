@@ -532,7 +532,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
     public async Task PersistStateAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || _isStorageBlocked || _isShuttingDown)
+        if (_disposed || _isStorageBlocked || _isShuttingDown || Volatile.Read(ref _resetInProgress) != 0)
         {
             return;
         }
@@ -737,6 +737,10 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Invalidate any queued completion callbacks BEFORE awaiting disk deletion.
+            CancelCompletionCallback();
+            Interlocked.Increment(ref _resetGeneration);
+
             var allOk = true;
             IReadOnlyList<string> failed = [];
 
@@ -748,6 +752,29 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
                 if (!result.PrimaryDeleted)
                 {
+                    // Preserve timer state and reconcile once if timer expired while deletion was pending.
+                    if (_engine.State == FocusTimerState.Running)
+                    {
+                        var expiredDuringReset = _engine.AdvanceAndCheckCompletion();
+                        PostToUi(() =>
+                        {
+                            if (_disposed)
+                            {
+                                return;
+                            }
+
+                            SyncFromEngine();
+                            if (expiredDuringReset is not null)
+                            {
+                                HandleCompletion(expiredDuringReset);
+                            }
+                            else if (_engine.State == FocusTimerState.Running)
+                            {
+                                ScheduleCompletionCallback();
+                            }
+                        });
+                    }
+
                     return DataManagementResult.Fail(
                         "Could not remove local Focus Timer storage. Your timer state was preserved.",
                         partial: false,
@@ -760,8 +787,6 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
                 await _store.SaveAsync(fresh.CreateSnapshot(), cancellationToken).ConfigureAwait(false);
             }
 
-            Interlocked.Increment(ref _resetGeneration);
-            CancelCompletionCallback();
             _lastNotifiedSessionId = null;
             _isStorageBlocked = false;
             _engine.Reset();
@@ -796,6 +821,28 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
+            if (_engine.State == FocusTimerState.Running)
+            {
+                var expiredDuringCancel = _engine.AdvanceAndCheckCompletion();
+                PostToUi(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    SyncFromEngine();
+                    if (expiredDuringCancel is not null)
+                    {
+                        HandleCompletion(expiredDuringCancel);
+                    }
+                    else if (_engine.State == FocusTimerState.Running)
+                    {
+                        ScheduleCompletionCallback();
+                    }
+                });
+            }
+
             return DataManagementResult.Cancelled("Focus Timer reset was cancelled.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
