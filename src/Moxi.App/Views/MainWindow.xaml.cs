@@ -390,6 +390,7 @@ public partial class MainWindow : Window
     {
         _mouseLeaveTimer.Stop();
         if (!_isPointerInside
+            && !IsKeyboardFocusWithin
             && !NotchContextMenu.IsOpen
             && !SessionMenu.IsOpen
             && !MoreWidgetsMenu.IsOpen
@@ -402,6 +403,8 @@ public partial class MainWindow : Window
             && !_viewModel.Shelf.IsConfirmingClear
             && !NotesPanel.IsEditingNote
             && !_viewModel.Notes.IsConfirmingDelete
+            && !_viewModel.Timer.IsConfirmingResetStats
+            && !_viewModel.Timer.IsCustomDialogOpen
             && !_viewModel.StateMachine.IsPinned)
         {
             _viewModel.StateMachine.RequestCollapse();

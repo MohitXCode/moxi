@@ -60,22 +60,7 @@ public partial class ClipboardControl : UserControl
             return;
         }
 
-        if (e.Key == Key.Down)
-        {
-            vm.MoveSelection(1);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Up)
-        {
-            vm.MoveSelection(-1);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter && vm.IsEnabled)
-        {
-            vm.CopyEntryCommand.Execute(vm.SelectedEntry);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape)
         {
             if (vm.IsConfirmingDisable)
             {
@@ -92,6 +77,33 @@ public partial class ClipboardControl : UserControl
                 vm.SearchQuery = string.Empty;
                 e.Handled = true;
             }
+
+            return;
+        }
+
+        // Do not intercept keys while a confirmation is active or when a button holds focus.
+        if (!vm.IsEnabled
+            || vm.IsConfirmingClear
+            || vm.IsConfirmingDisable
+            || Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            vm.MoveSelection(1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up)
+        {
+            vm.MoveSelection(-1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
+        {
+            vm.CopyEntryCommand.Execute(vm.SelectedEntry);
+            e.Handled = true;
         }
     }
 }

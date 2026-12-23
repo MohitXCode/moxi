@@ -1,5 +1,8 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Moxi.App.ViewModels;
@@ -113,9 +116,11 @@ public partial class MediaPlayerControl : UserControl
         var fillWidth = trackWidth * fraction;
         SeekFill.Width = fillWidth;
         SeekThumbTransform.X = Math.Clamp(fillWidth - 5.0, 0.0, Math.Max(0.0, trackWidth - 10.0));
-        SeekThumb.Opacity = _viewModel.CanSeek && (_isDragging || _isHoveringSeek) ? 1.0 : 0.0;
+        SeekThumb.Opacity = _viewModel.CanSeek && (_isDragging || _isHoveringSeek || SeekTrackHost.IsKeyboardFocused) ? 1.0 : 0.0;
         SeekTrackHost.Cursor = _viewModel.CanSeek ? Cursors.Hand : Cursors.Arrow;
     }
+
+    private void OnSeekKeyboardFocusChanged(object sender, KeyboardFocusChangedEventArgs e) => UpdateSeekVisual();
 
     private void OnSeekMouseEnter(object sender, MouseEventArgs e)
     {
@@ -224,5 +229,71 @@ public partial class MediaPlayerControl : UserControl
         }
 
         return Math.Clamp(e.GetPosition(SeekTrackHost).X / width, 0.0, 1.0);
+    }
+}
+
+/// <summary>
+/// Seek track host exposing <see cref="AutomationControlType.Slider"/> and
+/// <see cref="IRangeValueProvider"/> semantics for assistive technologies.
+/// </summary>
+public sealed class SeekTrackGrid : Grid
+{
+    protected override AutomationPeer OnCreateAutomationPeer() => new SeekTrackAutomationPeer(this);
+}
+
+internal sealed class SeekTrackAutomationPeer : FrameworkElementAutomationPeer, IRangeValueProvider
+{
+    public SeekTrackAutomationPeer(SeekTrackGrid owner)
+        : base(owner)
+    {
+    }
+
+    private MediaViewModel? ViewModel => ((FrameworkElement)Owner).DataContext as MediaViewModel;
+
+    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+
+    protected override string GetClassNameCore() => nameof(SeekTrackGrid);
+
+    protected override bool IsContentElementCore() => true;
+
+    protected override bool IsControlElementCore() => true;
+
+    protected override string GetItemStatusCore()
+    {
+        var vm = ViewModel;
+        return vm is null ? string.Empty : $"{vm.ElapsedText} / {vm.DurationText}";
+    }
+
+    public override object? GetPattern(PatternInterface patternInterface) =>
+        patternInterface == PatternInterface.RangeValue ? this : base.GetPattern(patternInterface);
+
+    public bool IsReadOnly => ViewModel is not { CanSeek: true };
+
+    public double Minimum => 0.0;
+
+    public double Maximum => 100.0;
+
+    public double SmallChange => 5.0;
+
+    public double LargeChange => 10.0;
+
+    public double Value => ViewModel is { } vm ? Math.Round(Math.Clamp(vm.ProgressFraction, 0.0, 1.0) * 100.0, 1) : 0.0;
+
+    public void SetValue(double value)
+    {
+        var vm = ViewModel;
+        if (vm is not { CanSeek: true })
+        {
+            throw new ElementNotEnabledException("Seeking is unavailable for the current media session.");
+        }
+
+        if (double.IsNaN(value) || value < Minimum || value > Maximum)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
+        var fraction = Math.Clamp(value / 100.0, 0.0, 1.0);
+        vm.BeginSeek();
+        _ = vm.CommitSeekAsync(fraction);
     }
 }

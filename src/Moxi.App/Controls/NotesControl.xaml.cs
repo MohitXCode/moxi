@@ -69,19 +69,23 @@ public partial class NotesControl : UserControl
                     break;
             }
         }
-        else if (e.Key == Key.Down && !vm.IsEditing)
+        else if (e.Key == Key.Down && !vm.IsEditing && !vm.IsConfirmingDelete)
         {
             vm.MoveSelection(1);
             ScrollSelectedIntoView(vm);
             e.Handled = true;
         }
-        else if (e.Key == Key.Up && !vm.IsEditing)
+        else if (e.Key == Key.Up && !vm.IsEditing && !vm.IsConfirmingDelete)
         {
             vm.MoveSelection(-1);
             ScrollSelectedIntoView(vm);
             e.Handled = true;
         }
-        else if (e.Key == Key.Enter && !vm.IsEditing && vm.SelectedIndex >= 0)
+        else if (e.Key == Key.Enter
+            && !vm.IsEditing
+            && !vm.IsConfirmingDelete
+            && vm.SelectedIndex >= 0
+            && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase)
         {
             _ = vm.OpenSelectedNoteAsync();
             e.Handled = true;

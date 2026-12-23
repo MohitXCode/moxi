@@ -39,6 +39,16 @@ public partial class CalendarControl : UserControl
             return;
         }
 
+        // Preserve native Enter/Space activation when a header/footer button (not a day cell) is focused.
+        if (e.Key == Key.Enter
+            && Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase focusedBtn
+            && focusedBtn.DataContext is not CalendarDayCellItem)
+        {
+            return;
+        }
+
+        var wasCellFocused = Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase { DataContext: CalendarDayCellItem };
+
         switch (e.Key)
         {
             case Key.Left:
@@ -79,6 +89,27 @@ public partial class CalendarControl : UserControl
                     IsSupported: true));
                 e.Handled = true;
                 break;
+        }
+
+        if (e.Handled && wasCellFocused)
+        {
+            _ = Dispatcher.BeginInvoke(() => FocusSelectedDayCell(this), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    private static void FocusSelectedDayCell(DependencyObject root)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is System.Windows.Controls.Primitives.ButtonBase { DataContext: CalendarDayCellItem { IsSelected: true }, IsEnabled: true } btn)
+            {
+                btn.Focus();
+                return;
+            }
+
+            FocusSelectedDayCell(child);
         }
     }
 }
