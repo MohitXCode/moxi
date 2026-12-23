@@ -286,4 +286,28 @@ public sealed class ClipboardViewModelTests
         service.Dispose();
         Assert.False(service.IsMonitoring);
     }
+
+    [Fact]
+    public void RefreshList_ReconcilesExistingEntryItemsInPlace_WithoutReplacingUnchangedRows()
+    {
+        var service = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("first-entry");
+        var firstItem = Assert.Single(vm.Entries);
+
+        service.Emit("second-entry");
+        Assert.Equal(2, vm.Entries.Count);
+        Assert.Equal("second-entry", vm.Entries[0].RawText);
+        Assert.Same(firstItem, vm.Entries[1]);
+
+        vm.TogglePinCommand.Execute(firstItem);
+        Assert.True(firstItem.IsPinned);
+        Assert.Same(firstItem, vm.Entries[0]);
+
+        vm.ConfirmClearCommand.Execute(null);
+        Assert.Empty(vm.Entries);
+        Assert.Null(vm.SelectedEntry);
+    }
 }
