@@ -72,9 +72,8 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
     - [x] 200-cycle lifecycle & `WeakReference` retention verification: `EmptyWpfWindow_200` (`0` alive), `MoxiSettingsWindow_200` (`0` alive windows/VMs, handles flat `786` from cycle 150–200), `SettingsViewModelOnly_200` (`0` alive, `3.20 -> 3.20 MB` live heap), `MorePopup_200` (handles flat `814` from cycle 50–200), `NativeServices_DisplayPower_Fullscreen_200` (`814 -> 814` handles, `0` handle growth)
     - [x] Sustained Release endurance & visual regression checks: four 15m (900s) runs (`2.10–6.42 MB` live heap post-recovery) + 5m (300s) corrected `Endurance C` (`300/300` verified alternating reorder/hide-restore/calendar/popup ops, `4.01%` 1-core CPU, `6.36 MB` live heap post-recovery, `802` handles); 30 synthetic visual QA screenshots inspected across Calendar, Clipboard, More popup, Light theme, and reduced motion
     - [ ] Optional 30-minute continuous mixed-workload endurance verification and real physical-hardware endurance testing
-- [ ] Full keyboard navigation and visible focus indicators across all widgets
-- [ ] Screen reader audit (Windows Narrator / UI Automation tree)
-- [ ] High-contrast, reduced-motion, and Windows 10/11 compatibility verification
+- [x] Accessibility & keyboard navigation engineering (Phase 11C: responsive 2-row `ClipboardControl` footer eliminating paused `"Clear"` clipping, keyboard-accessible `MediaPlayerControl` seek track, `ClipboardEntryItem.IsSelected` highlight, `MoreWidgetsMenu` focus restoration, `ThemeService.ApplyHighContrastBrushes` `SystemColors` mapping, `NotchSurface` focus visual, polite live-region announcements, 30 synthetic accessibility screenshots inspected, and UIA regression tests)
+- [ ] Physical screen reader audit (Windows Narrator) and real OS High Contrast / multi-DPI verification
 
 ## 6. Public Beta
 
