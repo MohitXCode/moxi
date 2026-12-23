@@ -21,6 +21,7 @@ public sealed class SettingsWindowService : IDisposable
     private readonly IStartupService? _startupService;
     private readonly IPlatformWindowService? _windowService;
     private readonly IShortcutRegistrationService? _shortcutService;
+    private readonly DataManagementService? _dataManagementService;
     private SettingsWindow? _currentWindow;
     private bool _disposed;
 
@@ -30,7 +31,8 @@ public sealed class SettingsWindowService : IDisposable
         ClipboardViewModel? clipboardViewModel = null,
         IStartupService? startupService = null,
         IPlatformWindowService? windowService = null,
-        IShortcutRegistrationService? shortcutService = null)
+        IShortcutRegistrationService? shortcutService = null,
+        DataManagementService? dataManagementService = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         _settingsService = settingsService;
@@ -39,6 +41,7 @@ public sealed class SettingsWindowService : IDisposable
         _startupService = startupService;
         _windowService = windowService;
         _shortcutService = shortcutService;
+        _dataManagementService = dataManagementService;
     }
 
     public bool IsOpen => _currentWindow is not null;
@@ -65,7 +68,8 @@ public sealed class SettingsWindowService : IDisposable
             clipboardViewModel: _clipboardViewModel,
             startupService: _startupService,
             windowService: _windowService,
-            shortcutRegistrationService: _shortcutService)
+            shortcutRegistrationService: _shortcutService,
+            dataManagementService: _dataManagementService)
         {
             SelectedSection = section,
         };
@@ -87,6 +91,9 @@ public sealed class SettingsWindowService : IDisposable
 
     public SettingsReconciliationResult DiscardPendingChanges() =>
         _currentWindow is { } window ? window.ViewModel.DiscardPendingChanges() : SettingsReconciliationResult.Ok;
+
+    public Task<SettingsReconciliationResult> DiscardPendingChangesAsync() =>
+        _currentWindow is { } window ? window.ViewModel.DiscardPendingChangesAsync() : Task.FromResult(SettingsReconciliationResult.Ok);
 
     public void AcknowledgeRollbackFailure() => _currentWindow?.ViewModel.AcknowledgeRollbackFailure();
 

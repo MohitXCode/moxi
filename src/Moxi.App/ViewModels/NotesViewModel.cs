@@ -3,6 +3,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Notes;
+using Moxi.Core.Privacy;
 
 namespace Moxi.App.ViewModels;
 
@@ -125,6 +126,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _selectedIndex = -1;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    private bool _isDeleting;
+
+    private int _deleteInProgress;
+
     public NotesViewModel(
         NoteBook collection,
         INoteStore store,
@@ -146,7 +153,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
 
-    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked;
+    public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked && !IsDeleting;
 
     /// <summary>
     /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
@@ -163,12 +170,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     {
         UpdateCharacterCount(value);
 
-        if (_suppressContentCallback || !IsEditing || ActiveNoteId is not Guid id)
+        if (_suppressContentCallback || !IsEditing || ActiveNoteId is not Guid id || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
 
-        if (IsLoading)
+        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -351,7 +358,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CreateNoteAsync()
     {
-        if (IsLoading)
+        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -508,7 +515,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmDeleteAsync()
     {
-        if (ActiveNoteId is not Guid id || IsStorageBlocked)
+        if (ActiveNoteId is not Guid id || IsStorageBlocked || Volatile.Read(ref _deleteInProgress) != 0)
         {
             IsConfirmingDelete = false;
             return;
@@ -582,7 +589,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     private async Task<bool> FlushCoreAsync(CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (_disposed || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return !IsDirty;
         }
@@ -780,6 +787,136 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// Returns an ordered snapshot of all notes currently held in memory.
+    /// </summary>
+    public IReadOnlyList<Note> GetNotesSnapshot()
+    {
+        return _collection.GetAllSorted();
+    }
+
+    /// <summary>
+    /// Cancels pending autosaves, acquires the save gate, deletes persisted files first,
+    /// and clears in-memory notes only after primary storage deletion succeeds.
+    /// </summary>
+    public async Task<DataManagementResult> DeleteAllNotesAsync(
+        Func<Task<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return DataManagementResult.Fail("Notes view model is disposed.");
+        }
+
+        if (IsLoading || !_isLoaded)
+        {
+            return DataManagementResult.Fail("Quick Notes are still loading. Wait for loading to complete before deleting.");
+        }
+
+        if (Interlocked.CompareExchange(ref _deleteInProgress, 1, 0) != 0)
+        {
+            return DataManagementResult.Fail("Quick Notes deletion is already in progress.");
+        }
+
+        var previousSaveState = SaveState;
+        var previousSaveStatusText = SaveStatusText;
+        PostToUi(() =>
+        {
+            IsDeleting = true;
+            SetSaveState(NoteSaveState.Saving, "Deleting…");
+        });
+        CancelDebounce();
+
+        var acquired = false;
+        try
+        {
+            await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var allOk = true;
+            IReadOnlyList<string> failed = [];
+
+            if (deleteFilesAsync is not null)
+            {
+                var result = await deleteFilesAsync().ConfigureAwait(false);
+                allOk = result.Ok;
+                failed = result.Failed;
+
+                // If the primary store could not be deleted, preserve all in-memory notes and drafts.
+                if (!result.PrimaryDeleted)
+                {
+                    PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
+                    return DataManagementResult.Fail(
+                        "Could not delete Quick Notes storage. Your notes and drafts were preserved in memory.",
+                        partial: false,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                await _store.SaveAsync([], cancellationToken).ConfigureAwait(false);
+            }
+
+            _collection.LoadFrom([]);
+            _lastDeletedNote = null;
+
+            var rev = Interlocked.Increment(ref _editRevision);
+            Volatile.Write(ref _savedRevision, rev);
+
+            PostToUi(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                CanUndoDelete = false;
+                ActiveNoteId = null;
+                _suppressContentCallback = true;
+                EditorText = string.Empty;
+                _suppressContentCallback = false;
+                IsOverCharacterLimit = false;
+                IsStorageBlocked = false;
+                SearchQuery = string.Empty;
+                ClearError();
+                SetSaveState(NoteSaveState.Idle, string.Empty);
+                RefreshList();
+            });
+
+            if (!allOk)
+            {
+                return DataManagementResult.Fail(
+                    "Quick Notes were deleted, but some backup files could not be removed.",
+                    partial: true,
+                    failedItems: failed);
+            }
+
+            return DataManagementResult.Ok("All Quick Notes have been deleted.");
+        }
+        catch (OperationCanceledException)
+        {
+            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
+            return DataManagementResult.Cancelled("Quick Notes deletion was cancelled. Your notes were preserved.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
+            return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly. Your notes were preserved.");
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _saveGate.Release();
+            }
+
+            Interlocked.Exchange(ref _deleteInProgress, 0);
+            PostToUi(() => IsDeleting = false);
+        }
+    }
+
     private void CancelDebounce()
     {
         var cts = Interlocked.Exchange(ref _debounceCts, null);
@@ -807,6 +944,6 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
         _disposeCts.Cancel();
         _disposeCts.Dispose();
-        _saveGate.Dispose();
+        // Do not dispose _saveGate while an async save/delete might still hold it; GC reclaims WaitHandle-free SemaphoreSlim.
     }
 }

@@ -23,6 +23,7 @@ using Moxi.Platform.Windows.Display;
 using Moxi.Platform.Windows.Media;
 using Moxi.Platform.Windows.Monitoring;
 using Moxi.Platform.Windows.Notes;
+using Moxi.Platform.Windows.Privacy;
 using Moxi.Platform.Windows.Shelf;
 using Moxi.Platform.Windows.Shortcuts;
 using Moxi.Platform.Windows.Startup;
@@ -212,6 +213,9 @@ public static class Program
                         "about" => SettingsSectionId.About,
                         "appearance" => SettingsSectionId.Appearance,
                         "widgets" => SettingsSectionId.Widgets,
+                        "behavior" => SettingsSectionId.Behavior,
+                        "shortcuts" => SettingsSectionId.Shortcuts,
+                        "privacy" => SettingsSectionId.Privacy,
                         _ => SettingsSectionId.General,
                     };
                     var sw = settingsSvc.Show(section);
@@ -364,13 +368,43 @@ public static class Program
         services.AddSingleton<IStartupService, WindowsStartupService>();
         services.AddSingleton<IFullscreenService, WindowsFullscreenService>();
         services.AddSingleton<IShortcutRegistrationService, WindowsHotkeyService>();
+        services.AddSingleton<IDiagnosticEnvironmentProvider, WindowsDiagnosticInfoProvider>();
+        services.AddSingleton<IDataFileDialogService, WindowsFileDialogService>();
+        services.AddSingleton(provider =>
+        {
+            var paths = provider.GetRequiredService<IAppPaths>();
+            var noteStore = provider.GetRequiredService<INoteStore>();
+            var timerStore = provider.GetRequiredService<IFocusTimerStore>();
+            var notesPath = noteStore is WindowsNoteStore wns
+                ? wns.FilePath
+                : System.IO.Path.Combine(paths.ConfigDirectory, "notes", "notes.dat");
+            var timerPath = timerStore is WindowsFocusTimerStore wts
+                ? wts.FilePath
+                : System.IO.Path.Combine(paths.ConfigDirectory, "timer.json");
+
+            return new DataManagementService(
+                provider.GetRequiredService<MoxiSettingsService>(),
+                provider.GetRequiredService<ClipboardViewModel>(),
+                provider.GetRequiredService<ShelfViewModel>(),
+                provider.GetRequiredService<NotesViewModel>(),
+                provider.GetRequiredService<TimerViewModel>(),
+                provider.GetRequiredService<IDiagnosticEnvironmentProvider>(),
+                provider.GetRequiredService<IDataFileDialogService>(),
+                provider.GetRequiredService<IClipboardService>(),
+                provider.GetRequiredService<IStartupService>(),
+                provider.GetRequiredService<IShortcutRegistrationService>(),
+                paths.SettingsFilePath,
+                notesPath,
+                timerPath);
+        });
         services.AddSingleton(provider => new SettingsWindowService(
             provider.GetRequiredService<MoxiSettingsService>(),
             provider.GetRequiredService<ThemeService>(),
             provider.GetRequiredService<ClipboardViewModel>(),
             provider.GetRequiredService<IStartupService>(),
             provider.GetRequiredService<IPlatformWindowService>(),
-            provider.GetRequiredService<IShortcutRegistrationService>()));
+            provider.GetRequiredService<IShortcutRegistrationService>(),
+            provider.GetRequiredService<DataManagementService>()));
 
 #if DEBUG
         if (isPreview)

@@ -7,6 +7,7 @@ public enum SettingsSectionId
     Widgets,
     Behavior,
     Shortcuts,
+    Privacy,
     About,
 }
 
@@ -65,6 +66,12 @@ public static class SettingsSearchCatalog
         new("shortcuts-pin", SettingsSectionId.Shortcuts, "Toggle pin shortcut", "Assign a global shortcut to pin or unpin the notch.", ["shortcut", "hotkey", "pin", "unpin"]),
         new("shortcuts-settings", SettingsSectionId.Shortcuts, "Open Settings shortcut", "Assign a global shortcut to open the Settings window.", ["shortcut", "hotkey", "settings", "preferences"]),
         new("shortcuts-reset", SettingsSectionId.Shortcuts, "Reset shortcuts", "Restore default global keyboard shortcut assignments.", ["reset", "shortcuts", "hotkeys", "default", "restore"]),
+        new("privacy-overview", SettingsSectionId.Privacy, "Privacy & Data overview", "Understand what Moxi stores locally, what stays in memory, and how data is cleared.", ["privacy", "local", "telemetry", "offline", "data", "security"]),
+        new("privacy-clipboard", SettingsSectionId.Privacy, "Clipboard privacy", "Enable, pause, resume, clear, or disable opt-in memory-only clipboard monitoring.", ["clipboard", "privacy", "pause", "clear", "erase", "disable", "opt-in"]),
+        new("privacy-storage", SettingsSectionId.Privacy, "Local data storage", "Inspect local storage status and approximate sizes for preferences, notes, and timer.", ["storage", "size", "disk", "memory", "notes", "timer", "shelf", "preferences"]),
+        new("privacy-export", SettingsSectionId.Privacy, "Export Quick Notes", "Export Quick Notes locally to UTF-8 Markdown or JSON.", ["export", "notes", "markdown", "json", "backup"]),
+        new("privacy-delete", SettingsSectionId.Privacy, "Clear or delete local data", "Clear clipboard or shelf memory, delete Quick Notes, reset Focus Timer, or reset preferences.", ["delete", "clear", "erase", "reset", "remove", "notes", "timer", "shelf"]),
+        new("privacy-diagnostics", SettingsSectionId.Privacy, "Diagnostic report", "Generate, preview, copy, or save a strictly allowlisted privacy-safe diagnostic report.", ["diagnostics", "report", "support", "troubleshoot", "copy", "save"]),
         new("about-version", SettingsSectionId.About, "About Moxi", "Application version, license, repository, documentation, and issue tracker.", ["about", "version", "license", "mit", "github", "docs", "changelog", "issue", "notices"]),
     ];
 

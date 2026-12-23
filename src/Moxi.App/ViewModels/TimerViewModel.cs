@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Moxi.Core.Privacy;
 using Moxi.Core.Timer;
 
 namespace Moxi.App.ViewModels;
@@ -125,6 +126,13 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     private string _errorMessage = string.Empty;
 
     [ObservableProperty]
+    private bool _isResetting;
+
+    private int _resetInProgress;
+    private int _resetGeneration;
+    private bool _isLoaded;
+
+    [ObservableProperty]
     private bool _hasError;
 
     [ObservableProperty]
@@ -170,33 +178,40 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         }
 
         _isInitialized = true;
-        var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
 
-        if (loaded.WasCorrupted)
-        {
-            _isStorageBlocked = true;
-            SetError(loaded.ErrorMessage ?? "Timer storage corrupted. Backup preserved.");
-            SyncFromEngine();
-            return;
-        }
+            if (loaded.WasCorrupted)
+            {
+                _isStorageBlocked = true;
+                SetError(loaded.ErrorMessage ?? "Timer storage corrupted. Backup preserved.");
+                SyncFromEngine();
+                return;
+            }
 
-        if (loaded.Snapshot is not null)
-        {
-            var recoveredCompletion = _engine.Restore(loaded.Snapshot);
-            SyncFromEngine();
-            if (recoveredCompletion is not null)
+            if (loaded.Snapshot is not null)
             {
-                HandleCompletion(recoveredCompletion);
-                await PersistStateAsync(cancellationToken).ConfigureAwait(true);
+                var recoveredCompletion = _engine.Restore(loaded.Snapshot);
+                SyncFromEngine();
+                if (recoveredCompletion is not null)
+                {
+                    HandleCompletion(recoveredCompletion);
+                    await PersistStateAsync(cancellationToken).ConfigureAwait(true);
+                }
+                else if (_engine.State == FocusTimerState.Running)
+                {
+                    ScheduleCompletionCallback();
+                }
             }
-            else if (_engine.State == FocusTimerState.Running)
+            else
             {
-                ScheduleCompletionCallback();
+                SyncFromEngine();
             }
         }
-        else
+        finally
         {
-            SyncFromEngine();
+            _isLoaded = true;
         }
     }
 
@@ -241,6 +256,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task StartOrPauseAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         HasCompletionBanner = false;
         if (_engine.State == FocusTimerState.Running)
         {
@@ -260,6 +280,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task ResetAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         HasCompletionBanner = false;
         CancelCompletionCallback();
         _engine.Reset();
@@ -270,6 +295,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task SkipPhaseAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         HasCompletionBanner = false;
         CancelCompletionCallback();
         _engine.SkipPhase();
@@ -502,7 +532,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
     public async Task PersistStateAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || _isStorageBlocked || _isShuttingDown)
+        if (_disposed || _isStorageBlocked || _isShuttingDown || Volatile.Read(ref _resetInProgress) != 0)
         {
             return;
         }
@@ -615,12 +645,13 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             due = TimeSpan.FromMilliseconds(50);
         }
 
-        _completionTimer = _timeProvider.CreateTimer(OnCompletionTimerFired, null, due, Timeout.InfiniteTimeSpan);
+        var gen = Volatile.Read(ref _resetGeneration);
+        _completionTimer = _timeProvider.CreateTimer(OnCompletionTimerFired, gen, due, Timeout.InfiniteTimeSpan);
     }
 
     private void OnCompletionTimerFired(object? state)
     {
-        if (_disposed)
+        if (_disposed || (state is int gen && gen != Volatile.Read(ref _resetGeneration)))
         {
             return;
         }
@@ -628,7 +659,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         var completed = _engine.AdvanceAndCheckCompletion();
         PostToUi(() =>
         {
-            if (_disposed)
+            if (_disposed || (state is int postGen && postGen != Volatile.Read(ref _resetGeneration)))
             {
                 return;
             }
@@ -671,6 +702,162 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         {
             // Auto-start preference started the next phase automatically.
             ScheduleCompletionCallback();
+        }
+    }
+
+    /// <summary>
+    /// Stops any active timer, deletes persisted timer files first, and resets timer state and statistics
+    /// only after primary storage cleanup succeeds.
+    /// </summary>
+    public async Task<DataManagementResult> ResetAllStateAsync(
+        Func<Task<(bool Ok, bool PrimaryDeleted, IReadOnlyList<string> Failed)>>? deleteFilesAsync = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return DataManagementResult.Fail("Timer view model is disposed.");
+        }
+
+        if (!_isLoaded)
+        {
+            return DataManagementResult.Fail("Focus Timer is still initializing. Wait for loading to complete before resetting.");
+        }
+
+        if (Interlocked.CompareExchange(ref _resetInProgress, 1, 0) != 0)
+        {
+            return DataManagementResult.Fail("Focus Timer reset is already in progress.");
+        }
+
+        PostToUi(() => IsResetting = true);
+        var acquired = false;
+        try
+        {
+            await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Invalidate any queued completion callbacks BEFORE awaiting disk deletion.
+            CancelCompletionCallback();
+            Interlocked.Increment(ref _resetGeneration);
+
+            var allOk = true;
+            IReadOnlyList<string> failed = [];
+
+            if (deleteFilesAsync is not null)
+            {
+                var result = await deleteFilesAsync().ConfigureAwait(false);
+                allOk = result.Ok;
+                failed = result.Failed;
+
+                if (!result.PrimaryDeleted)
+                {
+                    // Preserve timer state and reconcile once if timer expired while deletion was pending.
+                    if (_engine.State == FocusTimerState.Running)
+                    {
+                        var expiredDuringReset = _engine.AdvanceAndCheckCompletion();
+                        PostToUi(() =>
+                        {
+                            if (_disposed)
+                            {
+                                return;
+                            }
+
+                            SyncFromEngine();
+                            if (expiredDuringReset is not null)
+                            {
+                                HandleCompletion(expiredDuringReset);
+                            }
+                            else if (_engine.State == FocusTimerState.Running)
+                            {
+                                ScheduleCompletionCallback();
+                            }
+                        });
+                    }
+
+                    return DataManagementResult.Fail(
+                        "Could not remove local Focus Timer storage. Your timer state was preserved.",
+                        partial: false,
+                        failedItems: failed);
+                }
+            }
+            else
+            {
+                var fresh = new FocusTimerEngine(_timeProvider);
+                await _store.SaveAsync(fresh.CreateSnapshot(), cancellationToken).ConfigureAwait(false);
+            }
+
+            _lastNotifiedSessionId = null;
+            _isStorageBlocked = false;
+            _engine.Reset();
+            _engine.ResetStats();
+
+            var rev = Interlocked.Increment(ref _stateRevision);
+            Volatile.Write(ref _savedRevision, rev);
+
+            PostToUi(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                HasCompletionBanner = false;
+                CompletionBannerText = string.Empty;
+                ClearError();
+                ClearFeedback();
+                SyncFromEngine();
+            });
+
+            if (!allOk)
+            {
+                return DataManagementResult.Fail(
+                    "Timer state was reset, but some backup files could not be removed.",
+                    partial: true,
+                    failedItems: failed);
+            }
+
+            return DataManagementResult.Ok("Focus Timer state and statistics have been reset.");
+        }
+        catch (OperationCanceledException)
+        {
+            if (_engine.State == FocusTimerState.Running)
+            {
+                var expiredDuringCancel = _engine.AdvanceAndCheckCompletion();
+                PostToUi(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    SyncFromEngine();
+                    if (expiredDuringCancel is not null)
+                    {
+                        HandleCompletion(expiredDuringCancel);
+                    }
+                    else if (_engine.State == FocusTimerState.Running)
+                    {
+                        ScheduleCompletionCallback();
+                    }
+                });
+            }
+
+            return DataManagementResult.Cancelled("Focus Timer reset was cancelled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return DataManagementResult.Fail("Could not reset Focus Timer storage cleanly.");
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _saveGate.Release();
+            }
+
+            Interlocked.Exchange(ref _resetInProgress, 0);
+            PostToUi(() => IsResetting = false);
         }
     }
 

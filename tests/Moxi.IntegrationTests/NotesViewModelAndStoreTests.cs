@@ -153,9 +153,9 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
             var completed = await Task.WhenAny(savedSignal.Task, Task.Delay(TimeSpan.FromSeconds(5)));
             Assert.Same(savedSignal.Task, completed);
 
-            // Allow final revision write and UI state update.
-            var deadline = DateTime.UtcNow.AddSeconds(2);
-            while (vm.IsDirty && DateTime.UtcNow < deadline)
+            // Allow final revision write and UI state update on the synchronization context.
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while ((vm.IsDirty || vm.SaveState != NoteSaveState.Saved) && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(15);
             }

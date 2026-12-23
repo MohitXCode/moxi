@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Moxi.App.Services;
 using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
 using Moxi.Core.Platform;
@@ -30,7 +31,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ClipboardViewModel? clipboardViewModel = null,
         IStartupService? startupService = null,
         IPlatformWindowService? windowService = null,
-        IShortcutRegistrationService? shortcutRegistrationService = null)
+        IShortcutRegistrationService? shortcutRegistrationService = null,
+        DataManagementService? dataManagementService = null)
     {
         General = new GeneralSettingsViewModel(settingsService, debounceDelay, uiDispatch);
         Appearance = new AppearanceSettingsViewModel(settingsService, debounceDelay, uiDispatch);
@@ -39,6 +41,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ? new BehaviorSettingsViewModel(settingsService, startupService, windowService, uiDispatch)
             : null;
         Shortcuts = new ShortcutsSettingsViewModel(settingsService, shortcutRegistrationService, uiDispatch);
+        Privacy = dataManagementService is not null && clipboardViewModel is not null
+            ? new PrivacySettingsViewModel(
+                dataManagementService,
+                clipboardViewModel,
+                uiDispatch,
+                () =>
+                {
+                    General.DiscardPendingChanges();
+                    Appearance.DiscardPendingChanges();
+                    Widgets.DiscardPendingChanges();
+                })
+            : null;
         About = new AboutSettingsViewModel();
     }
 
@@ -52,6 +66,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public ShortcutsSettingsViewModel Shortcuts { get; }
 
+    public PrivacySettingsViewModel? Privacy { get; }
+
     public AboutSettingsViewModel About { get; }
 
     public bool HasPendingChanges =>
@@ -59,14 +75,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         || Appearance.HasPendingChanges
         || Widgets.HasPendingChanges
         || (Behavior?.HasPendingChanges ?? false)
-        || Shortcuts.HasPendingChanges;
+        || Shortcuts.HasPendingChanges
+        || (Privacy?.HasUnresolvedReconciliation ?? false);
 
     public bool HasSaveError =>
         General.HasSaveError
         || Appearance.HasSaveError
         || Widgets.HasSaveError
         || (Behavior?.HasSaveError ?? false)
-        || Shortcuts.HasSaveError;
+        || Shortcuts.HasSaveError
+        || (Privacy?.HasUnresolvedReconciliation ?? false);
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -130,6 +148,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsPrivacySelected
+    {
+        get => SelectedSection == SettingsSectionId.Privacy;
+        set
+        {
+            if (value)
+            {
+                SelectedSection = SettingsSectionId.Privacy;
+            }
+        }
+    }
+
     public bool IsAboutSelected
     {
         get => SelectedSection == SettingsSectionId.About;
@@ -156,7 +186,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsWidgetsSelected));
         OnPropertyChanged(nameof(IsBehaviorSelected));
         OnPropertyChanged(nameof(IsShortcutsSelected));
+        OnPropertyChanged(nameof(IsPrivacySelected));
         OnPropertyChanged(nameof(IsAboutSelected));
+        if (value == SettingsSectionId.Privacy && Privacy is { DataCategories.Count: 0 })
+        {
+            _ = Privacy.RefreshOverviewAsync();
+        }
     }
 
     partial void OnSearchTextChanged(string value)
@@ -203,7 +238,42 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var widgetsOk = await Widgets.FlushPendingAsync().ConfigureAwait(false);
         var behaviorOk = Behavior is null || await Behavior.FlushPendingAsync().ConfigureAwait(false);
         var shortcutsOk = await Shortcuts.FlushPendingAsync().ConfigureAwait(false);
-        return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk;
+        var privacyOk = Privacy is not { HasUnresolvedReconciliation: true }
+            || (await Privacy.RetryRollbackRestorationAsync().ConfigureAwait(false)).Succeeded;
+        return generalOk && appearanceOk && widgetsOk && behaviorOk && shortcutsOk && privacyOk;
+    }
+
+    public async Task<SettingsReconciliationResult> DiscardPendingChangesAsync()
+    {
+        General.DiscardPendingChanges();
+        Appearance.DiscardPendingChanges();
+        Widgets.DiscardPendingChanges();
+
+        var errors = new List<string>();
+        var behaviorResult = Behavior?.DiscardPendingChanges();
+        if (behaviorResult is { Succeeded: false, ErrorMessage: not null })
+        {
+            errors.Add(behaviorResult.ErrorMessage);
+        }
+
+        var shortcutsResult = Shortcuts.DiscardPendingChanges();
+        if (!shortcutsResult.Succeeded && shortcutsResult.ErrorMessage is not null)
+        {
+            errors.Add(shortcutsResult.ErrorMessage);
+        }
+
+        if (Privacy is { HasUnresolvedReconciliation: true } privacy)
+        {
+            var privacyResult = await privacy.RetryRollbackRestorationAsync().ConfigureAwait(false);
+            if (!privacyResult.Succeeded && !string.IsNullOrWhiteSpace(privacyResult.ErrorMessage))
+            {
+                errors.Add(privacyResult.ErrorMessage);
+            }
+        }
+
+        return errors.Count == 0
+            ? SettingsReconciliationResult.Ok
+            : SettingsReconciliationResult.Fail(string.Join("\n", errors));
     }
 
     public SettingsReconciliationResult DiscardPendingChanges()
@@ -225,6 +295,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             errors.Add(shortcutsResult.ErrorMessage);
         }
 
+        if (Privacy is { HasUnresolvedReconciliation: true } privacy)
+        {
+            var msg = string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage)
+                ? "Preferences reset reconciliation is unresolved."
+                : privacy.ReconciliationErrorMessage;
+            errors.Add(msg);
+        }
+
         return errors.Count == 0
             ? SettingsReconciliationResult.Ok
             : SettingsReconciliationResult.Fail(string.Join("\n", errors));
@@ -234,6 +312,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         Behavior?.AcknowledgeRollbackFailure();
         Shortcuts.AcknowledgeRollbackFailure();
+        Privacy?.AcknowledgeReconciliationFailure();
     }
 
     public void Dispose()
@@ -243,5 +322,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Widgets.Dispose();
         Behavior?.Dispose();
         Shortcuts.Dispose();
+        Privacy?.Dispose();
     }
 }
