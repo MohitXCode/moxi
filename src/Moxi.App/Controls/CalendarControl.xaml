@@ -135,8 +135,11 @@
         </ItemsControl>
       </Grid>
 
-      <!-- 6 fixed week rows -->
-      <ItemsControl Grid.Row="2" ItemsSource="{Binding Weeks}">
+      <!-- 6 fixed week rows (grouped TabNavigation=Once; arrows move between dates) -->
+      <ItemsControl x:Name="WeeksItemsControl"
+                    Grid.Row="2"
+                    ItemsSource="{Binding Weeks}"
+                    KeyboardNavigation.TabNavigation="Once">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
             <UniformGrid Rows="6" Columns="1" />
@@ -262,7 +265,8 @@
                      Style="{StaticResource MoxiCaptionStyle}"
                      Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                      VerticalAlignment="Center" />
-          <Button DockPanel.Dock="Right"
+          <Button x:Name="PreferencesButton"
+                  DockPanel.Dock="Right"
                   Style="{StaticResource MoxiIconButtonStyle}"
                   Width="22" Height="22"
                   Margin="6,0,0,0"

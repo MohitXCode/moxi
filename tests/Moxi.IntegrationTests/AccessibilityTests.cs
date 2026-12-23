@@ -117,6 +117,30 @@ public sealed class AccessibilityTests
     }
 
     [Fact]
+    public async Task CalendarViewModel_SelectDay_WithCalendarDayCellItem_ActivatesTargetDateAndAdjacentMonth()
+    {
+        var store = new InMemorySettingsStore();
+        using var settings = new MoxiSettingsService(store);
+        await settings.LoadAsync();
+        var vm = new CalendarViewModel(settings, culture: CultureInfo.InvariantCulture);
+        vm.SetDisplayDate(2026, 12, new DateOnly(2026, 12, 15));
+
+        var differentCell = vm.Weeks
+            .SelectMany(w => w.Days)
+            .First(c => c.IsSupported && c.Date == new DateOnly(2026, 12, 20));
+        vm.SelectDayCommand.Execute(differentCell);
+        Assert.Equal(new DateOnly(2026, 12, 20), vm.SelectedDate);
+
+        var adjacentJanCell = vm.Weeks
+            .SelectMany(w => w.Days)
+            .First(c => c.IsSupported && c.Date == new DateOnly(2027, 1, 1));
+        vm.SelectDayCommand.Execute(adjacentJanCell);
+        Assert.Equal(new DateOnly(2027, 1, 1), vm.SelectedDate);
+        Assert.Equal(2027, vm.DisplayYear);
+        Assert.Equal(1, vm.DisplayMonth);
+    }
+
+    [Fact]
     public void NotchStateMachine_HandleEscape_RespectsInnermostInteractionAndCollapses()
     {
         var sm = new NotchStateMachine();

@@ -110,7 +110,10 @@
     </Style>
   </UserControl.Resources>
 
-  <Grid MouseLeftButtonUp="OnControlMouseLeftButtonUp">
+  <ScrollViewer VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+  <Grid MouseLeftButtonUp="OnControlMouseLeftButtonUp"
+        MinHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
     <!-- First-use opt-in consent view -->
     <StackPanel VerticalAlignment="Center"
                 Visibility="{Binding NeedsConsent, Converter={StaticResource BooleanToVisibilityConverter}}"
@@ -198,7 +201,7 @@
     <Grid Visibility="{Binding IsEnabled, Converter={StaticResource BooleanToVisibilityConverter}}">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
-        <RowDefinition Height="*" />
+        <RowDefinition Height="*" MinHeight="42" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
 
@@ -415,70 +418,62 @@
               <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <Button Grid.Column="0"
-                      Content="{Binding PauseButtonLabel}"
+            <WrapPanel Grid.Row="0" Orientation="Horizontal">
+              <Button Content="{Binding PauseButtonLabel}"
                       Command="{Binding TogglePauseCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Click="OnActionClick"
+                      Margin="0,0,6,4"
                       AutomationProperties.AutomationId="ClipboardPauseButton"
                       AutomationProperties.Name="Pause or resume clipboard monitoring" />
-              <Button Grid.Column="2"
-                      Content="Clear"
+              <Button Content="Clear"
                       Command="{Binding RequestClearCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Click="OnActionClick"
+                      Margin="0,0,6,4"
                       ToolTip="Clear all history entries"
                       AutomationProperties.AutomationId="ClipboardClearButton"
                       AutomationProperties.Name="Clear clipboard history" />
-              <Button Grid.Column="3"
-                      Content="Disable"
+              <Button Content="Disable"
                       Command="{Binding RequestDisableCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
                       Click="OnActionClick"
-                      Margin="6,0,0,0"
+                      Margin="0,0,0,4"
                       ToolTip="Disable monitoring and erase all history including pinned entries"
                       AutomationProperties.AutomationId="ClipboardDisableButton"
                       AutomationProperties.Name="Disable and erase clipboard history" />
-            </Grid>
+            </WrapPanel>
 
             <TextBlock Grid.Row="1"
                        Text="{Binding FeedbackText}"
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiAccentBrush}"
                        TextTrimming="CharacterEllipsis"
-                       Margin="2,4,0,0"
+                       Margin="2,0,0,0"
                        AutomationProperties.LiveSetting="Polite"
                        Visibility="{Binding HasFeedback, Converter={StaticResource BooleanToVisibilityConverter}}" />
           </Grid>
 
           <!-- Clear confirmation row -->
-          <DockPanel LastChildFill="False"
+          <WrapPanel Orientation="Horizontal"
                      Visibility="{Binding IsConfirmingClear, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <TextBlock DockPanel.Dock="Left"
-                       Text="Erase all entries?"
+            <TextBlock Text="Erase all entries?"
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
-                       VerticalAlignment="Center" />
-            <Button DockPanel.Dock="Right"
-                    Content="Cancel"
-                    Command="{Binding CancelClearCommand}"
-                    Style="{StaticResource MoxiSecondaryPillButton}"
-                    Click="OnActionClick" />
-            <Button DockPanel.Dock="Right"
-                    Content="Confirm clear"
+                       VerticalAlignment="Center"
+                       Margin="0,0,8,4" />
+            <Button Content="Confirm clear"
                     Command="{Binding ConfirmClearCommand}"
                     Style="{StaticResource MoxiPrimaryPillButton}"
                     Padding="10,4"
-                    Margin="0,0,6,0"
+                    Margin="0,0,6,4"
                     Click="OnActionClick" />
-          </DockPanel>
+            <Button Content="Cancel"
+                    Command="{Binding CancelClearCommand}"
+                    Style="{StaticResource MoxiSecondaryPillButton}"
+                    Margin="0,0,0,4"
+                    Click="OnActionClick" />
+          </WrapPanel>
 
           <!-- Disable and erase confirmation row -->
           <StackPanel Visibility="{Binding IsConfirmingDisable, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -487,21 +482,23 @@
                        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                        TextWrapping="Wrap"
                        Margin="0,0,0,6" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <Button Content="Confirm disable"
                       Command="{Binding ConfirmDisableCommand}"
                       Style="{StaticResource MoxiPrimaryPillButton}"
                       Padding="10,4"
-                      Margin="0,0,6,0"
+                      Margin="0,0,6,4"
                       Click="OnActionClick" />
               <Button Content="Cancel"
                       Command="{Binding CancelDisableCommand}"
                       Style="{StaticResource MoxiSecondaryPillButton}"
+                      Margin="0,0,0,4"
                       Click="OnActionClick" />
-            </StackPanel>
+            </WrapPanel>
           </StackPanel>
         </Grid>
       </Border>
     </Grid>
   </Grid>
+  </ScrollViewer>
 </UserControl>

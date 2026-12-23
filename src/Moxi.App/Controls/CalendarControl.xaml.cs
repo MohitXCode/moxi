@@ -28,6 +28,7 @@ public partial class CalendarControl : UserControl
             if (vm.IsPreferencesOpen)
             {
                 vm.TogglePreferencesCommand.Execute(null);
+                _ = Dispatcher.BeginInvoke(() => PreferencesButton.Focus(), System.Windows.Threading.DispatcherPriority.Loaded);
                 e.Handled = true;
             }
 
@@ -39,31 +40,31 @@ public partial class CalendarControl : UserControl
             return;
         }
 
-        // Preserve native Enter/Space activation when a header/footer button (not a day cell) is focused.
-        if (e.Key == Key.Enter
-            && Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase focusedBtn
-            && focusedBtn.DataContext is not CalendarDayCellItem)
+        // Preserve native Enter/Space button activation on all Calendar buttons (day cells and header/footer).
+        if (e.Key is Key.Enter or Key.Space)
         {
             return;
         }
 
+        var isOtherButtonFocused = Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase focusedBtn
+            && focusedBtn.DataContext is not CalendarDayCellItem;
         var wasCellFocused = Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase { DataContext: CalendarDayCellItem };
 
         switch (e.Key)
         {
-            case Key.Left:
+            case Key.Left when !isOtherButtonFocused:
                 vm.MoveSelectionDays(-1);
                 e.Handled = true;
                 break;
-            case Key.Right:
+            case Key.Right when !isOtherButtonFocused:
                 vm.MoveSelectionDays(1);
                 e.Handled = true;
                 break;
-            case Key.Up:
+            case Key.Up when !isOtherButtonFocused:
                 vm.MoveSelectionDays(-7);
                 e.Handled = true;
                 break;
-            case Key.Down:
+            case Key.Down when !isOtherButtonFocused:
                 vm.MoveSelectionDays(7);
                 e.Handled = true;
                 break;
@@ -75,18 +76,8 @@ public partial class CalendarControl : UserControl
                 vm.NextMonthCommand.Execute(null);
                 e.Handled = true;
                 break;
-            case Key.Home:
+            case Key.Home when !isOtherButtonFocused:
                 vm.JumpToTodayCommand.Execute(null);
-                e.Handled = true;
-                break;
-            case Key.Enter:
-                vm.SelectDayCommand.Execute(new Moxi.Core.Calendar.CalendarDayCell(
-                    vm.SelectedDate,
-                    IsCurrentMonth: vm.SelectedDate.Year == vm.DisplayYear && vm.SelectedDate.Month == vm.DisplayMonth,
-                    IsToday: vm.SelectedDate == vm.Today,
-                    IsSelected: true,
-                    IsWeekend: vm.SelectedDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday,
-                    IsSupported: true));
                 e.Handled = true;
                 break;
         }
