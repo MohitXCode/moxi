@@ -937,6 +937,13 @@ public sealed class PrivacyDataManagementTests
             var res1 = await reset1.WaitAsync(TimeSpan.FromSeconds(2));
             Assert.True(res1.Succeeded);
             Assert.Equal(0, completionCount);
+
+            var idleDeadline = DateTime.UtcNow.AddSeconds(2);
+            while (vm.State != FocusTimerState.Idle && DateTime.UtcNow < idleDeadline)
+            {
+                await Task.Delay(10);
+            }
+
             Assert.Equal(FocusTimerState.Idle, vm.State);
 
             // 2. Failed reset while timer expires -> reconciles expiration exactly once
