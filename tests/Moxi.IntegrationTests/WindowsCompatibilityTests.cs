@@ -100,11 +100,56 @@ public sealed class WindowsCompatibilityTests
             Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("../escape", tempBase));
             Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths(@"\\server\share", tempBase));
             Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths(string.Empty, tempBase));
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("CON", tempBase));
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("nul", tempBase));
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("COM1", tempBase));
+
+            // Case-insensitive equivalent profile names share the exact same mutex and block concurrent writers.
+            var upper = new WindowsAppPaths("ALPHA_1", tempBase);
+            Assert.Equal(pathsA1.SingleInstanceMutexName, upper.SingleInstanceMutexName);
+            using var guardUpper = new SingleInstanceGuard(upper);
+            Assert.False(guardUpper.IsPrimaryInstance);
+
+            // Real junction reparse-point at profile directory and sandbox root (no admin required on Windows).
+            var targetDir = Path.Combine(tempBase, "real-target");
+            Directory.CreateDirectory(targetDir);
+            var sandboxRoot = Path.Combine(tempBase, "MoxiSandbox");
+            Directory.CreateDirectory(sandboxRoot);
+            var junctionProfile = Path.Combine(sandboxRoot, "junc_prof");
+            CreateDirectoryJunction(junctionProfile, targetDir);
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("junc_prof", tempBase));
+
+            var junctionSandboxTemp = Path.Combine(tempBase, "junc-root-base");
+            Directory.CreateDirectory(junctionSandboxTemp);
+            var junctionSandboxRoot = Path.Combine(junctionSandboxTemp, "MoxiSandbox");
+            CreateDirectoryJunction(junctionSandboxRoot, targetDir);
+            Assert.Throws<InvalidOperationException>(() => new WindowsAppPaths("any", junctionSandboxTemp));
         }
         finally
         {
+            foreach (var dir in Directory.GetDirectories(tempBase, "*", SearchOption.AllDirectories))
+            {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                {
+                    Directory.Delete(dir, recursive: false);
+                }
+            }
+
             Directory.Delete(tempBase, recursive: true);
         }
+    }
+
+    private static void CreateDirectoryJunction(string linkPath, string targetPath)
+    {
+        using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!;
+        proc.WaitForExit(5000);
+        Assert.Equal(0, proc.ExitCode);
     }
 
     [Fact]

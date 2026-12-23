@@ -93,7 +93,7 @@ public partial class SettingsWindow : Window
                 if (displays.Count > 0)
                 {
                     var monitorDevice = WindowsPlatformWindowService.GetMonitorDeviceNameForWindow(this);
-                    var (x, y, w, h, _) = DisplaySelectionPolicy.CalculateSettingsWindowPlacement(
+                    var (x, y, w, h, selected) = DisplaySelectionPolicy.CalculateSettingsWindowPlacement(
                         displays,
                         left,
                         top,
@@ -101,9 +101,14 @@ public partial class SettingsWindow : Window
                         height,
                         preferredWidthDip: double.IsNaN(Width) ? 780 : Width,
                         preferredHeightDip: double.IsNaN(Height) ? 560 : Height,
-                        minWidthDip: MinWidth > 0 ? MinWidth : 640,
-                        minHeightDip: MinHeight > 0 ? MinHeight : 440,
+                        minWidthDip: 640,
+                        minHeightDip: 460,
                         preferredDeviceName: monitorDevice);
+
+                    var workWidthDip = selected.EffectiveWorkWidth / selected.EffectiveDpiScaleX;
+                    var workHeightDip = selected.EffectiveWorkHeight / selected.EffectiveDpiScaleY;
+                    MinWidth = workWidthDip < 640 ? Math.Max(320, workWidthDip) : 640;
+                    MinHeight = workHeightDip < 460 ? Math.Max(280, workHeightDip) : 460;
 
                     if (WindowsPlatformWindowService.SetWindowPositionPhysical(this, x, y, w, h))
                     {

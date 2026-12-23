@@ -55,9 +55,16 @@ public sealed class WindowsAppPaths : IAppPaths
 
     internal string SingleInstanceMutexName { get; }
 
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
     internal static string ValidateSandboxName(string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 32)
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 32 || ReservedDeviceNames.Contains(name))
         {
             throw new InvalidOperationException($"Invalid {SandboxEnvVar} identifier.");
         }

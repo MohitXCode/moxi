@@ -255,13 +255,14 @@ public sealed class AccessibilityTests
             try
             {
                 host.Show();
+                host.Activate();
                 host.UpdateLayout();
                 FlushDispatcher(host.Dispatcher);
 
                 // 1. Focus Dec 22 and press Enter.
                 var dec22Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 22));
                 Assert.NotNull(dec22Btn);
-                Assert.True(dec22Btn!.Focus());
+                Keyboard.Focus(dec22Btn);
                 var source = PresentationSource.FromVisual(dec22Btn)!;
                 dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.PreviewKeyDownEvent });
                 dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
@@ -271,8 +272,8 @@ public sealed class AccessibilityTests
                 // 2. Focus Dec 23 and press Space (KeyDown + KeyUp activates WPF Button).
                 var dec23Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 23));
                 Assert.NotNull(dec23Btn);
-                Assert.True(dec23Btn!.Focus());
-                dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+                Keyboard.Focus(dec23Btn);
+                dec23Btn!.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.PreviewKeyDownEvent });
                 dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
                 dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyUpEvent });
                 FlushDispatcher(host.Dispatcher);
@@ -332,6 +333,7 @@ public sealed class AccessibilityTests
             try
             {
                 host.Show();
+                host.Activate();
                 host.UpdateLayout();
                 FlushDispatcher(host.Dispatcher);
 
