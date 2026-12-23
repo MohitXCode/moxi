@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows Compatibility & Native Integration Reliability (Phase 11D)** (`DisplaySelectionPolicy`, `WindowsPlatformWindowService`, `MainWindow`, `SettingsWindow`, `WindowsFullscreenService`, `TrayIconService`, `DisplayPowerMonitor`, `WindowsMediaSessionService`, `WindowsClipboardService`, `ClipboardControl`):
+  - Fixed mixed-DPI cross-monitor positioning by applying `DisplaySelectionPolicy.CalculatePhysicalPlacement` via `SetWindowPos` and handling `OnDpiChanged` on `MainWindow` and `SettingsWindow` (`ClampToWorkArea`).
+  - Added `SessionLocked` / `SessionUnlocked` lifecycle handling (`SystemEvents.SessionSwitch`) alongside `DisplayPowerMonitor` (`wParam.ToInt64()` 64-bit safety) and `SystemResumed` (`RefreshAsync` on media + fullscreen re-evaluation).
+  - Added `TaskbarCreated` tray icon recovery (`TrayIconService.RecoverAfterTaskbarCreated`) with visible-notch fallback if tray restoration fails while hidden.
+  - Hardened `WindowsFullscreenService` (`IsIconic`, `EVENT_SYSTEM_MINIMIZESTART`, `EVENT_OBJECT_HIDE`, Win32 style error guard), `WindowsMediaSessionService` (missing-WinRT fallback), `WindowsClipboardService` (dispatcher-shutdown exception guard), and `ClipboardControl` confirmation focus preservation.
+  - Added `DisplayCompatibilityTests` (17 monitor/DPI configurations), `WindowsCompatibilityTests`, and rendered STA UI tests for Calendar `Enter`/`Space`/`UIA Invoke` and 200% scaled Clipboard vertical keyboard reachability (**386 total passing tests**); documented minimum OS (`Windows 10 Build 19041+`) and compatibility matrix in [docs/windows-compatibility.md](docs/windows-compatibility.md).
+
 ### Added
 
 - **Accessibility, Keyboard Navigation & Inclusive Interaction (Phase 11C)** (`ClipboardControl`, `ClipboardViewModel`, `MediaPlayerControl`, `CalendarControl`, `MainWindow`, `ThemeService`):
