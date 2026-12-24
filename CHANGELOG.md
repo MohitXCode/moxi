@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Brand Identity & Native Application Icons (Phase 12B.2)** (`assets/brand/`, `scripts/generate-brand-assets.py`, `Moxi.App.csproj`, `Moxi.Platform.Windows.csproj`, `TrayIconService`, `SettingsWindow`, `docs/brand.md`, `README.md`, `BrandIdentityTests`):
+  - Introduced Moxi's approved **E6 Signature Minimal** symbol and **W1 Geometric Compact** wordmark as pure SVG masters under `assets/brand/` (`symbol/`, `wordmark/`, `lockups/`, `icons/`), with corrected symmetric wordmark bounds (`109×39`) and a deterministic generator script (`scripts/generate-brand-assets.py`).
+  - Generated a 10-frame 32-bit RGBA transparent `assets/brand/icons/moxi.ico` (`16×16` through `256×256` using optical small-size variants `<= 24px`) and integrated it as `ApplicationIcon`, embedded WPF resource, and `SettingsWindow` icon.
+  - Updated `TrayIconService` with embedded `16`/`20`/`24`/`32` px E6 optical tray icons, event-driven Windows taskbar theme detection (`SystemUsesLightTheme`) and High Contrast `SystemColors` adaptation, safe fallback, and leak-free `HICON` replacement (`UpdateIcon` + `DestroyIcon`).
+  - Updated `SettingsWindow` sidebar and About page with the E6 vector mark, updated `README.md` with light/dark `<picture>` lockup branding, and added [docs/brand.md](docs/brand.md) plus `BrandIdentityTests`.
+
 ### Fixed
 
 - **Pre-Beta Regression & QA (Phase 11E)** (`AboutSettingsViewModel`, `SettingsWindow`, `TimerViewModel`, `NotesViewModel`, `PreBetaRegressionTests`):
