@@ -45,22 +45,6 @@
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.76" />
-                <Trigger.EnterActions>
-                  <BeginStoryboard>
-                    <Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="0.93" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                      <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="0.93" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                    </Storyboard>
-                  </BeginStoryboard>
-                </Trigger.EnterActions>
-                <Trigger.ExitActions>
-                  <BeginStoryboard>
-                    <Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                      <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                    </Storyboard>
-                  </BeginStoryboard>
-                </Trigger.ExitActions>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
@@ -116,11 +100,20 @@
                 Data="{StaticResource IconMusic}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center" />
+          <Border x:Name="OutgoingArtworkBorder"
+                  CornerRadius="10"
+                  Opacity="0"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False">
+            <Border.Background>
+              <ImageBrush x:Name="OutgoingArtworkBrush" Stretch="UniformToFill" />
+            </Border.Background>
+          </Border>
           <Border x:Name="ArtworkBorder"
                   CornerRadius="10"
                   Visibility="{Binding HasArtwork, Converter={StaticResource BooleanToVisibilityConverter}}">
             <Border.Background>
-              <ImageBrush ImageSource="{Binding Artwork}" Stretch="UniformToFill" />
+              <ImageBrush x:Name="IncomingArtworkBrush" ImageSource="{Binding Artwork}" Stretch="UniformToFill" />
             </Border.Background>
           </Border>
         </Grid>
