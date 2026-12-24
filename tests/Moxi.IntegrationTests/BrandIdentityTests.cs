@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Drawing;
 using System.IO;
+using System.Resources;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using Moxi.Platform.Windows;
 using Xunit;
@@ -92,7 +95,6 @@ public sealed class BrandIdentityTests
         }
         Assert.Equal(expectedSizes, actualSizes);
 
-        // Verify System.Drawing.Icon decodes cleanly
         using var ms = new MemoryStream(bytes);
         using var icon = new Icon(ms);
         Assert.True(icon.Width > 0);
@@ -122,10 +124,48 @@ public sealed class BrandIdentityTests
     }
 
     [Fact]
+    public void MoxiAppAssembly_EmbedsActualDecodableApplicationIconResource()
+    {
+        var appAsm = typeof(Moxi.App.App).Assembly;
+        var gResourcesName = appAsm.GetManifestResourceNames()
+            .Single(n => n.EndsWith(".g.resources", StringComparison.OrdinalIgnoreCase));
+
+        using var resStream = appAsm.GetManifestResourceStream(gResourcesName);
+        Assert.NotNull(resStream);
+
+        using var reader = new ResourceReader(resStream!);
+        byte[]? icoBytes = null;
+        foreach (DictionaryEntry entry in reader)
+        {
+            if (string.Equals(entry.Key?.ToString(), "assets/brand/icons/moxi.ico", StringComparison.OrdinalIgnoreCase)
+                && entry.Value is Stream s)
+            {
+                using (s)
+                {
+                    using var copy = new MemoryStream();
+                    s.CopyTo(copy);
+                    icoBytes = copy.ToArray();
+                }
+                break;
+            }
+        }
+
+        Assert.NotNull(icoBytes);
+        Assert.NotEmpty(icoBytes!);
+
+        // Verify usable after source stream is disposed
+        using var decodeStream = new MemoryStream(icoBytes!);
+        var decoder = new IconBitmapDecoder(decodeStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        Assert.Equal(10, decoder.Frames.Count);
+        Assert.All(decoder.Frames, frame => Assert.True(frame.PixelWidth > 0 && frame.PixelHeight > 0));
+    }
+
+    [Fact]
     public void TrayIconService_ThemeAndSizeSelection_CoversLightDarkHighContrastAndFallback()
     {
         Assert.Equal(TrayIconTheme.DarkTaskbar, TrayIconService.DetectTaskbarTheme(highContrastOverride: false, systemUsesLightThemeOverride: 0));
         Assert.Equal(TrayIconTheme.LightTaskbar, TrayIconService.DetectTaskbarTheme(highContrastOverride: false, systemUsesLightThemeOverride: 1));
+        Assert.Equal(TrayIconTheme.DarkTaskbar, TrayIconService.DetectTaskbarTheme(highContrastOverride: false, systemUsesLightThemeOverride: -1));
         Assert.Equal(TrayIconTheme.HighContrastDark, TrayIconService.DetectTaskbarTheme(highContrastOverride: true, lightWindowBgOverride: false));
         Assert.Equal(TrayIconTheme.HighContrastLight, TrayIconService.DetectTaskbarTheme(highContrastOverride: true, lightWindowBgOverride: true));
 
@@ -136,50 +176,142 @@ public sealed class BrandIdentityTests
     }
 
     [Fact]
-    public void TrayIconService_RepeatedIconReplacement_220Cycles_DisposesCleanly()
+    public void TrayIconService_OwnershipLifecycle_HandlesSuccessFailurePreservationAndDisposal()
     {
-        var updates = 0;
-        var backend = new CountingTrayBackend(() => updates++);
-        using var svc = new TrayIconService(_ => backend);
+        var initial = TrayIconService.CreateAdaptiveTrayIcon(TrayIconTheme.DarkTaskbar, 16);
+        var backend = new TrackingTrayBackend(initial);
+        var created = new List<OwnedTrayIcon>();
+        bool failCreate = false;
+        bool failUpdate = false;
+
+        var svc = new TrayIconService(
+            _ => backend,
+            (theme, size) =>
+            {
+                if (failCreate)
+                {
+                    throw new InvalidOperationException("Simulated icon creation failure.");
+                }
+                var owned = TrayIconService.CreateAdaptiveTrayIcon(theme, size);
+                created.Add(owned);
+                return owned;
+            });
+
+        var initialTheme = TrayIconService.DetectTaskbarTheme();
+        var initialSize = TrayIconService.SelectTrayIconSize(System.Windows.Forms.SystemInformation.SmallIconSize.Width);
+        var altTheme = initialTheme == TrayIconTheme.LightTaskbar ? TrayIconTheme.DarkTaskbar : TrayIconTheme.LightTaskbar;
+
+        Assert.True(svc.Initialize(isVisible: true, isPinned: false, hoverToExpand: true));
+
+        // Unchanged theme+size avoids unnecessary recreation
+        Assert.True(svc.RefreshAdaptiveIcon(initialTheme, initialSize, force: false));
+        Assert.Empty(created);
+
+        // Changed theme replaces icon and disposes previous
+        Assert.True(svc.RefreshAdaptiveIcon(altTheme, 20, force: false));
+        Assert.Single(created);
+        Assert.True(initial.IsDisposed);
+        Assert.Same(created[0], backend.Current);
+        Assert.False(created[0].IsDisposed);
+
+        // Failed icon creation preserves previous functional icon
+        failCreate = true;
+        Assert.False(svc.RefreshAdaptiveIcon(TrayIconTheme.DarkTaskbar, 24, force: false));
+        Assert.Same(created[0], backend.Current);
+        Assert.False(created[0].IsDisposed);
+        failCreate = false;
+
+        // Failed backend update disposes candidate and preserves previous functional icon
+        backend.ThrowOnUpdate = () => failUpdate;
+        failUpdate = true;
+        Assert.False(svc.RefreshAdaptiveIcon(TrayIconTheme.DarkTaskbar, 24, force: false));
+        Assert.Equal(2, created.Count);
+        Assert.True(created[1].IsDisposed);
+        Assert.Same(created[0], backend.Current);
+        Assert.False(created[0].IsDisposed);
+        failUpdate = false;
+
+        // Subsequent recovery succeeds
+        Assert.True(svc.RefreshAdaptiveIcon(TrayIconTheme.DarkTaskbar, 24, force: false));
+        Assert.Equal(3, created.Count);
+        Assert.True(created[0].IsDisposed);
+        Assert.Same(created[2], backend.Current);
+
+        // Explorer recovery after replacement preserves visibility and syncs to current OS theme/size
+        Assert.True(svc.RecoverAfterTaskbarCreated(isVisible: true, isPinned: true, hoverToExpand: false));
+        Assert.True(backend.Visible);
+        Assert.Equal(4, created.Count);
+        Assert.True(created[2].IsDisposed);
+
+        // Repeated disposal is idempotent and releases current icon
+        svc.Dispose();
+        svc.Dispose();
+        Assert.True(created[3].IsDisposed);
+
+        // Refresh after disposal is a safe no-op
+        Assert.False(svc.RefreshAdaptiveIcon(TrayIconTheme.LightTaskbar, 16, force: true));
+        Assert.Equal(4, created.Count);
+    }
+
+    [Fact]
+    public void TrayIconService_RepeatedReplacement_220Cycles_DisposesAllPreviousIcons()
+    {
+        var initial = TrayIconService.CreateAdaptiveTrayIcon(TrayIconTheme.DarkTaskbar, 16);
+        var backend = new TrackingTrayBackend(initial);
+        var created = new List<OwnedTrayIcon>();
+        using var svc = new TrayIconService(
+            _ => backend,
+            (theme, size) =>
+            {
+                var owned = TrayIconService.CreateAdaptiveTrayIcon(theme, size);
+                created.Add(owned);
+                return owned;
+            });
+
         Assert.True(svc.Initialize(isVisible: true, isPinned: false, hoverToExpand: true));
 
         for (var i = 0; i < 220; i++)
         {
-            Assert.True(svc.RefreshThemeIcon());
+            var theme = (i % 2 == 0) ? TrayIconTheme.LightTaskbar : TrayIconTheme.DarkTaskbar;
+            var size = (i % 4) switch { 0 => 16, 1 => 20, 2 => 24, _ => 32 };
+            Assert.True(svc.RefreshAdaptiveIcon(theme, size, force: true));
         }
 
-        Assert.Equal(220, updates);
-        Assert.True(svc.RecoverAfterTaskbarCreated(isVisible: true, isPinned: true, hoverToExpand: false));
+        Assert.Equal(220, created.Count);
+        Assert.True(initial.IsDisposed);
+        for (var i = 0; i < 219; i++)
+        {
+            Assert.True(created[i].IsDisposed);
+        }
+        Assert.False(created[219].IsDisposed);
     }
 
-    [Fact]
-    public void MoxiAppAssembly_EmbedsApplicationIconResource()
+    private sealed class TrackingTrayBackend(OwnedTrayIcon initial) : ITrayIconBackend
     {
-        var appAsm = typeof(Moxi.App.App).Assembly;
-        var names = appAsm.GetManifestResourceNames();
-        Assert.Contains(names, n => n.EndsWith(".g.resources", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private sealed class CountingTrayBackend(Action onUpdate) : ITrayIconBackend
-    {
+        public OwnedTrayIcon Current { get; private set; } = initial;
+        public Func<bool>? ThrowOnUpdate { get; set; }
         public bool Visible { get; set; }
         public int CreateCount => 1;
         public string VisibilityMenuText { get; set; } = string.Empty;
         public string PinMenuText { get; set; } = string.Empty;
         public string HoverMenuText { get; set; } = string.Empty;
-        public void UpdateIcon(Icon icon, IntPtr iconHandle)
+
+        public void UpdateIcon(OwnedTrayIcon ownedIcon)
         {
-            onUpdate();
-            icon.Dispose();
-            if (iconHandle != IntPtr.Zero)
+            if (ThrowOnUpdate?.Invoke() == true)
             {
-                NativeMethods.DestroyIcon(iconHandle);
+                throw new InvalidOperationException("Simulated backend NotifyIcon.Icon failure.");
             }
+
+            var prev = Current;
+            Current = ownedIcon;
+            prev.Dispose();
         }
+
         public void InvokeVisibilityClick() { }
         public void InvokePinClick() { }
         public void InvokeHoverClick() { }
         public void ShowBalloonTip(int timeoutMs, string title, string message) { }
-        public void Dispose() { }
+        public void Dispose() => Current.Dispose();
     }
 }
