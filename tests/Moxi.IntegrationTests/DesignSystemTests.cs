@@ -238,4 +238,22 @@ public sealed class DesignSystemTests
         Assert.Equal(AppearanceSettings.MinCollapsedCornerRadius, normalizedInvalid.CollapsedCornerRadius);
         Assert.Equal(AppearanceSettings.MaxExpandedCornerRadius, normalizedInvalid.ExpandedCornerRadius);
     }
+
+    [Fact]
+    public void MoxiIconButtonStyle_ContainsVisibleKeyboardFocusRingTrigger()
+    {
+        RunOnSta(() =>
+        {
+            var dict = LoadAppResourcesOnSta();
+            var style = Assert.IsType<Style>(dict["MoxiIconButtonStyle"]);
+            var templateSetter = style.Setters.OfType<Setter>().First(s => s.Property == System.Windows.Controls.Control.TemplateProperty);
+            var template = Assert.IsType<System.Windows.Controls.ControlTemplate>(templateSetter.Value);
+
+            var hasKeyboardFocusTrigger = template.Triggers
+                .OfType<Trigger>()
+                .Any(t => t.Property == UIElement.IsKeyboardFocusedProperty && Equals(t.Value, true));
+
+            Assert.True(hasKeyboardFocusTrigger);
+        });
+    }
 }
