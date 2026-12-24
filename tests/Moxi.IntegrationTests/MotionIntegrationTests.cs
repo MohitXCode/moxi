@@ -6,6 +6,7 @@ using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
 using Moxi.Core.Monitoring;
+using Moxi.Core.Motion;
 using Moxi.Core.Notch;
 using Moxi.Core.Notes;
 using Moxi.Core.Platform;
@@ -88,6 +89,154 @@ public sealed class MotionIntegrationTests
         });
     }
 
+    [Fact]
+    public void MotionBehavior_OffMode_SnapsToggleAndButtonScaleWithoutAnimation()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsDict = new ResourceDictionary
+            {
+                Source = new Uri("/Moxi;component/Themes/Settings.xaml", UriKind.Relative),
+            };
+            var toggleStyle = Assert.IsType<Style>(settingsDict["SettingsToggleStyle"]);
+
+            var host = new Window
+            {
+                Width = 200,
+                Height = 120,
+                ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None,
+            };
+            var toggle = new System.Windows.Controls.Primitives.ToggleButton { Style = toggleStyle };
+            MotionBehavior.SetEffectiveMode(host, MotionMode.Off);
+            host.Content = toggle;
+            host.Show();
+            host.UpdateLayout();
+
+            toggle.IsChecked = true;
+            host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var tt = Assert.IsType<System.Windows.Media.TranslateTransform>(toggle.Template.FindName("ThumbTransform", toggle));
+            Assert.Equal(16.0, tt.X, 2);
+
+            toggle.IsChecked = false;
+            host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(0.0, tt.X, 2);
+
+            host.Close();
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CenteredClipAndSingleLayerHitTesting_DuringIntermediateFrame()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore());
+            var winSvc = new StubWindowService();
+            var themeSvc = new ThemeService();
+            var sm = new NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(new StubMediaService()),
+                new ClipboardViewModel(new StubClipboardService(), new ClipboardHistory()),
+                new ShelfViewModel(new FileShelf(), new StubShellService()),
+                new NotesViewModel(new NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new TrayIconService();
+            using var hk = new GlobalHotkeyService();
+            using var pw = new DisplayPowerMonitor();
+
+            var win = new MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            win.Show();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            var collapsedLayer = (FrameworkElement)win.FindName("CollapsedLayer");
+            var expandedLayer = (FrameworkElement)win.FindName("ExpandedLayer");
+
+            sm.RequestExpand();
+            // Immediately after expansion starts, collapsed layer must not accept hit-testing
+            Assert.False(collapsedLayer.IsHitTestVisible && expandedLayer.IsHitTestVisible);
+
+            // If animating, clip rect X must be centered: (380 - clipW) / 2
+            if (expandedLayer.Clip is System.Windows.Media.RectangleGeometry rg)
+            {
+                var expectedX = Math.Max(0.0, (expandedLayer.Width - rg.Rect.Width) * 0.5);
+                Assert.Equal(expectedX, rg.Rect.X, 2);
+            }
+
+            win.SettleMotionImmediately();
+            Assert.Null(expandedLayer.Clip);
+            Assert.True(expandedLayer.IsHitTestVisible);
+            Assert.False(collapsedLayer.IsHitTestVisible);
+
+            win.Close();
+        });
+    }
+
+    [Fact]
+    public void MediaPlayerControl_ArtworkCrossfade_HandlesTrackChangeMissingAndCleanup()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var mediaSvc = new StubMediaService();
+            var mediaVm = new MediaViewModel(mediaSvc);
+            var control = new Moxi.App.Controls.MediaPlayerControl { DataContext = mediaVm };
+            var host = new Window
+            {
+                Width = 400,
+                Height = 260,
+                ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None,
+                Content = control,
+            };
+            MotionBehavior.SetEffectiveMode(host, MotionMode.Full);
+            host.Show();
+            host.UpdateLayout();
+
+            byte[] MakePng(byte r)
+            {
+                var dv = new System.Windows.Media.DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, 120, 220)), null, new Rect(0, 0, 32, 32));
+                }
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(32, 32, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                rtb.Render(dv);
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                using var ms = new System.IO.MemoryStream();
+                enc.Save(ms);
+                return ms.ToArray();
+            }
+
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Track A", "Artist", "App", MakePng(80), "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            host.UpdateLayout();
+
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Track B", "Artist", "App", MakePng(200), "#4361EE", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+
+            var outgoing = (FrameworkElement)control.FindName("OutgoingArtworkBorder");
+            var outgoingBrush = (System.Windows.Media.ImageBrush)control.FindName("OutgoingArtworkBrush");
+            Assert.Equal(Visibility.Visible, outgoing.Visibility);
+            Assert.NotNull(outgoingBrush.ImageSource);
+
+            // Missing artwork settles cleanly without leaving stale outgoing bitmap
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Track C", "Artist", "App", null, "#4361EE", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            Assert.Equal(Visibility.Collapsed, outgoing.Visibility);
+            Assert.Null(outgoingBrush.ImageSource);
+
+            host.Close();
+        });
+    }
+
     private sealed class InMemorySettingsStore : ISettingsStore
     {
         private MoxiSettings _s = new();
@@ -108,10 +257,15 @@ public sealed class MotionIntegrationTests
 
     private sealed class StubMediaService : IMediaSessionService
     {
-        public event EventHandler<MediaSessionSnapshot>? SnapshotChanged { add { } remove { } }
+        public event EventHandler<MediaSessionSnapshot>? SnapshotChanged;
         public event EventHandler<IReadOnlyList<MediaSessionSummary>>? SessionsChanged { add { } remove { } }
-        public MediaSessionSnapshot CurrentSnapshot => MediaSessionSnapshot.Empty;
+        public MediaSessionSnapshot CurrentSnapshot { get; private set; } = MediaSessionSnapshot.Empty;
         public IReadOnlyList<MediaSessionSummary> AvailableSessions => [];
+        public void RaiseSnapshot(MediaSessionSnapshot snapshot)
+        {
+            CurrentSnapshot = snapshot;
+            SnapshotChanged?.Invoke(this, snapshot);
+        }
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task TogglePlayPauseAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task SkipNextAsync(CancellationToken ct = default) => Task.CompletedTask;

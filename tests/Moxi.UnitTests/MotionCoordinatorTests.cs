@@ -230,4 +230,42 @@ public sealed class MotionCoordinatorTests
         Assert.False(coord.IsAnimating);
         Assert.Equal(stats.Started, stats.Completed + stats.Interrupted + stats.Cancelled);
     }
+
+    [Fact]
+    public void FrameIntervalRecorded_ExcludesFirstFrameAndIdleGapsBetweenTransitions()
+    {
+        var clock = new FakeClock();
+        var coord = new NotchTransitionCoordinator(164, 34, 16, clock);
+        var intervals = new List<double>();
+        coord.FrameIntervalRecorded += ms => intervals.Add(ms);
+
+        coord.BeginTransition(380, 224, 24, expanding: true, MotionMode.Full, 216, 190);
+        // First frame (ActiveFrameCount == 0 before step) must NOT emit an interval
+        clock.AdvanceMs(16);
+        coord.Step();
+        Assert.Empty(intervals);
+
+        // Subsequent active frames emit exact 16ms intervals
+        clock.AdvanceMs(16);
+        coord.Step();
+        Assert.Single(intervals);
+        Assert.Equal(16.0, intervals[0], 3);
+
+        // Complete transition
+        clock.AdvanceMs(220);
+        coord.Step();
+        Assert.Equal(2, intervals.Count);
+
+        // Long 5-second idle gap before next transition must NOT appear in intervals
+        clock.AdvanceMs(5000);
+        coord.BeginTransition(164, 34, 16, expanding: false, MotionMode.Full, 216, 190);
+        clock.AdvanceMs(16);
+        coord.Step(); // First frame of collapse -> excluded
+        Assert.Equal(2, intervals.Count);
+
+        clock.AdvanceMs(12);
+        coord.Step(); // Second frame of collapse -> 12ms
+        Assert.Equal(3, intervals.Count);
+        Assert.Equal(12.0, intervals[2], 3);
+    }
 }
