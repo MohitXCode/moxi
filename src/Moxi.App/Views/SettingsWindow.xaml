@@ -1115,7 +1115,8 @@
                   <TextBlock DockPanel.Dock="Right" Text="{Binding HorizontalOffsetDisplay}" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
                   <TextBlock Text="Horizontal offset" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
                 </DockPanel>
-                <Slider Minimum="-400" Maximum="400" TickFrequency="10" IsSnapToTickEnabled="True"
+                <Slider Style="{StaticResource SettingsSliderStyle}"
+                        Minimum="-400" Maximum="400" TickFrequency="10" IsSnapToTickEnabled="True"
                         Value="{Binding HorizontalOffsetDip}"
                         AutomationProperties.Name="Horizontal notch offset" />
                 <!-- Explicitly bounded synthetic display preview (matches 264 DIP positioning track exactly) -->
