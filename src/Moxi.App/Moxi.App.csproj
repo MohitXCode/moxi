@@ -7,7 +7,12 @@
     <UseWPF>true</UseWPF>
     <StartupObject>Moxi.App.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\brand\icons\moxi.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\assets\brand\icons\moxi.ico" Link="assets\brand\icons\moxi.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />

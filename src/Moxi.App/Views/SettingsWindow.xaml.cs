@@ -38,6 +38,7 @@ public partial class SettingsWindow : Window
         _windowService = windowService;
 
         InitializeComponent();
+        TryApplyWindowIcon();
         DataContext = _viewModel;
         Closing += OnWindowClosing;
         Deactivated += (_, _) => _viewModel.Shortcuts.CancelRecording();
@@ -320,6 +321,27 @@ public partial class SettingsWindow : Window
         finally
         {
             _isFlushingOnClose = false;
+        }
+    }
+
+    private void TryApplyWindowIcon()
+    {
+        try
+        {
+            var streamInfo = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Moxi;component/assets/brand/icons/moxi.ico", UriKind.Absolute));
+            if (streamInfo?.Stream is not null)
+            {
+                using var stream = streamInfo.Stream;
+                Icon = System.Windows.Media.Imaging.BitmapFrame.Create(
+                    stream,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or UriFormatException)
+        {
+            // Safe fallback when pack URI resources are unavailable in isolated test hosts.
         }
     }
 

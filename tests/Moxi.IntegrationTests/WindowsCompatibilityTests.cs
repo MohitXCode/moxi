@@ -243,6 +243,7 @@ public sealed class WindowsCompatibilityTests
             }
         }
 
+        public void UpdateIcon(System.Drawing.Icon icon, IntPtr iconHandle) { icon.Dispose(); }
         public void InvokeVisibilityClick() => owner.RaiseToggleVisibility();
         public void InvokePinClick() => owner.RaiseTogglePin();
         public void InvokeHoverClick() => owner.RaiseToggleHover();

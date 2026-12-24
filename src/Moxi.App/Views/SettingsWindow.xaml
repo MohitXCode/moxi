@@ -40,8 +40,14 @@
       <DockPanel LastChildFill="True">
         <!-- Brand -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,16">
-          <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,10,0">
-            <Ellipse Width="10" Height="10" Fill="{DynamicResource SettingsAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Padding="5" Margin="0,0,10,0">
+            <Viewbox Stretch="Uniform">
+              <Canvas Width="64" Height="64">
+                <Path Data="M12,11 H21.5 L32,24.5 L42.5,11 H52 C55.3,11 58,13.7 58,17 V39 C58,46.7 51.7,53 44,53 H37 V36.5 L32,43 L27,36.5 V53 H20 C12.3,53 6,46.7 6,39 V17 C6,13.7 8.7,11 12,11 Z"
+                      Fill="{DynamicResource SettingsPrimaryTextBrush}" />
+                <Rectangle Canvas.Left="27" Canvas.Top="48" Width="10" Height="5" Fill="{DynamicResource SettingsAccentBrush}" />
+              </Canvas>
+            </Viewbox>
           </Border>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="Moxi" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
@@ -1557,8 +1563,14 @@
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="20">
             <StackPanel>
               <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,14,0">
-                  <Ellipse Width="16" Height="16" Fill="{DynamicResource SettingsAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Padding="8" Margin="0,0,14,0">
+                  <Viewbox Stretch="Uniform">
+                    <Canvas Width="64" Height="64">
+                      <Path Data="M12,11 H21.5 L32,24.5 L42.5,11 H52 C55.3,11 58,13.7 58,17 V39 C58,46.7 51.7,53 44,53 H37 V36.5 L32,43 L27,36.5 V53 H20 C12.3,53 6,46.7 6,39 V17 C6,13.7 8.7,11 12,11 Z"
+                            Fill="{DynamicResource SettingsPrimaryTextBrush}" />
+                      <Rectangle Canvas.Left="27" Canvas.Top="48" Width="10" Height="5" Fill="{DynamicResource SettingsAccentBrush}" />
+                    </Canvas>
+                  </Viewbox>
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="{Binding ProductName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
