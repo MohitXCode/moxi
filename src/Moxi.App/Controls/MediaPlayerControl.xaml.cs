@@ -5,7 +5,9 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using Moxi.App.ViewModels;
+using Moxi.Core.Motion;
 
 namespace Moxi.App.Controls;
 
@@ -16,11 +18,27 @@ public partial class MediaPlayerControl : UserControl
     private bool _suppressLostCaptureCancel;
     private MediaViewModel? _viewModel;
 
+    private static readonly CubicEase ArtworkEase = CreateFrozenArtworkEase();
+
+    private static CubicEase CreateFrozenArtworkEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
     public MediaPlayerControl()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         PreviewKeyDown += OnPreviewKeyDown;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ArtworkBorder.BeginAnimation(OpacityProperty, null);
+        ArtworkBorder.Opacity = 1.0;
     }
 
     public bool IsSeeking => _isDragging;
@@ -53,6 +71,37 @@ public partial class MediaPlayerControl : UserControl
 
             UpdateSeekVisual();
         }
+        else if (e.PropertyName == nameof(MediaViewModel.Artwork))
+        {
+            AnimateArtworkTransition();
+        }
+    }
+
+    private void AnimateArtworkTransition()
+    {
+        ArtworkBorder.BeginAnimation(OpacityProperty, null);
+        if (_viewModel is null || !_viewModel.HasArtwork || !IsVisible)
+        {
+            ArtworkBorder.Opacity = 1.0;
+            return;
+        }
+
+        var parentWindow = Window.GetWindow(this);
+        var mode = parentWindow?.DataContext is NotchViewModel notchVm
+            ? notchVm.EffectiveMotionMode
+            : MotionMode.Full;
+        var durationMs = MotionTokens.ResolveDurationMs(MotionTokens.ArtworkTransitionMs, mode);
+        if (durationMs <= 0.0)
+        {
+            ArtworkBorder.Opacity = 1.0;
+            return;
+        }
+
+        var anim = new DoubleAnimation(0.35, 1.0, TimeSpan.FromMilliseconds(durationMs))
+        {
+            EasingFunction = ArtworkEase,
+        };
+        ArtworkBorder.BeginAnimation(OpacityProperty, anim);
     }
 
     private void OnSeekCancelled(object? sender, EventArgs e)

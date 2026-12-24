@@ -37,7 +37,11 @@
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="{StaticResource MoxiRadiusSmall}"
+                    RenderTransformOrigin="0.5,0.5"
                     SnapsToDevicePixels="True">
+              <Border.RenderTransform>
+                <ScaleTransform x:Name="BdScale" ScaleX="1" ScaleY="1" />
+              </Border.RenderTransform>
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <Border x:Name="FocusRing"
@@ -55,6 +59,22 @@
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MoxiPressedSurfaceBrush}" />
+              <Trigger.EnterActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="0.94" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
+                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="0.94" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
+                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.ExitActions>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
