@@ -84,6 +84,17 @@ public partial class MainWindow : Window
     private UIElement? _lastAnimatedWidgetElement;
 
     private readonly NotchTransitionCoordinator _motion = new(CollapsedWidth, CollapsedHeight, CollapsedRadius);
+    private readonly RectangleGeometry _expandedClipGeometry = new();
+    private PathGeometry? _reusableNotchGeometry;
+    private PathFigure? _reusableNotchFigure;
+    private LineSegment? _segTop;
+    private BezierSegment? _segRightShoulder;
+    private LineSegment? _segRightWall;
+    private ArcSegment? _segBottomRight;
+    private LineSegment? _segBottom;
+    private ArcSegment? _segBottomLeft;
+    private LineSegment? _segLeftWall;
+    private BezierSegment? _segLeftShoulder;
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
     private double _currentRadius = CollapsedRadius;
@@ -120,6 +131,7 @@ public partial class MainWindow : Window
 
         InitializeComponent();
         DataContext = _viewModel;
+        MotionBehavior.SetEffectiveMode(this, _viewModel.EffectiveMotionMode);
 
         _hoverIntentTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentDelayMs) };
         _hoverIntentTimer.Tick += OnHoverIntentTick;
@@ -661,9 +673,12 @@ public partial class MainWindow : Window
         {
             _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
         }
-        else if (e.PropertyName == nameof(NotchViewModel.ReduceMotion))
+        else if (e.PropertyName is nameof(NotchViewModel.ReduceMotion)
+            or nameof(NotchViewModel.MotionMode)
+            or nameof(NotchViewModel.EffectiveMotionMode))
         {
-            if (_viewModel.ReduceMotion && _animating)
+            MotionBehavior.SetEffectiveMode(this, _viewModel.EffectiveMotionMode);
+            if (_viewModel.ReduceMotion)
             {
                 SettleMotionImmediately();
             }
@@ -1563,14 +1578,31 @@ public partial class MainWindow : Window
         UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
 
         CollapsedLayer.Opacity = collapsedOpacity;
-        CollapsedLayer.IsHitTestVisible = collapsedOpacity > 0.05;
         ExpandedLayer.Opacity = expandedOpacity;
-        ExpandedLayer.IsHitTestVisible = expandedVisible && expandedOpacity > 0.05;
         ExpandedLayer.Visibility = expandedVisible ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_motion.IsAnimating)
+        {
+            CollapsedLayer.IsHitTestVisible = !_motion.IsExpanding && collapsedOpacity > 0.05;
+            ExpandedLayer.IsHitTestVisible = _motion.IsExpanding && expandedVisible && expandedOpacity > 0.05;
+        }
+        else
+        {
+            CollapsedLayer.IsHitTestVisible = !expandedVisible;
+            ExpandedLayer.IsHitTestVisible = expandedVisible;
+        }
 
         if (_motion.IsAnimating && expandedVisible)
         {
-            ExpandedLayer.Clip = new RectangleGeometry(new Rect(0, 0, Math.Max(0, width), Math.Max(0, height)));
+            var layerWidth = ExpandedLayer.Width > 0 ? ExpandedLayer.Width : ExpandedWidth;
+            var clipW = Math.Clamp(width, 0.0, layerWidth);
+            var clipX = Math.Max(0.0, (layerWidth - clipW) * 0.5);
+            var clipH = Math.Max(0.0, height);
+            _expandedClipGeometry.Rect = new Rect(clipX, 0.0, clipW, clipH);
+            if (!ReferenceEquals(ExpandedLayer.Clip, _expandedClipGeometry))
+            {
+                ExpandedLayer.Clip = _expandedClipGeometry;
+            }
         }
         else if (ExpandedLayer.Clip is not null)
         {
@@ -1581,6 +1613,7 @@ public partial class MainWindow : Window
     public void SettleMotionImmediately()
     {
         ClearWidgetSwitchAnimations();
+        MediaPlayer.SettleArtworkTransition();
         StopRenderingLoop();
         var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
         var targetW = expanded ? ExpandedWidth : _viewModel.CollapsedWidth;
@@ -1617,6 +1650,20 @@ public partial class MainWindow : Window
     public (double LastFrameIntervalMs, double MaxFrameIntervalMs, int ActiveFrameCount) GetFramePacingDiagnostics() =>
         (_motion.LastFrameIntervalMs, _motion.MaxFrameIntervalMs, _motion.ActiveFrameCount);
 
+    public void SetFrameIntervalListener(Action<double>? listener)
+    {
+        _motion.FrameIntervalRecorded -= OnFrameIntervalForward;
+        _frameIntervalListener = listener;
+        if (listener is not null)
+        {
+            _motion.FrameIntervalRecorded += OnFrameIntervalForward;
+        }
+    }
+
+    private Action<double>? _frameIntervalListener;
+
+    private void OnFrameIntervalForward(double intervalMs) => _frameIntervalListener?.Invoke(intervalMs);
+
     private void StopRenderingLoop()
     {
         if (_animating)
@@ -1644,60 +1691,61 @@ public partial class MainWindow : Window
         var r = metrics.CornerRadius;
         var totalWidth = metrics.TotalWidth;
 
-        var figure = new PathFigure
+        if (_reusableNotchGeometry is null)
         {
-            StartPoint = new Point(0, 0),
-            IsClosed = true,
-            IsFilled = true,
-        };
+            _segTop = new LineSegment(new Point(totalWidth, 0), false);
+            _segRightShoulder = new BezierSegment(
+                new Point(metrics.RightShoulderP1.X, metrics.RightShoulderP1.Y),
+                new Point(metrics.RightShoulderP2.X, metrics.RightShoulderP2.Y),
+                new Point(metrics.RightShoulderEnd.X, metrics.RightShoulderEnd.Y),
+                false);
+            _segRightWall = new LineSegment(new Point(totalWidth - s, metrics.Height - r), false);
+            _segBottomRight = new ArcSegment(new Point(totalWidth - s - r, metrics.Height), new Size(r, r), 0, false, SweepDirection.Clockwise, false);
+            _segBottom = new LineSegment(new Point(s + r, metrics.Height), false);
+            _segBottomLeft = new ArcSegment(new Point(s, metrics.Height - r), new Size(r, r), 0, false, SweepDirection.Clockwise, false);
+            _segLeftWall = new LineSegment(new Point(s, s), false);
+            _segLeftShoulder = new BezierSegment(
+                new Point(metrics.LeftShoulderP1.X, metrics.LeftShoulderP1.Y),
+                new Point(metrics.LeftShoulderP2.X, metrics.LeftShoulderP2.Y),
+                new Point(metrics.LeftShoulderEnd.X, metrics.LeftShoulderEnd.Y),
+                false);
 
-        // Top edge flush with the screen bezel
-        figure.Segments.Add(new LineSegment(new Point(totalWidth, 0), false));
+            _reusableNotchFigure = new PathFigure
+            {
+                StartPoint = new Point(0, 0),
+                IsClosed = true,
+                IsFilled = true,
+                Segments =
+                {
+                    _segTop,
+                    _segRightShoulder,
+                    _segRightWall,
+                    _segBottomRight,
+                    _segBottom,
+                    _segBottomLeft,
+                    _segLeftWall,
+                    _segLeftShoulder,
+                },
+            };
+            _reusableNotchGeometry = new PathGeometry([_reusableNotchFigure]);
+            NotchSurface.Data = _reusableNotchGeometry;
+            return;
+        }
 
-        // Right curved shoulder curving smoothly into the notch wall
-        figure.Segments.Add(new BezierSegment(
-            new Point(metrics.RightShoulderP1.X, metrics.RightShoulderP1.Y),
-            new Point(metrics.RightShoulderP2.X, metrics.RightShoulderP2.Y),
-            new Point(metrics.RightShoulderEnd.X, metrics.RightShoulderEnd.Y),
-            false));
-
-        // Right vertical edge
-        figure.Segments.Add(new LineSegment(new Point(totalWidth - s, metrics.Height - r), false));
-
-        // Bottom-right rounded corner
-        figure.Segments.Add(new ArcSegment(
-            new Point(totalWidth - s - r, metrics.Height),
-            new Size(r, r),
-            0,
-            false,
-            SweepDirection.Clockwise,
-            false));
-
-        // Bottom flat edge
-        figure.Segments.Add(new LineSegment(new Point(s + r, metrics.Height), false));
-
-        // Bottom-left rounded corner
-        figure.Segments.Add(new ArcSegment(
-            new Point(s, metrics.Height - r),
-            new Size(r, r),
-            0,
-            false,
-            SweepDirection.Clockwise,
-            false));
-
-        // Left vertical edge
-        figure.Segments.Add(new LineSegment(new Point(s, s), false));
-
-        // Left curved shoulder curving smoothly back to screen edge
-        figure.Segments.Add(new BezierSegment(
-            new Point(metrics.LeftShoulderP1.X, metrics.LeftShoulderP1.Y),
-            new Point(metrics.LeftShoulderP2.X, metrics.LeftShoulderP2.Y),
-            new Point(metrics.LeftShoulderEnd.X, metrics.LeftShoulderEnd.Y),
-            false));
-
-        var geometry = new PathGeometry([figure]);
-        geometry.Freeze();
-        NotchSurface.Data = geometry;
+        _segTop!.Point = new Point(totalWidth, 0);
+        _segRightShoulder!.Point1 = new Point(metrics.RightShoulderP1.X, metrics.RightShoulderP1.Y);
+        _segRightShoulder.Point2 = new Point(metrics.RightShoulderP2.X, metrics.RightShoulderP2.Y);
+        _segRightShoulder.Point3 = new Point(metrics.RightShoulderEnd.X, metrics.RightShoulderEnd.Y);
+        _segRightWall!.Point = new Point(totalWidth - s, metrics.Height - r);
+        _segBottomRight!.Point = new Point(totalWidth - s - r, metrics.Height);
+        _segBottomRight.Size = new Size(r, r);
+        _segBottom!.Point = new Point(s + r, metrics.Height);
+        _segBottomLeft!.Point = new Point(s, metrics.Height - r);
+        _segBottomLeft.Size = new Size(r, r);
+        _segLeftWall!.Point = new Point(s, s);
+        _segLeftShoulder!.Point1 = new Point(metrics.LeftShoulderP1.X, metrics.LeftShoulderP1.Y);
+        _segLeftShoulder.Point2 = new Point(metrics.LeftShoulderP2.X, metrics.LeftShoulderP2.Y);
+        _segLeftShoulder.Point3 = new Point(metrics.LeftShoulderEnd.X, metrics.LeftShoulderEnd.Y);
     }
 
     private void RepositionOnSelectedMonitor()

@@ -87,6 +87,7 @@ public sealed class NotchTransitionCoordinator
     public double LastFrameIntervalMs { get; private set; }
     public double MaxFrameIntervalMs { get; private set; }
     public int ActiveFrameCount { get; private set; }
+    public event Action<double>? FrameIntervalRecorded;
 
     public MotionLifecycleStats GetStats() =>
         new(_requested, _started, _completed, _interrupted, _cancelled, _outstanding);
@@ -208,10 +209,15 @@ public sealed class NotchTransitionCoordinator
         if (now > _lastFrameTimestamp)
         {
             var intervalMs = (now - _lastFrameTimestamp) * 1000.0;
-            LastFrameIntervalMs = intervalMs;
-            if (ActiveFrameCount > 0 && intervalMs > MaxFrameIntervalMs)
+            if (ActiveFrameCount > 0)
             {
-                MaxFrameIntervalMs = intervalMs;
+                LastFrameIntervalMs = intervalMs;
+                if (intervalMs > MaxFrameIntervalMs)
+                {
+                    MaxFrameIntervalMs = intervalMs;
+                }
+
+                FrameIntervalRecorded?.Invoke(intervalMs);
             }
 
             _lastFrameTimestamp = now;

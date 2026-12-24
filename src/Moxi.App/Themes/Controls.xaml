@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:services="clr-namespace:Moxi.App.Services">
   <!-- Subtle icon button inside the notch -->
   <Style x:Key="MoxiIconButtonStyle" TargetType="Button">
     <Setter Property="Width" Value="30" />
@@ -11,6 +12,8 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Focusable" Value="True" />
+    <Setter Property="services:MotionBehavior.EnablePressScale" Value="True" />
+    <Setter Property="services:MotionBehavior.PressScale" Value="0.94" />
     <Setter Property="FocusVisualStyle">
       <Setter.Value>
         <Style>
@@ -59,22 +62,6 @@
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MoxiPressedSurfaceBrush}" />
-              <Trigger.EnterActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="0.94" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="0.94" Duration="{StaticResource MoxiButtonPressDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                    <DoubleAnimation Storyboard.TargetName="BdScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="{StaticResource MoxiButtonReleaseDuration}" EasingFunction="{StaticResource MoxiEaseOut}" />
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.ExitActions>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
