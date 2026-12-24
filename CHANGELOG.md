@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Design System & Signature Notch Geometry (Phase 12C)** (`Colors.xaml`, `Dimensions.xaml`, `Spacing.xaml`, `Typography.xaml`, `Controls.xaml`, `Settings.xaml`, `ThemeService`, `AppearanceSettings`, `ColorContrast`, `NotchGeometrySpec`, `MainWindow`, `SettingsWindow`, `NotchGeometrySpecTests`, `DesignSystemTests`):
+  - Updated WPF `ResourceDictionary` design tokens and `ThemeService` to the approved **Hybrid D (Moxi Craft)** palette (`#07080A` / `#12141A` / `#181B23` notch, `#0E1015` / `#161820` dark Settings, `#F5F6FA` / `#FFFFFF` light Settings, `#7A97FF` / `#4361EE` accents, and WCAG-verified `#949CB0` muted text) plus semantic status, divider, focus-ring, and High Contrast `SystemColors` mappings.
+  - Added semantic `Typography.xaml` styles (`MoxiWidgetTitleStyle`, `MoxiSectionHeadingStyle`, `MoxiBodyPrimaryStyle`, `MoxiBodySecondaryStyle`, `MoxiNumericCompactStyle`, `MoxiTimerHeroStyle`, `MoxiSettingsPageTitleStyle`) and expanded `Spacing.xaml` (`2`–`32` DIP scale and card/control/badge radii).
+  - Extracted pure, testable `NotchGeometrySpec` in `Moxi.Core` (`16` DIP shoulders, `164×34` collapsed default, `380×224` expanded with `24` DIP lower radius, and `164`–`268` DIP adaptive sizing helpers) and added geometry caching in `MainWindow.UpdateNotchGeometry` while preserving persisted user customizations.
+  - Fixed `SettingsWindow` `Horizontal offset` slider styling (`SettingsSliderStyle`), Light-theme off-state toggle track/thumb contrast (`SettingsToggleOffTrackBrush` / `SettingsToggleOffThumbBrush`), and left-aligned `SettingsButtonStyle` content for Settings search results.
+  - Added `NotchGeometrySpecTests` and `DesignSystemTests` (**437 total passing tests**).
+
 - **Brand Identity & Native Application Icons (Phase 12B.2)** (`assets/brand/`, `scripts/generate-brand-assets.py`, `Moxi.App.csproj`, `Moxi.Platform.Windows.csproj`, `TrayIconService`, `SettingsWindow`, `docs/brand.md`, `README.md`, `BrandIdentityTests`):
   - Introduced Moxi's approved **E6 Signature Minimal** symbol and **W1 Geometric Compact** wordmark as pure SVG masters under `assets/brand/` (`symbol/`, `wordmark/`, `lockups/`, `icons/`), with corrected symmetric wordmark bounds (`109×39`) and a deterministic generator script (`scripts/generate-brand-assets.py`).
   - Generated a 10-frame 32-bit RGBA transparent `assets/brand/icons/moxi.ico` (`16×16` through `256×256` using optical small-size variants `<= 24px`) and integrated it as `ApplicationIcon`, embedded WPF resource, and `SettingsWindow` icon.

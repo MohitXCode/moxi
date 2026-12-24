@@ -1,14 +1,21 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- 4-DIP base spacing scale -->
-  <Thickness x:Key="MoxiSpace4">4</Thickness>
-  <Thickness x:Key="MoxiSpace8">8</Thickness>
-  <Thickness x:Key="MoxiSpace12">12</Thickness>
-  <Thickness x:Key="MoxiSpace16">16</Thickness>
-  <Thickness x:Key="MoxiSpace20">20</Thickness>
-  <Thickness x:Key="MoxiSpace24">24</Thickness>
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+  <!-- Spacing scale (DIP) -->
+  <sys:Double x:Key="MoxiSpace2">2</sys:Double>
+  <sys:Double x:Key="MoxiSpace4">4</sys:Double>
+  <sys:Double x:Key="MoxiSpace6">6</sys:Double>
+  <sys:Double x:Key="MoxiSpace8">8</sys:Double>
+  <sys:Double x:Key="MoxiSpace12">12</sys:Double>
+  <sys:Double x:Key="MoxiSpace16">16</sys:Double>
+  <sys:Double x:Key="MoxiSpace20">20</sys:Double>
+  <sys:Double x:Key="MoxiSpace24">24</sys:Double>
+  <sys:Double x:Key="MoxiSpace32">32</sys:Double>
 
+  <!-- Radii -->
+  <CornerRadius x:Key="MoxiRadiusBadge">5</CornerRadius>
   <CornerRadius x:Key="MoxiRadiusSmall">8</CornerRadius>
+  <CornerRadius x:Key="MoxiRadiusCard">10</CornerRadius>
   <CornerRadius x:Key="MoxiRadiusMedium">12</CornerRadius>
   <CornerRadius x:Key="MoxiRadiusPill">999</CornerRadius>
 </ResourceDictionary>

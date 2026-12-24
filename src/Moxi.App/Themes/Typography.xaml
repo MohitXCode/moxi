@@ -4,7 +4,7 @@
 
   <Style x:Key="MoxiClockCompactStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="12.5" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
     <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
@@ -12,12 +12,20 @@
 
   <Style x:Key="MoxiClockHeroStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
-    <Setter Property="FontSize" Value="36" />
+    <Setter Property="FontSize" Value="34" />
     <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="38" />
     <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
     <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
-    <Setter Property="LineHeight" Value="40" />
-    <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+  </Style>
+
+  <Style x:Key="MoxiTimerHeroStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="32" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="36" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+    <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
   </Style>
 
   <Style x:Key="MoxiDateTextStyle" TargetType="TextBlock">
@@ -27,10 +35,53 @@
     <Setter Property="Foreground" Value="{DynamicResource MoxiSecondaryTextBrush}" />
   </Style>
 
+  <Style x:Key="MoxiWidgetTitleStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+  </Style>
+
+  <Style x:Key="MoxiSectionHeadingStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+  </Style>
+
+  <Style x:Key="MoxiBodyPrimaryStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+  </Style>
+
+  <Style x:Key="MoxiBodySecondaryStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiSecondaryTextBrush}" />
+  </Style>
+
+  <Style x:Key="MoxiNumericCompactStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+    <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+  </Style>
+
   <Style x:Key="MoxiCaptionStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
     <Setter Property="FontSize" Value="11" />
     <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
+  </Style>
+
+  <Style x:Key="MoxiSettingsPageTitleStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="FontSize" Value="24" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
   </Style>
 </ResourceDictionary>

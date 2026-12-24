@@ -6,15 +6,15 @@ namespace Moxi.Core.Configuration;
 /// </summary>
 public sealed record AppearanceSettings
 {
-    public const string DefaultAccentHex = "#8B9CFF";
-    public const string DefaultBackgroundHex = "#050505";
+    public const string DefaultAccentHex = "#7A97FF";
+    public const string DefaultBackgroundHex = "#07080A";
     public const double DefaultBackgroundOpacity = 1.0;
     public const double MinBackgroundOpacity = 0.60;
     public const double MaxBackgroundOpacity = 1.00;
 
-    public const int DefaultCollapsedWidth = 176;
+    public const int DefaultCollapsedWidth = 164;
     public const int MinCollapsedWidth = 136;
-    public const int MaxCollapsedWidth = 260;
+    public const int MaxCollapsedWidth = 268;
 
     public const int DefaultCollapsedHeight = 34;
     public const int MinCollapsedHeight = 28;
@@ -24,7 +24,7 @@ public sealed record AppearanceSettings
     public const int MinCollapsedCornerRadius = 8;
     public const int MaxCollapsedCornerRadius = 24;
 
-    public const int DefaultExpandedCornerRadius = 26;
+    public const int DefaultExpandedCornerRadius = 24;
     public const int MinExpandedCornerRadius = 14;
     public const int MaxExpandedCornerRadius = 36;
 
@@ -32,12 +32,12 @@ public sealed record AppearanceSettings
 
     public static readonly IReadOnlyList<(string Name, string Hex)> CuratedAccents =
     [
-        ("Periwinkle", "#8B9CFF"),
-        ("Mint", "#66D9B3"),
+        ("Periwinkle", "#7A97FF"),
+        ("Electric Blue", "#4361EE"),
+        ("Mint", "#4ADE80"),
         ("Sky", "#6BB8FF"),
         ("Amber", "#EAB96A"),
-        ("Coral", "#F08080"),
-        ("Silver", "#D4D4D8"),
+        ("Coral", "#FB7185"),
     ];
 
     public string AccentColorHex { get; init; } = DefaultAccentHex;
