@@ -128,6 +128,8 @@ public interface IPlatformWindowService
 
     event EventHandler? SessionUnlocked;
 
+    event EventHandler? ReducedMotionChanged { add { } remove { } }
+
     IReadOnlyList<DisplayInfo> GetDisplays();
 
     bool ShouldReduceMotion();

@@ -296,7 +296,7 @@ public partial class MainWindow : Window
         _clockTimer.Stop();
         _mediaProgressTimer.Stop();
         _focusVisualTimer.Stop();
-        StopRenderingLoop();
+        SettleMotionImmediately();
         StopPlaybackBars();
 
         _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;

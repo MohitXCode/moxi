@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using Microsoft.Win32;
@@ -18,6 +19,7 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersStaticPropertyChanged;
     }
 
     public event EventHandler? DisplaySettingsChanged;
@@ -29,6 +31,8 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
     public event EventHandler? SessionLocked;
 
     public event EventHandler? SessionUnlocked;
+
+    public event EventHandler? ReducedMotionChanged;
 
     public IReadOnlyList<DisplayInfo> GetDisplays()
     {
@@ -194,7 +198,16 @@ public sealed class WindowsPlatformWindowService : IPlatformWindowService, IDisp
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersStaticPropertyChanged;
         _disposed = true;
+    }
+
+    private void OnSystemParametersStaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_disposed && string.Equals(e.PropertyName, nameof(SystemParameters.ClientAreaAnimation), StringComparison.Ordinal))
+        {
+            ReducedMotionChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)

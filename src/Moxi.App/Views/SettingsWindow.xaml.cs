@@ -19,6 +19,7 @@ public partial class SettingsWindow : Window
     private bool _allowClose;
     private bool _isFlushingOnClose;
     private bool _isClamping;
+    private bool _isClosed;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
@@ -53,6 +54,7 @@ public partial class SettingsWindow : Window
         if (_windowService is not null)
         {
             _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            _windowService.ReducedMotionChanged += OnReducedMotionChanged;
         }
 
         _viewModel.Appearance.PropertyChanged += OnMotionPreferenceChanged;
@@ -87,6 +89,17 @@ public partial class SettingsWindow : Window
         {
             ClampToWorkArea();
         }
+    }
+
+    private void OnReducedMotionChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClosed)
+            {
+                UpdateEffectiveMotionMode();
+            }
+        });
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -657,6 +670,7 @@ public partial class SettingsWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _isClosed = true;
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;
@@ -669,6 +683,7 @@ public partial class SettingsWindow : Window
         if (_windowService is not null)
         {
             _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _windowService.ReducedMotionChanged -= OnReducedMotionChanged;
         }
 
         _viewModel.Dispose();

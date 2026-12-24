@@ -112,6 +112,25 @@ public sealed partial class NotchViewModel : ObservableObject
             IsPinned = state == NotchState.Pinned;
         };
 
+        _windowService.ReducedMotionChanged += (_, _) =>
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            void Notify()
+            {
+                OnPropertyChanged(nameof(ReduceMotion));
+                OnPropertyChanged(nameof(EffectiveMotionMode));
+            }
+
+            if (dispatcher is null || dispatcher.CheckAccess())
+            {
+                Notify();
+            }
+            else
+            {
+                _ = dispatcher.BeginInvoke(Notify);
+            }
+        };
+
         UpdateClock(DateTime.Now);
     }
 

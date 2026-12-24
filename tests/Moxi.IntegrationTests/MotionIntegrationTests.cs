@@ -1,7 +1,9 @@
 using System.Windows;
 using Moxi.App.Services;
 using Moxi.App.ViewModels;
+using Moxi.App.ViewModels.Settings;
 using Moxi.App.Views;
+using Moxi.Core.Behavior;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
@@ -127,6 +129,70 @@ public sealed class MotionIntegrationTests
     }
 
     [Fact]
+    public void LiveReducedMotionChanged_UpdatesOpenMainWindowAndSettingsWindowAndSettlesActiveAnimations()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore());
+            var winSvc = new StubWindowService();
+            var themeSvc = new ThemeService();
+            var sm = new NotchStateMachine();
+            var mediaSvc = new StubMediaService();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new ClipboardHistory()),
+                new ShelfViewModel(new FileShelf(), new StubShellService()),
+                new NotesViewModel(new NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new TrayIconService();
+            using var hk = new GlobalHotkeyService();
+            using var pw = new DisplayPowerMonitor();
+
+            var mainWin = new MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            mainWin.Show();
+            var settingsWin = swSvc.Show(SettingsSectionId.General);
+            mainWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.Equal(MotionMode.Full, MotionBehavior.GetEffectiveMode(mainWin));
+            Assert.Equal(MotionMode.Full, MotionBehavior.GetEffectiveMode(settingsWin));
+
+            // Start active expansion + widget switch, then simulate Windows turning off animations
+            sm.RequestExpand();
+            vm.ActiveTab = NotchTab.Timer;
+            winSvc.SimulateReducedMotion(true);
+            mainWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.Equal(MotionMode.Off, MotionBehavior.GetEffectiveMode(mainWin));
+            Assert.Equal(MotionMode.Off, MotionBehavior.GetEffectiveMode(settingsWin));
+            Assert.Equal(0, mainWin.GetMotionStats().Outstanding);
+            Assert.Equal(NotchState.Expanded, sm.CurrentState);
+
+            // Restoring Windows animations restores Full mode on both open windows
+            winSvc.SimulateReducedMotion(false);
+            mainWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(MotionMode.Full, MotionBehavior.GetEffectiveMode(mainWin));
+            Assert.Equal(MotionMode.Full, MotionBehavior.GetEffectiveMode(settingsWin));
+
+            // Explicit Off mode stays Off even when OS restores animations
+            settingsSvc.UpdateAsync(s => s with { Appearance = s.Appearance with { MotionMode = "Off" } }).GetAwaiter().GetResult();
+            winSvc.SimulateReducedMotion(false);
+            mainWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(MotionMode.Off, MotionBehavior.GetEffectiveMode(mainWin));
+
+            // Closing SettingsWindow unsubscribes cleanly without throwing on later OS events
+            settingsWin.ForceCloseWithoutPrompt();
+            winSvc.SimulateReducedMotion(true);
+            mainWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            mainWin.Close();
+        });
+    }
+
+    [Fact]
     public void MainWindow_CenteredClipAndSingleLayerHitTesting_DuringIntermediateFrame()
     {
         AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
@@ -237,22 +303,74 @@ public sealed class MotionIntegrationTests
         });
     }
 
+    [Fact]
+    public void HiddenStartup_DoesNotFlash_RestoresAndShutsDownCleanly()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore(new MoxiSettings
+            {
+                Behavior = new BehaviorSettings { StartHiddenInTray = true },
+            }));
+            var winSvc = new StubWindowService();
+            var themeSvc = new ThemeService();
+            var sm = new NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(new StubMediaService()),
+                new ClipboardViewModel(new StubClipboardService(), new ClipboardHistory()),
+                new ShelfViewModel(new FileShelf(), new StubShellService()),
+                new NotesViewModel(new NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new TrayIconService();
+            using var hk = new GlobalHotkeyService();
+            using var pw = new DisplayPowerMonitor();
+
+            var mainWin = new MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            _ = new System.Windows.Interop.WindowInteropHelper(mainWin).EnsureHandle();
+            mainWin.EnsureInitializedAsync().GetAwaiter().GetResult();
+
+            // Hidden startup must keep window hidden with zero active animation
+            Assert.False(mainWin.IsVisible);
+            Assert.Equal(0, mainWin.GetMotionStats().Outstanding);
+
+            // Simulate tray restore -> visible, expandable, then graceful shutdown settles cleanly
+            mainWin.Show();
+            Assert.True(mainWin.IsVisible);
+            sm.RequestExpand();
+            vm.ActiveTab = NotchTab.Calendar;
+            mainWin.Close();
+            Assert.Equal(0, mainWin.GetMotionStats().Outstanding);
+        });
+    }
+
     private sealed class InMemorySettingsStore : ISettingsStore
     {
-        private MoxiSettings _s = new();
+        private MoxiSettings _s;
+        public InMemorySettingsStore(MoxiSettings? initial = null) => _s = initial ?? new();
         public Task<MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_s);
         public Task SaveAsync(MoxiSettings s, CancellationToken ct = default) { _s = s; return Task.CompletedTask; }
     }
 
     private sealed class StubWindowService : IPlatformWindowService
     {
+        private bool _reduceMotion;
         public event EventHandler? DisplaySettingsChanged { add { } remove { } }
         public event EventHandler? SystemSuspended { add { } remove { } }
         public event EventHandler? SystemResumed { add { } remove { } }
         public event EventHandler? SessionLocked { add { } remove { } }
         public event EventHandler? SessionUnlocked { add { } remove { } }
+        public event EventHandler? ReducedMotionChanged;
         public IReadOnlyList<DisplayInfo> GetDisplays() => [new(@"\\.\DISPLAY1", true, 1920, 1080, 1, 1, 0, 0, 0, 0, 1920, 1032)];
-        public bool ShouldReduceMotion() => false;
+        public bool ShouldReduceMotion() => _reduceMotion;
+        public void SimulateReducedMotion(bool reduce)
+        {
+            _reduceMotion = reduce;
+            ReducedMotionChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private sealed class StubMediaService : IMediaSessionService
