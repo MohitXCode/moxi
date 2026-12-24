@@ -82,7 +82,8 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Phase 12A / 12A.1 — Visual direction audit & approval (**Hybrid D — Moxi Craft**, Variation 3 Signature geometry `16`/`24` DIP)
 - [x] Phase 12B.1 / 12B.2 / 12B.3 — Original brand identity (**E6 Signature Minimal** + **W1 Geometric Compact**), `assets/brand/` SVG masters, 10-frame `moxi.ico`, adaptive exception-safe `TrayIconService`, `SettingsWindow`/About integration, `README.md` & [docs/brand.md](docs/brand.md)
 - [x] Phase 12C — Production design system tokens (`Colors`, `Typography`, `Spacing`, `Dimensions`, `Controls`, `Settings`, `ThemeService` split-brush caching), `NotchGeometrySpec` Signature geometry (`164×34` collapsed, `24` DIP expanded radius, `16` DIP shoulders, value-type metrics), shared control fixes, and `450` automated tests
-- [ ] Phase 12D–12H — Motion system, widget/Settings refinement, onboarding, and visual QA
+- [x] Phase 12D — Coordinated interruptible motion system (`IMonotonicClock`, `MotionTokens`, `NotchTransitionCoordinator`), synchronized surface + content opacity + dynamic animation clipping, widget switching, artwork crossfade, shared control & Settings toggle microinteractions, sequential WPF frame-sheet verification, Release performance profiling (`4.065%` 1-core normal expand/collapse CPU, `-25.5%` vs Phase 12C), and `472` automated tests
+- [ ] Phase 12E–12H — Widget/Settings refinement, onboarding, and visual QA
 
 ## 7. Public Beta
 
