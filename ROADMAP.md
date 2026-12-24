@@ -77,7 +77,13 @@ This roadmap tracks Moxi's planned evolution from initial foundation to stable r
 - [x] Pre-beta regression & QA (Phase 11E on `test/pre-beta-regression`: `AboutSettingsViewModel` entry-assembly version fix (`0.1.0-dev` even in harnesses); `SettingsWindow` `520×360` wrapped Startup labels & scrollable sidebar; `PreBetaRegressionTests` cross-feature, shutdown coordination, and v1->v4 schema upgrade coverage; 3x consecutive Release test passes (`407/407` each); packaged `win-x64` ZIP SHA-256 + Unicode/space-path launch + duplicate-instance prevention; `E25` Release check; and continuous 30-minute mixed-workload endurance (`1,800/1,800` ops, `5.545%` 1-core CPU, `10.23 MB` live heap post-recovery, `0.405 MB` flat LOH, `912 -> 900` handles))
 - [ ] Pre-beta manual & hardware readiness checklist: physical Windows 10 (`19041+`) verification, physical mixed-DPI multi-monitor & portrait hardware, physical display power-off & S3/Modern Standby sleep/wake, live Explorer restart, live packaged Tray-menu graceful exit, real Spotify/Chrome/Edge/VLC media clients, physical Windows Narrator & OS High Contrast toggle, and external-app drag-and-drop
 
-## 6. Public Beta
+## 6. Product Design & Brand Identity (Phase 12)
+
+- [x] Phase 12A / 12A.1 — Visual direction audit & approval (**Hybrid D — Moxi Craft**, Variation 3 Signature geometry `16`/`24` DIP)
+- [x] Phase 12B.1 / 12B.2 — Original brand identity (**E6 Signature Minimal** + **W1 Geometric Compact**), `assets/brand/` SVG masters, 10-frame `moxi.ico`, adaptive `TrayIconService`, `SettingsWindow`/About integration, `README.md` & [docs/brand.md](docs/brand.md)
+- [ ] Phase 12C–12H — Design tokens, motion system, widget/Settings refinement, onboarding, and visual QA
+
+## 7. Public Beta
 
 - [ ] Code signing evaluation and pipeline integration
 - [ ] Optional, user-controlled update checks

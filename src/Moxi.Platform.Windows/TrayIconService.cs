@@ -1,7 +1,56 @@
-using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace Moxi.Platform.Windows;
+
+internal enum TrayIconTheme
+{
+    DarkTaskbar,
+    LightTaskbar,
+    HighContrastDark,
+    HighContrastLight,
+}
+
+/// <summary>
+/// Single-owner wrapper for a managed <see cref="Icon"/> and its underlying Win32 <c>HICON</c>.
+/// Guarantees at-most-once disposal and destruction.
+/// </summary>
+internal sealed class OwnedTrayIcon : IDisposable
+{
+    private IntPtr _handle;
+    private int _disposed;
+
+    public OwnedTrayIcon(Icon icon, IntPtr handle)
+    {
+        Icon = icon ?? throw new ArgumentNullException(nameof(icon));
+        _handle = handle;
+    }
+
+    public Icon Icon { get; }
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Icon.Dispose();
+        }
+        finally
+        {
+            var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+            if (h != IntPtr.Zero)
+            {
+                NativeMethods.DestroyIcon(h);
+            }
+        }
+    }
+}
 
 internal interface ITrayIconBackend : IDisposable
 {
@@ -10,6 +59,7 @@ internal interface ITrayIconBackend : IDisposable
     string VisibilityMenuText { get; set; }
     string PinMenuText { get; set; }
     string HoverMenuText { get; set; }
+    void UpdateIcon(OwnedTrayIcon ownedIcon);
     void InvokeVisibilityClick();
     void InvokePinClick();
     void InvokeHoverClick();
@@ -17,22 +67,32 @@ internal interface ITrayIconBackend : IDisposable
 }
 
 /// <summary>
-/// Manages the monochrome Moxi system tray icon and context menu.
+/// Manages the adaptive monochrome Moxi system tray icon and context menu.
 /// </summary>
 public sealed class TrayIconService : IDisposable
 {
     private readonly Func<TrayIconService, ITrayIconBackend>? _backendFactory;
+    private readonly Func<TrayIconTheme, int, OwnedTrayIcon>? _iconFactory;
+    private readonly SynchronizationContext? _uiContext;
     private ITrayIconBackend? _backend;
+    private TrayIconTheme? _activeTheme;
+    private int? _activeSize;
+    private bool _subscribedToUserPrefs;
     private bool _disposed;
 
     public TrayIconService()
-        : this(null)
+        : this(null, null, null)
     {
     }
 
-    internal TrayIconService(Func<TrayIconService, ITrayIconBackend>? backendFactory)
+    internal TrayIconService(
+        Func<TrayIconService, ITrayIconBackend>? backendFactory,
+        Func<TrayIconTheme, int, OwnedTrayIcon>? iconFactory = null,
+        SynchronizationContext? uiContext = null)
     {
         _backendFactory = backendFactory;
+        _iconFactory = iconFactory;
+        _uiContext = uiContext ?? SynchronizationContext.Current;
     }
 
     public event EventHandler? ToggleVisibilityRequested;
@@ -66,14 +126,80 @@ public sealed class TrayIconService : IDisposable
                 ? _backendFactory(this)
                 : new WinFormsTrayIconBackend(this);
 
+            _activeTheme = DetectTaskbarTheme();
+            _activeSize = SelectTrayIconSize(SystemInformation.SmallIconSize.Width);
             _backend.Visible = true;
             UpdateState(isVisible, isPinned, hoverToExpand);
+            if (!_subscribedToUserPrefs)
+            {
+                SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+                _subscribedToUserPrefs = true;
+            }
             return _backend.Visible;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
         {
             Dispose();
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Refreshes the tray icon when Windows taskbar theme, High Contrast, or system tray icon DPI changes.
+    /// Avoids unnecessary icon recreation when the effective theme and size are unchanged unless <paramref name="force"/> is true.
+    /// </summary>
+    public bool RefreshAdaptiveIcon(bool force = false) =>
+        RefreshAdaptiveIcon(themeOverride: null, sizeOverride: null, force: force);
+
+    internal bool RefreshAdaptiveIcon(TrayIconTheme? themeOverride, int? sizeOverride, bool force)
+    {
+        if (_disposed || _backend is null)
+        {
+            return false;
+        }
+
+        var targetTheme = themeOverride ?? DetectTaskbarTheme();
+        var targetSize = SelectTrayIconSize(sizeOverride ?? SystemInformation.SmallIconSize.Width);
+
+        if (!force && _activeTheme == targetTheme && _activeSize == targetSize)
+        {
+            return true;
+        }
+
+        OwnedTrayIcon? candidate = null;
+        try
+        {
+            candidate = _iconFactory is not null
+                ? _iconFactory(targetTheme, targetSize)
+                : CreateAdaptiveTrayIcon(targetTheme, targetSize);
+
+            _backend.UpdateIcon(candidate);
+            candidate = null; // Ownership transferred to backend upon successful update.
+            _activeTheme = targetTheme;
+            _activeSize = targetSize;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
+        {
+            candidate?.Dispose();
+            return false;
+        }
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (_disposed || e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color))
+        {
+            return;
+        }
+
+        if (_uiContext is not null)
+        {
+            _uiContext.Post(_ => RefreshAdaptiveIcon(force: false), null);
+        }
+        else
+        {
+            RefreshAdaptiveIcon(force: false);
         }
     }
 
@@ -98,6 +224,7 @@ public sealed class TrayIconService : IDisposable
             _backend.Visible = false;
             _backend.Visible = true;
             UpdateState(isVisible, isPinned, hoverToExpand);
+            RefreshAdaptiveIcon(force: false);
             return _backend.Visible;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ExternalException)
@@ -108,7 +235,7 @@ public sealed class TrayIconService : IDisposable
 
     public void UpdateState(bool isVisible, bool isPinned, bool hoverToExpand)
     {
-        if (_backend is null)
+        if (_disposed || _backend is null)
         {
             return;
         }
@@ -145,9 +272,15 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
+        _disposed = true;
+        if (_subscribedToUserPrefs)
+        {
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            _subscribedToUserPrefs = false;
+        }
+
         _backend?.Dispose();
         _backend = null;
-        _disposed = true;
     }
 
     internal void RaiseToggleVisibility() => ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
@@ -161,8 +294,7 @@ public sealed class TrayIconService : IDisposable
     {
         private readonly TrayIconService _owner;
         private readonly NotifyIcon _notifyIcon;
-        private readonly Icon _trayIcon;
-        private readonly IntPtr _iconHandle;
+        private OwnedTrayIcon _ownedIcon;
         private readonly ContextMenuStrip _menu;
         private readonly ToolStripMenuItem _toggleVisibilityItem;
         private readonly ToolStripMenuItem _togglePinItem;
@@ -171,52 +303,61 @@ public sealed class TrayIconService : IDisposable
         public WinFormsTrayIconBackend(TrayIconService owner)
         {
             _owner = owner;
-            _trayIcon = CreateMonochromeNotchIcon(out _iconHandle);
+            _ownedIcon = CreateAdaptiveTrayIcon();
             _menu = new ContextMenuStrip();
-            _toggleVisibilityItem = new ToolStripMenuItem();
-            _toggleVisibilityItem.Click += (_, _) => _owner.RaiseToggleVisibility();
-
-            _togglePinItem = new ToolStripMenuItem();
-            _togglePinItem.Click += (_, _) => _owner.RaiseTogglePin();
-
-            _toggleHoverItem = new ToolStripMenuItem();
-            _toggleHoverItem.Click += (_, _) => _owner.RaiseToggleHover();
-
-            var settingsItem = new ToolStripMenuItem("Settings…");
-            settingsItem.Click += (_, _) => _owner.RaiseSettings();
-
-            var aboutItem = new ToolStripMenuItem("About Moxi");
-            aboutItem.Click += (_, _) => _owner.RaiseAbout();
-
-            var exitItem = new ToolStripMenuItem("Exit Moxi");
-            exitItem.Click += (_, _) => _owner.RaiseExit();
-
-            _menu.Items.AddRange(
-            [
-                _toggleVisibilityItem,
-                _togglePinItem,
-                _toggleHoverItem,
-                new ToolStripSeparator(),
-                settingsItem,
-                aboutItem,
-                exitItem,
-            ]);
-
-            _notifyIcon = new NotifyIcon
+            try
             {
-                Text = "Moxi",
-                Icon = _trayIcon,
-                ContextMenuStrip = _menu,
-                Visible = false,
-            };
-            _notifyIcon.MouseClick += (_, e) =>
-            {
-                if (e.Button == MouseButtons.Left)
+                _toggleVisibilityItem = new ToolStripMenuItem();
+                _toggleVisibilityItem.Click += (_, _) => _owner.RaiseToggleVisibility();
+
+                _togglePinItem = new ToolStripMenuItem();
+                _togglePinItem.Click += (_, _) => _owner.RaiseTogglePin();
+
+                _toggleHoverItem = new ToolStripMenuItem();
+                _toggleHoverItem.Click += (_, _) => _owner.RaiseToggleHover();
+
+                var settingsItem = new ToolStripMenuItem("Settings…");
+                settingsItem.Click += (_, _) => _owner.RaiseSettings();
+
+                var aboutItem = new ToolStripMenuItem("About Moxi");
+                aboutItem.Click += (_, _) => _owner.RaiseAbout();
+
+                var exitItem = new ToolStripMenuItem("Exit Moxi");
+                exitItem.Click += (_, _) => _owner.RaiseExit();
+
+                _menu.Items.AddRange(
+                [
+                    _toggleVisibilityItem,
+                    _togglePinItem,
+                    _toggleHoverItem,
+                    new ToolStripSeparator(),
+                    settingsItem,
+                    aboutItem,
+                    exitItem,
+                ]);
+
+                _notifyIcon = new NotifyIcon
                 {
-                    _owner.RaiseToggleVisibility();
-                }
-            };
-            CreateCount = 1;
+                    Text = "Moxi",
+                    Icon = _ownedIcon.Icon,
+                    ContextMenuStrip = _menu,
+                    Visible = false,
+                };
+                _notifyIcon.MouseClick += (_, e) =>
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        _owner.RaiseToggleVisibility();
+                    }
+                };
+                CreateCount = 1;
+            }
+            catch
+            {
+                _menu.Dispose();
+                _ownedIcon.Dispose();
+                throw;
+            }
         }
 
         public int CreateCount { get; }
@@ -245,6 +386,18 @@ public sealed class TrayIconService : IDisposable
             set => _toggleHoverItem.Text = value;
         }
 
+        public void UpdateIcon(OwnedTrayIcon ownedIcon)
+        {
+            ArgumentNullException.ThrowIfNull(ownedIcon);
+
+            // Assign to NotifyIcon.Icon first; if this throws, previous _ownedIcon remains intact
+            // and the caller disposes ownedIcon.
+            _notifyIcon.Icon = ownedIcon.Icon;
+            var previous = _ownedIcon;
+            _ownedIcon = ownedIcon;
+            previous.Dispose();
+        }
+
         public void InvokeVisibilityClick() => _owner.RaiseToggleVisibility();
         public void InvokePinClick() => _owner.RaiseTogglePin();
         public void InvokeHoverClick() => _owner.RaiseToggleHover();
@@ -257,37 +410,79 @@ public sealed class TrayIconService : IDisposable
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _menu.Dispose();
-            _trayIcon.Dispose();
-            if (_iconHandle != IntPtr.Zero)
-            {
-                NativeMethods.DestroyIcon(_iconHandle);
-            }
+            _ownedIcon.Dispose();
         }
     }
 
-    private static Icon CreateMonochromeNotchIcon(out IntPtr handle)
+    internal static TrayIconTheme DetectTaskbarTheme(bool? highContrastOverride = null, int? systemUsesLightThemeOverride = null, bool? lightWindowBgOverride = null)
     {
-        using var bitmap = new Bitmap(32, 32);
-        using (var graphics = Graphics.FromImage(bitmap))
+        var isHc = highContrastOverride ?? System.Windows.SystemParameters.HighContrast;
+        if (isHc)
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.Clear(Color.Transparent);
-
-            using var bgBrush = new SolidBrush(Color.FromArgb(245, 245, 247));
-            using var path = new GraphicsPath();
-            path.AddArc(3, 6, 12, 12, 180, 90);
-            path.AddArc(17, 6, 12, 12, 270, 90);
-            path.AddArc(17, 14, 12, 12, 0, 90);
-            path.AddArc(3, 14, 12, 12, 90, 90);
-            path.CloseFigure();
-            graphics.FillPath(bgBrush, path);
-
-            using var notchBrush = new SolidBrush(Color.FromArgb(16, 16, 18));
-            graphics.FillRectangle(notchBrush, 10, 6, 12, 8);
-            graphics.FillEllipse(notchBrush, 10, 10, 12, 8);
+            var isLightHc = lightWindowBgOverride ?? (System.Windows.SystemColors.WindowColor.R * 0.299 +
+                                                    System.Windows.SystemColors.WindowColor.G * 0.587 +
+                                                    System.Windows.SystemColors.WindowColor.B * 0.114 > 128);
+            return isLightHc ? TrayIconTheme.HighContrastLight : TrayIconTheme.HighContrastDark;
         }
 
-        handle = bitmap.GetHicon();
-        return Icon.FromHandle(handle);
+        int? regVal = systemUsesLightThemeOverride;
+        if (!regVal.HasValue)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                if (key?.GetValue("SystemUsesLightTheme") is int v)
+                {
+                    regVal = v;
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
+            {
+                regVal = null;
+            }
+        }
+
+        return regVal == 1 ? TrayIconTheme.LightTaskbar : TrayIconTheme.DarkTaskbar;
+    }
+
+    internal static int SelectTrayIconSize(int smallIconWidth) => smallIconWidth switch
+    {
+        <= 16 => 16,
+        <= 20 => 20,
+        <= 24 => 24,
+        _ => 32,
+    };
+
+    internal static string SelectTrayResourceName(TrayIconTheme theme, int smallIconWidth)
+    {
+        var size = SelectTrayIconSize(smallIconWidth);
+        var prefix = theme switch
+        {
+            TrayIconTheme.LightTaskbar or TrayIconTheme.HighContrastLight => "tray-light",
+            _ => "tray-dark",
+        };
+        return $"Moxi.Platform.Windows.TrayIcons.{prefix}-{size}.png";
+    }
+
+    internal static OwnedTrayIcon CreateAdaptiveTrayIcon(TrayIconTheme? themeOverride = null, int? sizeOverride = null)
+    {
+        var theme = themeOverride ?? DetectTaskbarTheme();
+        var size = sizeOverride ?? SystemInformation.SmallIconSize.Width;
+        var resName = SelectTrayResourceName(theme, size);
+
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName)
+            ?? throw new InvalidOperationException($"Missing embedded tray icon resource '{resName}'.");
+        using var bitmap = new Bitmap(stream);
+        var handle = bitmap.GetHicon();
+        try
+        {
+            var icon = Icon.FromHandle(handle);
+            return new OwnedTrayIcon(icon, handle);
+        }
+        catch
+        {
+            NativeMethods.DestroyIcon(handle);
+            throw;
+        }
     }
 }

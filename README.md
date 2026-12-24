@@ -1,6 +1,9 @@
 <div align="center">
-  <img src="assets/branding/moxi-mark.svg" alt="Moxi brand mark" width="72" height="72" />
-  <h1>Moxi</h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/lockups/moxi-lockup-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/lockups/moxi-lockup-horizontal-light.svg" />
+    <img src="assets/brand/symbol/moxi-symbol-app.svg" alt="Moxi — Your desktop, simplified." width="210" />
+  </picture>
   <p><strong>Your desktop, simplified.</strong></p>
   <p>
     Moxi is a lightweight, open-source dynamic notch for Windows that brings media controls and everyday productivity tools to the top of your screen.

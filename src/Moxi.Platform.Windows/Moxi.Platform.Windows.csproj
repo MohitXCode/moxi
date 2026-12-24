@@ -12,6 +12,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\brand\icons\tray-*.png" Link="TrayIcons\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Moxi.IntegrationTests" />
   </ItemGroup>
 </Project>

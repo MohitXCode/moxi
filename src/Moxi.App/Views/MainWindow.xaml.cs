@@ -1630,6 +1630,7 @@ public partial class MainWindow : Window
         {
             RepositionOnSelectedMonitor();
         }
+        _trayIconService.RefreshAdaptiveIcon();
     }
 
     private IntPtr OnMainWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -1736,7 +1737,11 @@ public partial class MainWindow : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(RepositionOnSelectedMonitor);
+        Dispatcher.Invoke(() =>
+        {
+            RepositionOnSelectedMonitor();
+            _trayIconService.RefreshAdaptiveIcon();
+        });
     }
 
     private void HandleGlobalHotkey()
