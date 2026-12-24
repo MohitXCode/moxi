@@ -11,6 +11,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Moxi.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="..\..\assets\brand\icons\moxi.ico" Link="assets\brand\icons\moxi.ico" />
   </ItemGroup>
 

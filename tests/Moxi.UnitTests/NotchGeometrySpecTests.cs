@@ -73,6 +73,10 @@ public sealed class NotchGeometrySpecTests
     [InlineData(164, true, true, 268)]
     [InlineData(250, true, false, 250)]
     [InlineData(164, true, true, 220, 220)]
+    [InlineData(136, false, false, 136)]
+    [InlineData(260, false, false, 260)]
+    [InlineData(164, false, false, 100, 100)]
+    [InlineData(164, true, false, 244, double.NaN)]
     public void ComputeAdaptiveCollapsedWidth_RespectsBoundsAndActivity(
         int idleWidth,
         bool hasMedia,
@@ -82,6 +86,15 @@ public sealed class NotchGeometrySpecTests
     {
         var actual = NotchGeometrySpec.ComputeAdaptiveCollapsedWidth(idleWidth, hasMedia, hasTimer, maxAllowed);
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void NotchGeometrySpec_MatchesAppearanceSettingsDefaults()
+    {
+        Assert.Equal(AppearanceSettings.DefaultCollapsedWidth, NotchGeometrySpec.DefaultCollapsedWidth);
+        Assert.Equal(AppearanceSettings.DefaultCollapsedHeight, NotchGeometrySpec.DefaultCollapsedHeight);
+        Assert.Equal(AppearanceSettings.DefaultCollapsedCornerRadius, NotchGeometrySpec.DefaultCollapsedRadius);
+        Assert.Equal(AppearanceSettings.DefaultExpandedCornerRadius, NotchGeometrySpec.DefaultExpandedRadius);
     }
 
     [Fact]

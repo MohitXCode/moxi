@@ -451,7 +451,7 @@ public sealed class AccessibilityTests
         return dict;
     }
 
-    private static System.Windows.Threading.Dispatcher EnsureSharedStaDispatcher()
+    internal static System.Windows.Threading.Dispatcher EnsureSharedStaDispatcher()
     {
         lock (AppInitGate)
         {

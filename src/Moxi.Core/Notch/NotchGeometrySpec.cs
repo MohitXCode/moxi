@@ -1,3 +1,5 @@
+using Moxi.Core.Configuration;
+
 namespace Moxi.Core.Notch;
 
 /// <summary>
@@ -6,9 +8,9 @@ namespace Moxi.Core.Notch;
 public readonly record struct NotchPoint(double X, double Y);
 
 /// <summary>
-/// Immutable specification of a symmetrical top-attached notch silhouette.
+/// Value-type specification of a symmetrical top-attached notch silhouette (zero heap allocation).
 /// </summary>
-public sealed record NotchGeometryMetrics(
+public readonly record struct NotchGeometryMetrics(
     double BodyWidth,
     double Height,
     double CornerRadius,
@@ -23,19 +25,20 @@ public sealed record NotchGeometryMetrics(
 
 /// <summary>
 /// Single source of truth for Signature notch geometry, adaptive collapsed bounds, and curve tangents.
+/// References <see cref="AppearanceSettings"/> defaults directly so runtime and Core share one definition.
 /// </summary>
 public static class NotchGeometrySpec
 {
     public const double DefaultShoulderWidth = 16.0;
-    public const double DefaultCollapsedWidth = 164.0;
-    public const double DefaultCollapsedHeight = 34.0;
-    public const double DefaultCollapsedRadius = 16.0;
+    public const double DefaultCollapsedWidth = AppearanceSettings.DefaultCollapsedWidth;
+    public const double DefaultCollapsedHeight = AppearanceSettings.DefaultCollapsedHeight;
+    public const double DefaultCollapsedRadius = AppearanceSettings.DefaultCollapsedCornerRadius;
     public const double DefaultExpandedWidth = 380.0;
     public const double DefaultExpandedHeight = 224.0;
     public const double DefaultExpandedClipboardHeight = 304.0;
-    public const double DefaultExpandedRadius = 24.0;
+    public const double DefaultExpandedRadius = AppearanceSettings.DefaultExpandedCornerRadius;
 
-    public const double AdaptiveCollapsedMinWidth = 164.0;
+    public const double AdaptiveCollapsedMinWidth = AppearanceSettings.DefaultCollapsedWidth;
     public const double AdaptiveMediaMaxWidth = 244.0;
     public const double AdaptiveCombinedMaxWidth = 268.0;
 
@@ -81,6 +84,10 @@ public static class NotchGeometrySpec
 
     /// <summary>
     /// Computes deterministic bounded collapsed width for idle, media, timer, and combined states.
+    /// <see cref="AppearanceSettings.MinCollapsedWidth"/> (136 DIP) governs user-configured minimums,
+    /// while <see cref="AdaptiveCollapsedMinWidth"/> (164 DIP) is the Signature idle target.
+    /// When <paramref name="maxAllowedWidth"/> is narrower than the preferred width, the result is
+    /// safely clamped to fit the available display space.
     /// </summary>
     public static double ComputeAdaptiveCollapsedWidth(
         int preferredIdleWidth,
@@ -88,7 +95,10 @@ public static class NotchGeometrySpec
         bool hasTimer,
         double maxAllowedWidth = AdaptiveCombinedMaxWidth)
     {
-        var idle = Math.Clamp(preferredIdleWidth, 136.0, AdaptiveCombinedMaxWidth);
+        var safeMax = double.IsNaN(maxAllowedWidth) || double.IsInfinity(maxAllowedWidth)
+            ? AdaptiveCombinedMaxWidth
+            : Math.Max(40.0, maxAllowedWidth);
+        var idle = Math.Clamp(preferredIdleWidth, AppearanceSettings.MinCollapsedWidth, AdaptiveCombinedMaxWidth);
         var target = (hasMedia, hasTimer) switch
         {
             (true, true) => Math.Max(idle, AdaptiveCombinedMaxWidth),
@@ -97,6 +107,6 @@ public static class NotchGeometrySpec
             _ => idle,
         };
 
-        return Math.Min(target, Math.Max(136.0, maxAllowedWidth));
+        return Math.Min(target, safeMax);
     }
 }

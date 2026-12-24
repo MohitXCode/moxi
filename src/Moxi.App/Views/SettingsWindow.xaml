@@ -231,7 +231,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="General" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="General" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Control notch interaction timing, accessibility, and local calendar preferences." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
 
           <!-- Recovery / read-only banner -->
@@ -398,7 +398,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="Appearance" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Appearance" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Personalize theme, accent color, notch surface, geometry, and animation intensity." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap" />
 
           <!-- Recovery / read-only banner -->
@@ -692,7 +692,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="Widgets" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Widgets" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Customize which tools appear in your notch and how navigation behaves." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap" />
 
           <!-- Recovery / read-only banner -->
@@ -1015,7 +1015,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="Behavior" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Behavior" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Control startup registration, display selection, notch positioning, and fullscreen behavior." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
 
           <!-- Recovery / error banners -->
@@ -1185,7 +1185,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="Keyboard shortcuts" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Keyboard shortcuts" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Customize global Windows shortcuts. Moxi only captures keys while you click Record." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" TextWrapping="Wrap" />
 
           <Border Margin="0,0,0,12" Padding="12,10" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsErrorBrush}" BorderThickness="1" Visibility="{Binding HasRecoveryBanner, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
@@ -1262,7 +1262,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="Privacy &amp; Data" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="Privacy &amp; Data" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Everything stays on your device. Manage local storage, clipboard privacy, exports, and diagnostics." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,20" />
 
           <!-- Status / Feedback Banner -->
@@ -1558,7 +1558,7 @@
             </Style>
           </StackPanel.Style>
 
-          <TextBlock Text="About" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+          <TextBlock Text="About" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" />
 
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="20">

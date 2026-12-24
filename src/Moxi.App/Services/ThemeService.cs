@@ -21,7 +21,9 @@ public sealed class ThemeService : IDisposable
 
     private readonly object _sync = new();
     private MoxiSettings _lastSettings = new();
-    private (bool IsDark, string BgHex, byte BgAlpha, string AccentHex, bool HighContrast)? _lastAppliedKey;
+    private (string BgHex, byte BgAlpha, string AccentHex)? _lastNotchKey;
+    private (bool IsDark, string AccentHex)? _lastSettingsKey;
+    private bool? _lastHighContrast;
     private bool _subscribed;
     private bool _disposed;
 
@@ -54,8 +56,11 @@ public sealed class ThemeService : IDisposable
         var bgAlpha = (byte)Math.Clamp(Math.Round(normalized.NotchBackgroundOpacity * 255.0), 0, 255);
         var isDark = ResolveIsDark(settings.Theme);
         var isHighContrast = forceHighContrast || SystemParameters.HighContrast;
-        var key = (isDark, normalized.NotchBackgroundHex, bgAlpha, normalized.AccentColorHex, isHighContrast);
+        var notchKey = (normalized.NotchBackgroundHex, bgAlpha, normalized.AccentColorHex);
+        var settingsKey = (isDark, normalized.AccentColorHex);
 
+        bool notchChanged;
+        bool settingsChanged;
         bool themeChanged;
         lock (_sync)
         {
@@ -65,13 +70,18 @@ public sealed class ThemeService : IDisposable
             }
 
             _lastSettings = settings;
-            if (_lastAppliedKey == key)
+            var hcChanged = _lastHighContrast != isHighContrast;
+            notchChanged = hcChanged || _lastNotchKey != notchKey;
+            settingsChanged = hcChanged || _lastSettingsKey != settingsKey;
+            if (!notchChanged && !settingsChanged)
             {
                 return;
             }
 
-            themeChanged = _lastAppliedKey is null || _lastAppliedKey.Value.IsDark != isDark || _lastAppliedKey.Value.HighContrast != isHighContrast;
-            _lastAppliedKey = key;
+            themeChanged = _lastSettingsKey is null || _lastSettingsKey.Value.IsDark != isDark || hcChanged;
+            _lastHighContrast = isHighContrast;
+            _lastNotchKey = notchKey;
+            _lastSettingsKey = settingsKey;
         }
 
         IsEffectiveDarkTheme = isDark;
@@ -87,7 +97,15 @@ public sealed class ThemeService : IDisposable
                     return;
                 }
 
-                ApplyBrushes(app.Resources, normalized, bgAlpha, isDark);
+                if (notchChanged)
+                {
+                    ApplyNotchBrushes(app.Resources, normalized, bgAlpha);
+                }
+
+                if (settingsChanged)
+                {
+                    ApplySettingsBrushes(app.Resources, normalized, isDark);
+                }
             }
 
             if (app.Dispatcher.CheckAccess())
@@ -193,7 +211,7 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "SettingsSuccessBrush", highlight);
     }
 
-    private static void ApplyBrushes(ResourceDictionary resources, AppearanceSettings appearance, byte bgAlpha, bool isDark)
+    internal static void ApplyNotchBrushes(ResourceDictionary resources, AppearanceSettings appearance, byte bgAlpha)
     {
         // Notch brushes are derived strictly from the notch background so Settings theme never breaks notch contrast.
         var notchBg = CreateColorFromHex(appearance.NotchBackgroundHex, Color.FromRgb(0x07, 0x08, 0x0A), bgAlpha);
@@ -219,7 +237,10 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiWarningBrush", Color.FromRgb(0xFB, 0xBF, 0x24));
         SetFrozenBrush(resources, "MoxiErrorBrush", Color.FromRgb(0xFB, 0x71, 0x85));
         SetFrozenBrush(resources, "MoxiInfoBrush", accent);
+    }
 
+    internal static void ApplySettingsBrushes(ResourceDictionary resources, AppearanceSettings appearance, bool isDark)
+    {
         // Settings window uses its own independent accent/surface/text tokens.
         var settingsAccentRaw = CreateColorFromHex(appearance.AccentColorHex, Color.FromRgb(0x7A, 0x97, 0xFF));
         var settingsBg = isDark ? (R: (byte)0x16, G: (byte)0x18, B: (byte)0x20) : (R: (byte)0xFF, G: (byte)0xFF, B: (byte)0xFF);
@@ -274,6 +295,11 @@ public sealed class ThemeService : IDisposable
 
     private static void SetFrozenBrush(ResourceDictionary resources, string key, Color color)
     {
+        if (resources[key] is SolidColorBrush existing && existing.IsFrozen && existing.Color == color)
+        {
+            return;
+        }
+
         var brush = new SolidColorBrush(color);
         brush.Freeze();
         resources[key] = brush;
