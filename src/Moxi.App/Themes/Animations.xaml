@@ -1,10 +1,15 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Duration x:Key="MoxiExpandDuration">0:0:0.28</Duration>
-  <Duration x:Key="MoxiCollapseDuration">0:0:0.22</Duration>
-  <Duration x:Key="MoxiContentFadeInDuration">0:0:0.15</Duration>
-  <Duration x:Key="MoxiContentFadeOutDuration">0:0:0.10</Duration>
+  <Duration x:Key="MoxiExpandDuration">0:0:0.24</Duration>
+  <Duration x:Key="MoxiCollapseDuration">0:0:0.19</Duration>
+  <Duration x:Key="MoxiContentFadeInDuration">0:0:0.14</Duration>
+  <Duration x:Key="MoxiContentFadeOutDuration">0:0:0.09</Duration>
+  <Duration x:Key="MoxiWidgetSwitchDuration">0:0:0.15</Duration>
+  <Duration x:Key="MoxiNavSelectionDuration">0:0:0.12</Duration>
   <Duration x:Key="MoxiButtonFeedbackDuration">0:0:0.10</Duration>
+  <Duration x:Key="MoxiButtonPressDuration">0:0:0.065</Duration>
+  <Duration x:Key="MoxiButtonReleaseDuration">0:0:0.11</Duration>
+  <Duration x:Key="MoxiArtworkTransitionDuration">0:0:0.18</Duration>
 
   <CubicEase x:Key="MoxiEaseOut" EasingMode="EaseOut" />
   <CubicEase x:Key="MoxiEaseInOut" EasingMode="EaseInOut" />

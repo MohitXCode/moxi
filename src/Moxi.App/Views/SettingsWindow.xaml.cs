@@ -4,6 +4,7 @@ using System.Windows.Input;
 using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
 using Moxi.Core.Behavior;
+using Moxi.Core.Motion;
 using Moxi.Core.Platform;
 using Moxi.Platform.Windows;
 
@@ -18,6 +19,7 @@ public partial class SettingsWindow : Window
     private bool _allowClose;
     private bool _isFlushingOnClose;
     private bool _isClamping;
+    private bool _isClosed;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
@@ -52,7 +54,30 @@ public partial class SettingsWindow : Window
         if (_windowService is not null)
         {
             _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            _windowService.ReducedMotionChanged += OnReducedMotionChanged;
         }
+
+        _viewModel.Appearance.PropertyChanged += OnMotionPreferenceChanged;
+        _viewModel.General.PropertyChanged += OnMotionPreferenceChanged;
+        UpdateEffectiveMotionMode();
+    }
+
+    private void OnMotionPreferenceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppearanceSettingsViewModel.MotionMode)
+            or nameof(GeneralSettingsViewModel.RespectReducedMotion))
+        {
+            UpdateEffectiveMotionMode();
+        }
+    }
+
+    private void UpdateEffectiveMotionMode()
+    {
+        var mode = MotionTokens.ResolveMode(
+            _viewModel.Appearance.MotionMode,
+            _viewModel.General.RespectReducedMotion,
+            _windowService?.ShouldReduceMotion() ?? false);
+        MotionBehavior.SetEffectiveMode(this, mode);
     }
 
     public SettingsViewModel ViewModel => _viewModel;
@@ -66,10 +91,22 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnReducedMotionChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClosed)
+            {
+                UpdateEffectiveMotionMode();
+            }
+        });
+    }
+
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
         Dispatcher.BeginInvoke(() =>
         {
+            UpdateEffectiveMotionMode();
             if (!_isClamping && IsLoaded)
             {
                 ClampToWorkArea();
@@ -633,6 +670,9 @@ public partial class SettingsWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _isClosed = true;
+        _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
+        _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;
         SourceInitialized -= OnWindowSourceInitialized;
         if (_themeService is not null)
@@ -643,6 +683,7 @@ public partial class SettingsWindow : Window
         if (_windowService is not null)
         {
             _windowService.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _windowService.ReducedMotionChanged -= OnReducedMotionChanged;
         }
 
         _viewModel.Dispose();

@@ -20,18 +20,34 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Bd"
-                    Background="{TemplateBinding Background}"
-                    CornerRadius="18"
-                    SnapsToDevicePixels="True">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
+            <Grid>
+              <Border x:Name="Bd"
+                      Background="{TemplateBinding Background}"
+                      CornerRadius="18"
+                      RenderTransformOrigin="0.5,0.5"
+                      SnapsToDevicePixels="True">
+                <Border.RenderTransform>
+                  <ScaleTransform x:Name="BdScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <Border x:Name="FocusRing"
+                      Margin="-2"
+                      CornerRadius="20"
+                      BorderBrush="{DynamicResource MoxiFocusRingBrush}"
+                      BorderThickness="1.5"
+                      Visibility="Collapsed"
+                      IsHitTestVisible="False" />
+            </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.76" />
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.30" />
@@ -84,10 +100,20 @@
                 Data="{StaticResource IconMusic}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center" />
-          <Border CornerRadius="10"
+          <Border x:Name="OutgoingArtworkBorder"
+                  CornerRadius="10"
+                  Opacity="0"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False">
+            <Border.Background>
+              <ImageBrush x:Name="OutgoingArtworkBrush" Stretch="UniformToFill" />
+            </Border.Background>
+          </Border>
+          <Border x:Name="ArtworkBorder"
+                  CornerRadius="10"
                   Visibility="{Binding HasArtwork, Converter={StaticResource BooleanToVisibilityConverter}}">
             <Border.Background>
-              <ImageBrush ImageSource="{Binding Artwork}" Stretch="UniformToFill" />
+              <ImageBrush x:Name="IncomingArtworkBrush" ImageSource="{Binding Artwork}" Stretch="UniformToFill" />
             </Border.Background>
           </Border>
         </Grid>

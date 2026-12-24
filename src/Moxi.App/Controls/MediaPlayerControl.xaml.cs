@@ -5,7 +5,11 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Moxi.App.Services;
 using Moxi.App.ViewModels;
+using Moxi.Core.Motion;
 
 namespace Moxi.App.Controls;
 
@@ -15,12 +19,47 @@ public partial class MediaPlayerControl : UserControl
     private bool _isHoveringSeek;
     private bool _suppressLostCaptureCancel;
     private MediaViewModel? _viewModel;
+    private ImageSource? _lastArtwork;
+    private long _artworkTransitionId;
+
+    private static readonly CubicEase ArtworkEase = CreateFrozenArtworkEase();
+
+    private static CubicEase CreateFrozenArtworkEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
 
     public MediaPlayerControl()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         PreviewKeyDown += OnPreviewKeyDown;
+        Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            SettleArtworkTransition();
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => SettleArtworkTransition();
+
+    public void SettleArtworkTransition()
+    {
+        _artworkTransitionId++;
+        OutgoingArtworkBorder.BeginAnimation(OpacityProperty, null);
+        ArtworkBorder.BeginAnimation(OpacityProperty, null);
+        OutgoingArtworkBorder.Opacity = 0.0;
+        OutgoingArtworkBorder.Visibility = Visibility.Collapsed;
+        OutgoingArtworkBrush.ImageSource = null;
+        ArtworkBorder.Opacity = 1.0;
+        _lastArtwork = _viewModel?.Artwork;
     }
 
     public bool IsSeeking => _isDragging;
@@ -38,7 +77,12 @@ public partial class MediaPlayerControl : UserControl
         {
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.SeekCancelled += OnSeekCancelled;
+            _lastArtwork = _viewModel.Artwork;
             UpdateSeekVisual();
+        }
+        else
+        {
+            SettleArtworkTransition();
         }
     }
 
@@ -53,6 +97,69 @@ public partial class MediaPlayerControl : UserControl
 
             UpdateSeekVisual();
         }
+        else if (e.PropertyName == nameof(MediaViewModel.Artwork))
+        {
+            AnimateArtworkTransition();
+        }
+    }
+
+    private void AnimateArtworkTransition()
+    {
+        var nextArtwork = _viewModel?.Artwork;
+        if (ReferenceEquals(nextArtwork, _lastArtwork))
+        {
+            return;
+        }
+
+        var prevArtwork = _lastArtwork;
+        _lastArtwork = nextArtwork;
+        var transitionId = ++_artworkTransitionId;
+
+        OutgoingArtworkBorder.BeginAnimation(OpacityProperty, null);
+        ArtworkBorder.BeginAnimation(OpacityProperty, null);
+
+        var mode = MotionBehavior.GetEffectiveMode(this);
+        var durationMs = MotionTokens.ResolveDurationMs(MotionTokens.ArtworkTransitionMs, mode);
+
+        if (_viewModel is null || !_viewModel.HasArtwork || nextArtwork is null || !IsVisible || durationMs <= 0.0)
+        {
+            OutgoingArtworkBorder.Opacity = 0.0;
+            OutgoingArtworkBorder.Visibility = Visibility.Collapsed;
+            OutgoingArtworkBrush.ImageSource = null;
+            ArtworkBorder.Opacity = 1.0;
+            return;
+        }
+
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+        if (prevArtwork is not null)
+        {
+            OutgoingArtworkBrush.ImageSource = prevArtwork;
+            OutgoingArtworkBorder.Visibility = Visibility.Visible;
+            OutgoingArtworkBorder.Opacity = 1.0;
+
+            var fadeOut = new DoubleAnimation(1.0, 0.0, duration) { EasingFunction = ArtworkEase };
+            fadeOut.Completed += (_, _) =>
+            {
+                if (_artworkTransitionId == transitionId)
+                {
+                    OutgoingArtworkBorder.Visibility = Visibility.Collapsed;
+                    OutgoingArtworkBrush.ImageSource = null;
+                }
+            };
+            OutgoingArtworkBorder.BeginAnimation(OpacityProperty, fadeOut);
+        }
+        else
+        {
+            OutgoingArtworkBorder.Opacity = 0.0;
+            OutgoingArtworkBorder.Visibility = Visibility.Collapsed;
+            OutgoingArtworkBrush.ImageSource = null;
+        }
+
+        var fadeIn = new DoubleAnimation(prevArtwork is not null ? 0.0 : 0.35, 1.0, duration)
+        {
+            EasingFunction = ArtworkEase,
+        };
+        ArtworkBorder.BeginAnimation(OpacityProperty, fadeIn);
     }
 
     private void OnSeekCancelled(object? sender, EventArgs e)

@@ -2,6 +2,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Configuration;
+using Moxi.Core.Motion;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 
@@ -88,6 +89,7 @@ public sealed partial class NotchViewModel : ObservableObject
                 OnPropertyChanged(nameof(CollapseDelayMs));
                 OnPropertyChanged(nameof(ReduceMotion));
                 OnPropertyChanged(nameof(MotionMode));
+                OnPropertyChanged(nameof(EffectiveMotionMode));
                 OnPropertyChanged(nameof(CollapsedWidth));
                 OnPropertyChanged(nameof(CollapsedHeight));
                 OnPropertyChanged(nameof(CollapsedCornerRadius));
@@ -110,6 +112,25 @@ public sealed partial class NotchViewModel : ObservableObject
             IsPinned = state == NotchState.Pinned;
         };
 
+        _windowService.ReducedMotionChanged += (_, _) =>
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            void Notify()
+            {
+                OnPropertyChanged(nameof(ReduceMotion));
+                OnPropertyChanged(nameof(EffectiveMotionMode));
+            }
+
+            if (dispatcher is null || dispatcher.CheckAccess())
+            {
+                Notify();
+            }
+            else
+            {
+                _ = dispatcher.BeginInvoke(Notify);
+            }
+        };
+
         UpdateClock(DateTime.Now);
     }
 
@@ -129,11 +150,15 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public SystemMonitorViewModel Monitor { get; }
 
-    public bool ReduceMotion =>
-        string.Equals(_settingsService.Current.Appearance.MotionMode, "Off", StringComparison.Ordinal)
-        || (_settingsService.Current.RespectReducedMotion && _windowService.ShouldReduceMotion());
+    public bool ReduceMotion => EffectiveMotionMode == Core.Motion.MotionMode.Off;
 
     public string MotionMode => _settingsService.Current.Appearance.MotionMode;
+
+    public Core.Motion.MotionMode EffectiveMotionMode =>
+        MotionTokens.ResolveMode(
+            _settingsService.Current.Appearance.MotionMode,
+            _settingsService.Current.RespectReducedMotion,
+            _windowService.ShouldReduceMotion());
 
     public double CollapsedWidth => _settingsService.Current.Appearance.CollapsedWidth;
 
@@ -158,6 +183,7 @@ public sealed partial class NotchViewModel : ObservableObject
         OnPropertyChanged(nameof(CollapseDelayMs));
         OnPropertyChanged(nameof(ReduceMotion));
         OnPropertyChanged(nameof(MotionMode));
+        OnPropertyChanged(nameof(EffectiveMotionMode));
         OnPropertyChanged(nameof(CollapsedWidth));
         OnPropertyChanged(nameof(CollapsedHeight));
         OnPropertyChanged(nameof(CollapsedCornerRadius));
