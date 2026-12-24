@@ -28,18 +28,19 @@ public partial class MainWindow : Window
     private const double HostWidthDip = 440;
     private const double HostHeightDip = 340;
 
-    private const double CollapsedWidth = 176;
-    private const double CollapsedHeight = 34;
-    private const double CollapsedRadius = 16;
+    private const double CollapsedWidth = NotchGeometrySpec.DefaultCollapsedWidth;
+    private const double CollapsedHeight = NotchGeometrySpec.DefaultCollapsedHeight;
+    private const double CollapsedRadius = NotchGeometrySpec.DefaultCollapsedRadius;
 
-    private const double ExpandedWidth = 380;
-    private const double ExpandedHeight = 224;
-    private const double ClipboardExpandedHeight = 304;
-    private const double ExpandedRadius = 26;
+    private const double ExpandedWidth = NotchGeometrySpec.DefaultExpandedWidth;
+    private const double ExpandedHeight = NotchGeometrySpec.DefaultExpandedHeight;
+    private const double ClipboardExpandedHeight = NotchGeometrySpec.DefaultExpandedClipboardHeight;
+    private const double ExpandedRadius = NotchGeometrySpec.DefaultExpandedRadius;
 
-    private const double ShoulderWidth = 16;
+    private const double ShoulderWidth = NotchGeometrySpec.DefaultShoulderWidth;
     private const int HoverIntentDelayMs = 100;
     private const int MouseLeaveDelayMs = 350;
+    private (double BodyWidth, double Height, double Radius)? _lastGeometryKey;
 
     private readonly NotchViewModel _viewModel;
     private readonly IPlatformWindowService _windowService;
@@ -1494,18 +1495,23 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Builds a symmetrical top-attached notch path with smooth curved shoulders and rounded bottom corners.
+    /// Builds a symmetrical top-attached Signature notch path using <see cref="NotchGeometrySpec"/>
+    /// and caches identical geometry keys to avoid redundant allocations.
     /// </summary>
     private void UpdateNotchGeometry(double bodyWidth, double height, double radius)
     {
-        var s = ShoulderWidth;
-        var r = Math.Min(radius, Math.Min(height - s, bodyWidth / 2.0));
-        if (r < 4)
+        var metrics = NotchGeometrySpec.CalculateSignatureGeometry(bodyWidth, height, radius, ShoulderWidth);
+        var key = (metrics.BodyWidth, metrics.Height, metrics.CornerRadius);
+        if (_lastGeometryKey == key && NotchSurface.Data is not null)
         {
-            r = 4;
+            return;
         }
 
-        var totalWidth = bodyWidth + (s * 2.0);
+        _lastGeometryKey = key;
+        var s = metrics.ShoulderWidth;
+        var r = metrics.CornerRadius;
+        var totalWidth = metrics.TotalWidth;
+
         var figure = new PathFigure
         {
             StartPoint = new Point(0, 0),
@@ -1518,17 +1524,17 @@ public partial class MainWindow : Window
 
         // Right curved shoulder curving smoothly into the notch wall
         figure.Segments.Add(new BezierSegment(
-            new Point(totalWidth - (s * 0.52), 0),
-            new Point(totalWidth - s, s * 0.42),
-            new Point(totalWidth - s, s),
+            new Point(metrics.RightShoulderP1.X, metrics.RightShoulderP1.Y),
+            new Point(metrics.RightShoulderP2.X, metrics.RightShoulderP2.Y),
+            new Point(metrics.RightShoulderEnd.X, metrics.RightShoulderEnd.Y),
             false));
 
         // Right vertical edge
-        figure.Segments.Add(new LineSegment(new Point(totalWidth - s, height - r), false));
+        figure.Segments.Add(new LineSegment(new Point(totalWidth - s, metrics.Height - r), false));
 
         // Bottom-right rounded corner
         figure.Segments.Add(new ArcSegment(
-            new Point(totalWidth - s - r, height),
+            new Point(totalWidth - s - r, metrics.Height),
             new Size(r, r),
             0,
             false,
@@ -1536,11 +1542,11 @@ public partial class MainWindow : Window
             false));
 
         // Bottom flat edge
-        figure.Segments.Add(new LineSegment(new Point(s + r, height), false));
+        figure.Segments.Add(new LineSegment(new Point(s + r, metrics.Height), false));
 
         // Bottom-left rounded corner
         figure.Segments.Add(new ArcSegment(
-            new Point(s, height - r),
+            new Point(s, metrics.Height - r),
             new Size(r, r),
             0,
             false,
@@ -1552,9 +1558,9 @@ public partial class MainWindow : Window
 
         // Left curved shoulder curving smoothly back to screen edge
         figure.Segments.Add(new BezierSegment(
-            new Point(s, s * 0.42),
-            new Point(s * 0.52, 0),
-            new Point(0, 0),
+            new Point(metrics.LeftShoulderP1.X, metrics.LeftShoulderP1.Y),
+            new Point(metrics.LeftShoulderP2.X, metrics.LeftShoulderP2.Y),
+            new Point(metrics.LeftShoulderEnd.X, metrics.LeftShoulderEnd.Y),
             false));
 
         var geometry = new PathGeometry([figure]);
