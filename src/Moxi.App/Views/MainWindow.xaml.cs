@@ -12,6 +12,7 @@ using Moxi.Core.Behavior;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Media;
+using Moxi.Core.Motion;
 using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
@@ -79,7 +80,10 @@ public partial class MainWindow : Window
     private readonly NotchNavigationCoordinator _navCoordinator = new();
     private string? _lastPrimaryLayoutSignature;
     private long _hideFallbackRevision;
+    private NotchTab _lastAnimatedTab = NotchTab.Home;
+    private UIElement? _lastAnimatedWidgetElement;
 
+    private readonly NotchTransitionCoordinator _motion = new(CollapsedWidth, CollapsedHeight, CollapsedRadius);
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
     private double _currentRadius = CollapsedRadius;
@@ -87,15 +91,6 @@ public partial class MainWindow : Window
     private bool _isExiting;
     private bool _isShutdownInProgress;
     private bool _animating;
-    private DateTime _animStartUtc;
-    private double _animFromWidth;
-    private double _animFromHeight;
-    private double _animFromRadius;
-    private double _animToWidth;
-    private double _animToHeight;
-    private double _animToRadius;
-    private TimeSpan _animDuration;
-    private bool _animExpanding;
     private DateTime _lastHoverExpandUtc;
 
     public MainWindow(
@@ -289,6 +284,8 @@ public partial class MainWindow : Window
         _clockTimer.Stop();
         _mediaProgressTimer.Stop();
         _focusVisualTimer.Stop();
+        StopRenderingLoop();
+        StopPlaybackBars();
 
         _viewModel.StateMachine.StateChanged -= OnNotchStateChanged;
         _viewModel.PropertyChanged -= OnNotchViewModelPropertyChanged;
@@ -610,13 +607,11 @@ public partial class MainWindow : Window
             }
 
             AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
-            FadeContent(showExpanded: true);
         }
         else if (state == NotchState.Collapsing)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();
             AnimateSurface(_viewModel.CollapsedWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
-            FadeContent(showExpanded: false);
         }
         else if (state == NotchState.Pinned)
         {
@@ -633,10 +628,9 @@ public partial class MainWindow : Window
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
             StateCaption.Text = "Pinned open";
             var targetHeight = GetTargetExpandedHeight();
-            if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1)
+            if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1 || _motion.IsAnimating)
             {
                 AnimateSurface(ExpandedWidth, targetHeight, _viewModel.ExpandedCornerRadius, expanding: true);
-                FadeContent(showExpanded: true);
             }
         }
         else if (state == NotchState.Expanded)
@@ -669,6 +663,11 @@ public partial class MainWindow : Window
         }
         else if (e.PropertyName == nameof(NotchViewModel.ReduceMotion))
         {
+            if (_viewModel.ReduceMotion && _animating)
+            {
+                SettleMotionImmediately();
+            }
+
             UpdatePlaybackBarsAnimation();
         }
         else if (e.PropertyName is nameof(NotchViewModel.CollapsedWidth)
@@ -680,10 +679,13 @@ public partial class MainWindow : Window
         }
         else if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
         {
+            var previousTab = _lastAnimatedTab;
+            _lastAnimatedTab = _viewModel.ActiveTab;
             SyncMediaPresentation();
             if (_viewModel.StateMachine.IsExpandedOrExpanding)
             {
-                AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true);
+                AnimateWidgetSwitch(previousTab, _viewModel.ActiveTab);
+                AnimateSurface(ExpandedWidth, GetTargetExpandedHeight(), _viewModel.ExpandedCornerRadius, expanding: true, isTabResizeOnly: true);
             }
         }
     }
@@ -844,6 +846,13 @@ public partial class MainWindow : Window
     {
         if (_animating)
         {
+            var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
+            AnimateSurface(
+                expanded ? ExpandedWidth : _viewModel.CollapsedWidth,
+                expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight,
+                expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius,
+                expanded,
+                isTabResizeOnly: expanded);
             return;
         }
 
@@ -852,6 +861,7 @@ public partial class MainWindow : Window
             _currentWidth = ExpandedWidth;
             _currentHeight = GetTargetExpandedHeight();
             _currentRadius = _viewModel.ExpandedCornerRadius;
+            _motion.SettleImmediately(_currentWidth, _currentHeight, _currentRadius, expanded: true);
         }
         else
         {
@@ -860,6 +870,7 @@ public partial class MainWindow : Window
             _currentRadius = _viewModel.CollapsedCornerRadius;
             CollapsedLayer.Width = _currentWidth;
             CollapsedLayer.Height = _currentHeight;
+            _motion.SettleImmediately(_currentWidth, _currentHeight, _currentRadius, expanded: false);
         }
 
         UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
@@ -1264,10 +1275,90 @@ public partial class MainWindow : Window
         Bar3Scale.ScaleY = 0.58;
     }
 
+    private static readonly CubicEase WidgetSwitchEase = CreateFrozenCubicEase();
+
+    private static CubicEase CreateFrozenCubicEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private UIElement GetActiveWidgetElement(NotchTab tab, bool hasMedia) => tab switch
+    {
+        NotchTab.Media when hasMedia => MediaPlayer,
+        NotchTab.Clipboard => ClipboardPanel,
+        NotchTab.Shelf => ShelfPanel,
+        NotchTab.Notes => NotesPanel,
+        NotchTab.Timer => TimerPanel,
+        NotchTab.Calendar => CalendarPanel,
+        NotchTab.Monitor => MonitorPanel,
+        _ => ExpandedClockContent,
+    };
+
+    private void ClearWidgetSwitchAnimations()
+    {
+        if (_lastAnimatedWidgetElement is null)
+        {
+            return;
+        }
+
+        _lastAnimatedWidgetElement.BeginAnimation(OpacityProperty, null);
+        _lastAnimatedWidgetElement.Opacity = 1.0;
+        if (_lastAnimatedWidgetElement.RenderTransform is TranslateTransform tt)
+        {
+            tt.BeginAnimation(TranslateTransform.XProperty, null);
+            tt.X = 0.0;
+        }
+
+        _lastAnimatedWidgetElement = null;
+    }
+
+    private void AnimateWidgetSwitch(NotchTab fromTab, NotchTab toTab)
+    {
+        ClearWidgetSwitchAnimations();
+        if (fromTab == toTab || !IsVisible)
+        {
+            return;
+        }
+
+        var mode = _viewModel.EffectiveMotionMode;
+        var durationMs = MotionTokens.ResolveDurationMs(MotionTokens.WidgetSwitchMs, mode);
+        if (durationMs <= 0.0)
+        {
+            return;
+        }
+
+        var target = GetActiveWidgetElement(toTab, _viewModel.Media.HasActiveMedia);
+        _lastAnimatedWidgetElement = target;
+
+        var travel = MotionTokens.ResolveTravelDip(MotionTokens.WidgetSwitchTravelDip, mode);
+        var direction = (int)toTab >= (int)fromTab ? 1.0 : -1.0;
+        var offsetX = travel * direction;
+
+        if (target.RenderTransform is not TranslateTransform translate)
+        {
+            translate = new TranslateTransform();
+            target.RenderTransform = translate;
+        }
+
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+        var opacityAnim = new DoubleAnimation(0.65, 1.0, duration) { EasingFunction = WidgetSwitchEase };
+        var slideAnim = new DoubleAnimation(offsetX, 0.0, duration) { EasingFunction = WidgetSwitchEase };
+
+        target.BeginAnimation(OpacityProperty, opacityAnim);
+        translate.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+    }
+
     private void OnDisplayPowerChanged(object? sender, bool isDisplayOn)
     {
         Dispatcher.Invoke(() =>
         {
+            if (!isDisplayOn)
+            {
+                SettleMotionImmediately();
+            }
+
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
             UpdateMonitorSampling();
@@ -1279,6 +1370,10 @@ public partial class MainWindow : Window
         if (IsVisible)
         {
             _viewModel.Calendar.SyncToday();
+        }
+        else
+        {
+            SettleMotionImmediately();
         }
 
         UpdateMediaProgressTimer();
@@ -1292,6 +1387,7 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             _isSystemSuspended = true;
+            SettleMotionImmediately();
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
             UpdateMonitorSampling();
@@ -1312,6 +1408,7 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             _isSessionLocked = true;
+            SettleMotionImmediately();
             UpdateMediaProgressTimer();
             UpdatePlaybackBarsAnimation();
             UpdateMonitorSampling();
@@ -1365,53 +1462,57 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding)
+    private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding, bool isTabResizeOnly = false)
     {
-        if (_viewModel.ReduceMotion)
-        {
-            StopRenderingLoop();
-            _currentWidth = toWidth;
-            _currentHeight = toHeight;
-            _currentRadius = toRadius;
-            if (!expanding)
-            {
-                CollapsedLayer.Width = toWidth;
-                CollapsedLayer.Height = toHeight;
-            }
-
-            UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
-            if (expanding)
-            {
-                _viewModel.StateMachine.CompleteExpandAnimation();
-            }
-            else
-            {
-                _viewModel.StateMachine.CompleteCollapseAnimation();
-            }
-
-            return;
-        }
-
-        _animFromWidth = _currentWidth;
-        _animFromHeight = _currentHeight;
-        _animFromRadius = _currentRadius;
-        _animToWidth = toWidth;
-        _animToHeight = toHeight;
-        _animToRadius = toRadius;
         if (!expanding)
         {
             CollapsedLayer.Width = toWidth;
             CollapsedLayer.Height = toHeight;
         }
-        var baseMs = expanding ? 280.0 : 220.0;
-        if (string.Equals(_viewModel.MotionMode, "Subtle", StringComparison.Ordinal))
+
+        var fullSpanWidth = Math.Abs(ExpandedWidth - _viewModel.CollapsedWidth);
+        var fullSpanHeight = Math.Abs(GetTargetExpandedHeight() - _viewModel.CollapsedHeight);
+
+        var needsLoop = _motion.BeginTransition(
+            toWidth,
+            toHeight,
+            toRadius,
+            expanding,
+            _viewModel.EffectiveMotionMode,
+            fullSpanWidth,
+            fullSpanHeight,
+            isTabResizeOnly);
+
+        if (!needsLoop)
         {
-            baseMs *= 0.55;
+            StopRenderingLoop();
+            ApplyMotionState(
+                _motion.CurrentWidth,
+                _motion.CurrentHeight,
+                _motion.CurrentRadius,
+                _motion.CollapsedOpacity,
+                _motion.ExpandedOpacity,
+                _motion.IsExpandedLayerVisible);
+
+            if (!isTabResizeOnly)
+            {
+                if (expanding && _viewModel.StateMachine.CurrentState == NotchState.Expanding)
+                {
+                    _viewModel.StateMachine.CompleteExpandAnimation();
+                }
+                else if (!expanding && _viewModel.StateMachine.CurrentState == NotchState.Collapsing)
+                {
+                    _viewModel.StateMachine.CompleteCollapseAnimation();
+                }
+            }
+
+            return;
         }
 
-        _animDuration = TimeSpan.FromMilliseconds(baseMs);
-        _animExpanding = expanding;
-        _animStartUtc = DateTime.UtcNow;
+        if (expanding)
+        {
+            ExpandedLayer.Visibility = Visibility.Visible;
+        }
 
         if (!_animating)
         {
@@ -1422,26 +1523,23 @@ public partial class MainWindow : Window
 
     private void OnAnimationFrame(object? sender, EventArgs e)
     {
-        var elapsed = DateTime.UtcNow - _animStartUtc;
-        var t = Math.Clamp(elapsed.TotalMilliseconds / _animDuration.TotalMilliseconds, 0.0, 1.0);
-        var eased = _animExpanding
-            ? 1.0 - Math.Pow(1.0 - t, 3.0) // Cubic ease-out
-            : t < 0.5 ? 4.0 * t * t * t : 1.0 - (Math.Pow((-2.0 * t) + 2.0, 3.0) / 2.0); // Cubic ease-in-out
+        var step = _motion.Step();
+        ApplyMotionState(
+            step.Width,
+            step.Height,
+            step.CornerRadius,
+            step.CollapsedOpacity,
+            step.ExpandedOpacity,
+            step.IsExpandedLayerVisible);
 
-        _currentWidth = _animFromWidth + ((_animToWidth - _animFromWidth) * eased);
-        _currentHeight = _animFromHeight + ((_animToHeight - _animFromHeight) * eased);
-        _currentRadius = _animFromRadius + ((_animToRadius - _animFromRadius) * eased);
-
-        UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
-
-        if (t >= 1.0)
+        if (step.CompletedNow && _motion.IsCurrentToken(step.Token))
         {
             StopRenderingLoop();
-            if (_animExpanding)
+            if (step.Expanding && _viewModel.StateMachine.CurrentState == NotchState.Expanding)
             {
                 _viewModel.StateMachine.CompleteExpandAnimation();
             }
-            else
+            else if (!step.Expanding && _viewModel.StateMachine.CurrentState == NotchState.Collapsing)
             {
                 _viewModel.StateMachine.CompleteCollapseAnimation();
             }
@@ -1451,46 +1549,80 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplyMotionState(
+        double width,
+        double height,
+        double radius,
+        double collapsedOpacity,
+        double expandedOpacity,
+        bool expandedVisible)
+    {
+        _currentWidth = width;
+        _currentHeight = height;
+        _currentRadius = radius;
+        UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
+
+        CollapsedLayer.Opacity = collapsedOpacity;
+        CollapsedLayer.IsHitTestVisible = collapsedOpacity > 0.05;
+        ExpandedLayer.Opacity = expandedOpacity;
+        ExpandedLayer.IsHitTestVisible = expandedVisible && expandedOpacity > 0.05;
+        ExpandedLayer.Visibility = expandedVisible ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_motion.IsAnimating && expandedVisible)
+        {
+            ExpandedLayer.Clip = new RectangleGeometry(new Rect(0, 0, Math.Max(0, width), Math.Max(0, height)));
+        }
+        else if (ExpandedLayer.Clip is not null)
+        {
+            ExpandedLayer.Clip = null;
+        }
+    }
+
+    public void SettleMotionImmediately()
+    {
+        ClearWidgetSwitchAnimations();
+        StopRenderingLoop();
+        var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
+        var targetW = expanded ? ExpandedWidth : _viewModel.CollapsedWidth;
+        var targetH = expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight;
+        var targetR = expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius;
+
+        if (!expanded)
+        {
+            CollapsedLayer.Width = targetW;
+            CollapsedLayer.Height = targetH;
+        }
+
+        _motion.SettleImmediately(targetW, targetH, targetR, expanded);
+        ApplyMotionState(
+            _motion.CurrentWidth,
+            _motion.CurrentHeight,
+            _motion.CurrentRadius,
+            _motion.CollapsedOpacity,
+            _motion.ExpandedOpacity,
+            _motion.IsExpandedLayerVisible);
+
+        if (_viewModel.StateMachine.CurrentState == NotchState.Expanding)
+        {
+            _viewModel.StateMachine.CompleteExpandAnimation();
+        }
+        else if (_viewModel.StateMachine.CurrentState == NotchState.Collapsing)
+        {
+            _viewModel.StateMachine.CompleteCollapseAnimation();
+        }
+    }
+
+    public MotionLifecycleStats GetMotionStats() => _motion.GetStats();
+
+    public (double LastFrameIntervalMs, double MaxFrameIntervalMs, int ActiveFrameCount) GetFramePacingDiagnostics() =>
+        (_motion.LastFrameIntervalMs, _motion.MaxFrameIntervalMs, _motion.ActiveFrameCount);
+
     private void StopRenderingLoop()
     {
         if (_animating)
         {
             CompositionTarget.Rendering -= OnAnimationFrame;
             _animating = false;
-        }
-    }
-
-    private void FadeContent(bool showExpanded)
-    {
-        if (_viewModel.ReduceMotion)
-        {
-            CollapsedLayer.Opacity = showExpanded ? 0 : 1;
-            ExpandedLayer.Opacity = showExpanded ? 1 : 0;
-            ExpandedLayer.Visibility = showExpanded ? Visibility.Visible : Visibility.Collapsed;
-            return;
-        }
-
-        if (showExpanded)
-        {
-            ExpandedLayer.Visibility = Visibility.Visible;
-            var hideCollapsed = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
-            var showExp = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(80) };
-            CollapsedLayer.BeginAnimation(OpacityProperty, hideCollapsed);
-            ExpandedLayer.BeginAnimation(OpacityProperty, showExp);
-        }
-        else
-        {
-            var hideExp = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
-            hideExp.Completed += (_, _) =>
-            {
-                if (!_viewModel.StateMachine.IsExpandedOrExpanding)
-                {
-                    ExpandedLayer.Visibility = Visibility.Collapsed;
-                }
-            };
-            var showCollapsed = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(90) };
-            ExpandedLayer.BeginAnimation(OpacityProperty, hideExp);
-            CollapsedLayer.BeginAnimation(OpacityProperty, showCollapsed);
         }
     }
 
