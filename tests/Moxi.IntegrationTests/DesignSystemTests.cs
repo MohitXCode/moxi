@@ -8,52 +8,88 @@ namespace Moxi.IntegrationTests;
 
 public sealed class DesignSystemTests
 {
+    private static readonly string[] ThemeFiles =
+    [
+        "Colors.xaml", "Dimensions.xaml", "Spacing.xaml", "Typography.xaml", "Controls.xaml", "Settings.xaml",
+    ];
+
     [Fact]
     public void AppResources_ContainAllSemanticDesignTokensAndTypographyStyles()
     {
-        var dict = new ResourceDictionary();
-        foreach (var file in new[] { "Colors.xaml", "Dimensions.xaml", "Spacing.xaml", "Typography.xaml", "Controls.xaml", "Settings.xaml" })
+        Exception? failure = null;
+        var thread = new Thread(() =>
         {
-            dict.MergedDictionaries.Add(new ResourceDictionary
+            try
             {
-                Source = new Uri($"pack://application:,,,/Moxi;component/Themes/{file}", UriKind.Absolute),
-            });
-        }
+                if (Application.Current is null)
+                {
+                    try
+                    {
+                        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Another parallel test class already initialized or shut down the AppDomain Application.
+                    }
+                }
 
-        string[] expectedBrushes =
-        [
-            "MoxiBackgroundBrush", "MoxiElevatedSurfaceBrush", "MoxiSecondarySurfaceBrush",
-            "MoxiPrimaryTextBrush", "MoxiSecondaryTextBrush", "MoxiMutedTextBrush",
-            "MoxiAccentBrush", "MoxiAccentSubtleBrush", "MoxiFocusRingBrush",
-            "MoxiSubtleBorderBrush", "MoxiDividerBrush", "MoxiHoverSurfaceBrush",
-            "MoxiPressedSurfaceBrush", "MoxiScrollThumbBrush",
-            "MoxiSuccessBrush", "MoxiWarningBrush", "MoxiErrorBrush", "MoxiInfoBrush",
-            "SettingsWindowBgBrush", "SettingsSidebarBgBrush", "SettingsContentSurfaceBrush",
-            "SettingsElevatedSurfaceBrush", "SettingsHoverSurfaceBrush",
-            "SettingsToggleOffTrackBrush", "SettingsToggleOffThumbBrush",
-            "SettingsPrimaryTextBrush", "SettingsSecondaryTextBrush", "SettingsMutedTextBrush",
-            "SettingsAccentBrush", "SettingsAccentInkBrush",
-        ];
+                var dict = new ResourceDictionary();
+                foreach (var file in ThemeFiles)
+                {
+                    dict.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri($"/Moxi;component/Themes/{file}", UriKind.Relative),
+                    });
+                }
 
-        foreach (var key in expectedBrushes)
+                string[] expectedBrushes =
+                [
+                    "MoxiBackgroundBrush", "MoxiElevatedSurfaceBrush", "MoxiSecondarySurfaceBrush",
+                    "MoxiPrimaryTextBrush", "MoxiSecondaryTextBrush", "MoxiMutedTextBrush",
+                    "MoxiAccentBrush", "MoxiAccentSubtleBrush", "MoxiFocusRingBrush",
+                    "MoxiSubtleBorderBrush", "MoxiDividerBrush", "MoxiHoverSurfaceBrush",
+                    "MoxiPressedSurfaceBrush", "MoxiScrollThumbBrush",
+                    "MoxiSuccessBrush", "MoxiWarningBrush", "MoxiErrorBrush", "MoxiInfoBrush",
+                    "SettingsWindowBgBrush", "SettingsSidebarBgBrush", "SettingsContentSurfaceBrush",
+                    "SettingsElevatedSurfaceBrush", "SettingsHoverSurfaceBrush",
+                    "SettingsToggleOffTrackBrush", "SettingsToggleOffThumbBrush",
+                    "SettingsPrimaryTextBrush", "SettingsSecondaryTextBrush", "SettingsMutedTextBrush",
+                    "SettingsAccentBrush", "SettingsAccentInkBrush",
+                ];
+
+                foreach (var key in expectedBrushes)
+                {
+                    Assert.True(dict.Contains(key), $"Missing brush resource: {key}");
+                    Assert.IsType<SolidColorBrush>(dict[key]);
+                }
+
+                string[] expectedStyles =
+                [
+                    "MoxiClockCompactStyle", "MoxiClockHeroStyle", "MoxiTimerHeroStyle",
+                    "MoxiDateTextStyle", "MoxiWidgetTitleStyle", "MoxiSectionHeadingStyle",
+                    "MoxiBodyPrimaryStyle", "MoxiBodySecondaryStyle", "MoxiNumericCompactStyle",
+                    "MoxiCaptionStyle", "MoxiSettingsPageTitleStyle",
+                    "SettingsToggleStyle", "SettingsSliderStyle", "SettingsButtonStyle",
+                ];
+
+                foreach (var key in expectedStyles)
+                {
+                    Assert.True(dict.Contains(key), $"Missing style resource: {key}");
+                    Assert.IsType<Style>(dict[key]);
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
         {
-            Assert.True(dict.Contains(key), $"Missing brush resource: {key}");
-            Assert.IsType<SolidColorBrush>(dict[key]);
-        }
-
-        string[] expectedStyles =
-        [
-            "MoxiClockCompactStyle", "MoxiClockHeroStyle", "MoxiTimerHeroStyle",
-            "MoxiDateTextStyle", "MoxiWidgetTitleStyle", "MoxiSectionHeadingStyle",
-            "MoxiBodyPrimaryStyle", "MoxiBodySecondaryStyle", "MoxiNumericCompactStyle",
-            "MoxiCaptionStyle", "MoxiSettingsPageTitleStyle",
-            "SettingsToggleStyle", "SettingsSliderStyle", "SettingsButtonStyle",
-        ];
-
-        foreach (var key in expectedStyles)
-        {
-            Assert.True(dict.Contains(key), $"Missing style resource: {key}");
-            Assert.IsType<Style>(dict[key]);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
     }
 
