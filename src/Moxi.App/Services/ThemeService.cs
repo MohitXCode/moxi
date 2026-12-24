@@ -158,15 +158,21 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiBackgroundBrush", windowBg);
         SetFrozenBrush(resources, "MoxiAccentBrush", highlight);
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", controlBg);
+        SetFrozenBrush(resources, "MoxiFocusRingBrush", highlight);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", controlBg);
         SetFrozenBrush(resources, "MoxiSecondarySurfaceBrush", controlBg);
         SetFrozenBrush(resources, "MoxiPrimaryTextBrush", windowText);
         SetFrozenBrush(resources, "MoxiSecondaryTextBrush", windowText);
         SetFrozenBrush(resources, "MoxiMutedTextBrush", grayText);
         SetFrozenBrush(resources, "MoxiSubtleBorderBrush", windowText);
+        SetFrozenBrush(resources, "MoxiDividerBrush", windowText);
         SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", highlight);
         SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", hotTrack);
         SetFrozenBrush(resources, "MoxiScrollThumbBrush", windowText);
+        SetFrozenBrush(resources, "MoxiSuccessBrush", highlight);
+        SetFrozenBrush(resources, "MoxiWarningBrush", hotTrack);
+        SetFrozenBrush(resources, "MoxiErrorBrush", hotTrack);
+        SetFrozenBrush(resources, "MoxiInfoBrush", highlight);
 
         SetFrozenBrush(resources, "SettingsAccentBrush", highlight);
         SetFrozenBrush(resources, "SettingsAccentInkBrush", highlightText);
@@ -175,6 +181,8 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "SettingsContentSurfaceBrush", windowBg);
         SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", controlBg);
         SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", highlight);
+        SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", controlBg);
+        SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", windowText);
         SetFrozenBrush(resources, "SettingsPrimaryTextBrush", windowText);
         SetFrozenBrush(resources, "SettingsSecondaryTextBrush", windowText);
         SetFrozenBrush(resources, "SettingsMutedTextBrush", grayText);
@@ -188,7 +196,7 @@ public sealed class ThemeService : IDisposable
     private static void ApplyBrushes(ResourceDictionary resources, AppearanceSettings appearance, byte bgAlpha, bool isDark)
     {
         // Notch brushes are derived strictly from the notch background so Settings theme never breaks notch contrast.
-        var notchBg = CreateColorFromHex(appearance.NotchBackgroundHex, Color.FromRgb(0x05, 0x05, 0x05), bgAlpha);
+        var notchBg = CreateColorFromHex(appearance.NotchBackgroundHex, Color.FromRgb(0x07, 0x08, 0x0A), bgAlpha);
         var palette = ColorContrast.DeriveNotchPalette(appearance.NotchBackgroundHex, appearance.AccentColorHex);
         var accent = Color.FromRgb(palette.AccentOnSurface.R, palette.AccentOnSurface.G, palette.AccentOnSurface.B);
         var accentSubtle = Color.FromArgb(0x2E, accent.R, accent.G, accent.B);
@@ -196,25 +204,31 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiBackgroundBrush", notchBg);
         SetFrozenBrush(resources, "MoxiAccentBrush", accent);
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", accentSubtle);
+        SetFrozenBrush(resources, "MoxiFocusRingBrush", accent);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", Color.FromRgb(palette.ElevatedSurface.R, palette.ElevatedSurface.G, palette.ElevatedSurface.B));
         SetFrozenBrush(resources, "MoxiSecondarySurfaceBrush", Color.FromRgb(palette.SecondarySurface.R, palette.SecondarySurface.G, palette.SecondarySurface.B));
         SetFrozenBrush(resources, "MoxiPrimaryTextBrush", Color.FromRgb(palette.PrimaryText.R, palette.PrimaryText.G, palette.PrimaryText.B));
         SetFrozenBrush(resources, "MoxiSecondaryTextBrush", Color.FromRgb(palette.SecondaryText.R, palette.SecondaryText.G, palette.SecondaryText.B));
         SetFrozenBrush(resources, "MoxiMutedTextBrush", Color.FromRgb(palette.MutedText.R, palette.MutedText.G, palette.MutedText.B));
         SetFrozenBrush(resources, "MoxiSubtleBorderBrush", Color.FromArgb(palette.SubtleBorder.A, palette.SubtleBorder.R, palette.SubtleBorder.G, palette.SubtleBorder.B));
+        SetFrozenBrush(resources, "MoxiDividerBrush", Color.FromArgb(0x14, palette.PrimaryText.R, palette.PrimaryText.G, palette.PrimaryText.B));
         SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", Color.FromArgb(palette.HoverSurface.A, palette.HoverSurface.R, palette.HoverSurface.G, palette.HoverSurface.B));
         SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", Color.FromArgb(palette.PressedSurface.A, palette.PressedSurface.R, palette.PressedSurface.G, palette.PressedSurface.B));
         SetFrozenBrush(resources, "MoxiScrollThumbBrush", Color.FromArgb(palette.ScrollThumb.A, palette.ScrollThumb.R, palette.ScrollThumb.G, palette.ScrollThumb.B));
+        SetFrozenBrush(resources, "MoxiSuccessBrush", Color.FromRgb(0x4A, 0xDE, 0x80));
+        SetFrozenBrush(resources, "MoxiWarningBrush", Color.FromRgb(0xFB, 0xBF, 0x24));
+        SetFrozenBrush(resources, "MoxiErrorBrush", Color.FromRgb(0xFB, 0x71, 0x85));
+        SetFrozenBrush(resources, "MoxiInfoBrush", accent);
 
         // Settings window uses its own independent accent/surface/text tokens.
-        var settingsAccentRaw = CreateColorFromHex(appearance.AccentColorHex, Color.FromRgb(0x8B, 0x9C, 0xFF));
-        var settingsBg = isDark ? (R: (byte)0x1B, G: (byte)0x1B, B: (byte)0x1F) : (R: (byte)0xFF, G: (byte)0xFF, B: (byte)0xFF);
+        var settingsAccentRaw = CreateColorFromHex(appearance.AccentColorHex, Color.FromRgb(0x7A, 0x97, 0xFF));
+        var settingsBg = isDark ? (R: (byte)0x16, G: (byte)0x18, B: (byte)0x20) : (R: (byte)0xFF, G: (byte)0xFF, B: (byte)0xFF);
         var settingsAccentRatio = ColorContrast.GetContrastRatio((settingsAccentRaw.R, settingsAccentRaw.G, settingsAccentRaw.B), settingsBg);
         var settingsAccent = settingsAccentRatio >= ColorContrast.LargeTextOrUiAaRatio
             ? settingsAccentRaw
-            : (isDark ? Color.FromRgb(0x9E, 0xAD, 0xFF) : Color.FromRgb(0x45, 0x56, 0xC8));
+            : (isDark ? Color.FromRgb(0x9E, 0xAD, 0xFF) : Color.FromRgb(0x43, 0x61, 0xEE));
         var settingsAccentInk = ColorContrast.ShouldUseDarkForeground((settingsAccent.R, settingsAccent.G, settingsAccent.B))
-            ? Color.FromRgb(0x12, 0x12, 0x16)
+            ? Color.FromRgb(0x07, 0x08, 0x0A)
             : Color.FromRgb(0xFF, 0xFF, 0xFF);
 
         SetFrozenBrush(resources, "SettingsAccentBrush", settingsAccent);
@@ -222,35 +236,39 @@ public sealed class ThemeService : IDisposable
 
         if (isDark)
         {
-            SetFrozenBrush(resources, "SettingsWindowBgBrush", Color.FromRgb(0x10, 0x10, 0x12));
-            SetFrozenBrush(resources, "SettingsSidebarBgBrush", Color.FromRgb(0x15, 0x15, 0x18));
-            SetFrozenBrush(resources, "SettingsContentSurfaceBrush", Color.FromRgb(0x1B, 0x1B, 0x1F));
-            SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0x22, 0x22, 0x27));
-            SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0x29, 0x29, 0x2F));
-            SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0xF5, 0xF5, 0xF7));
-            SetFrozenBrush(resources, "SettingsSecondaryTextBrush", Color.FromRgb(0xB4, 0xB4, 0xBE));
-            SetFrozenBrush(resources, "SettingsMutedTextBrush", Color.FromRgb(0x96, 0x96, 0xA1));
-            SetFrozenBrush(resources, "SettingsBorderBrush", Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+            SetFrozenBrush(resources, "SettingsWindowBgBrush", Color.FromRgb(0x0E, 0x10, 0x15));
+            SetFrozenBrush(resources, "SettingsSidebarBgBrush", Color.FromRgb(0x13, 0x15, 0x1C));
+            SetFrozenBrush(resources, "SettingsContentSurfaceBrush", Color.FromRgb(0x16, 0x18, 0x20));
+            SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0x20, 0x24, 0x2F));
+            SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0x28, 0x2D, 0x3B));
+            SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", Color.FromRgb(0x2A, 0x2F, 0x3D));
+            SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", Color.FromRgb(0xB4, 0xBB, 0xCB));
+            SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0xF5, 0xF6, 0xFA));
+            SetFrozenBrush(resources, "SettingsSecondaryTextBrush", Color.FromRgb(0xA5, 0xAD, 0xBE));
+            SetFrozenBrush(resources, "SettingsMutedTextBrush", Color.FromRgb(0x94, 0x9C, 0xB0));
+            SetFrozenBrush(resources, "SettingsBorderBrush", Color.FromArgb(0x17, 0xFF, 0xFF, 0xFF));
             SetFrozenBrush(resources, "SettingsScrollThumbBrush", Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
-            SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xF0, 0x80, 0x80));
-            SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x26, 0xF0, 0x80, 0x80));
-            SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x66, 0xD9, 0xB3));
+            SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xFB, 0x71, 0x85));
+            SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x26, 0xFB, 0x71, 0x85));
+            SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x4A, 0xDE, 0x80));
         }
         else
         {
-            SetFrozenBrush(resources, "SettingsWindowBgBrush", Color.FromRgb(0xF5, 0xF5, 0xF7));
-            SetFrozenBrush(resources, "SettingsSidebarBgBrush", Color.FromRgb(0xEC, 0xEC, 0xF0));
+            SetFrozenBrush(resources, "SettingsWindowBgBrush", Color.FromRgb(0xF5, 0xF6, 0xFA));
+            SetFrozenBrush(resources, "SettingsSidebarBgBrush", Color.FromRgb(0xEC, 0xEE, 0xF3));
             SetFrozenBrush(resources, "SettingsContentSurfaceBrush", Color.FromRgb(0xFF, 0xFF, 0xFF));
-            SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0xF0, 0xF0, 0xF4));
-            SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0xE4, 0xE4, 0xEA));
-            SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0x16, 0x16, 0x1A));
-            SetFrozenBrush(resources, "SettingsSecondaryTextBrush", Color.FromRgb(0x4A, 0x4A, 0x54));
-            SetFrozenBrush(resources, "SettingsMutedTextBrush", Color.FromRgb(0x5E, 0x5E, 0x69));
+            SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0xF0, 0xF2, 0xF7));
+            SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0xE3, 0xE7, 0xF0));
+            SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", Color.FromRgb(0xCB, 0xD2, 0xE0));
+            SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", Color.FromRgb(0x4A, 0x51, 0x62));
+            SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0x14, 0x16, 0x1F));
+            SetFrozenBrush(resources, "SettingsSecondaryTextBrush", Color.FromRgb(0x4E, 0x55, 0x66));
+            SetFrozenBrush(resources, "SettingsMutedTextBrush", Color.FromRgb(0x5D, 0x64, 0x75));
             SetFrozenBrush(resources, "SettingsBorderBrush", Color.FromArgb(0x1F, 0x00, 0x00, 0x00));
             SetFrozenBrush(resources, "SettingsScrollThumbBrush", Color.FromArgb(0x3D, 0x00, 0x00, 0x00));
-            SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xB8, 0x2F, 0x2F));
-            SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x1E, 0xC2, 0x3B, 0x3B));
-            SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x16, 0x7A, 0x58));
+            SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xC9, 0x2A, 0x2A));
+            SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x1E, 0xC9, 0x2A, 0x2A));
+            SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x12, 0x73, 0x47));
         }
     }
 

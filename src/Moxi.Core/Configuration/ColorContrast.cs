@@ -25,13 +25,13 @@ public static class ColorContrast
     public const double NormalTextAaRatio = 4.5;
     public const double LargeTextOrUiAaRatio = 3.0;
 
-    private static readonly (byte R, byte G, byte B) LightPrimaryText = (0xF5, 0xF5, 0xF7);
-    private static readonly (byte R, byte G, byte B) LightSecondaryText = (0xB8, 0xB8, 0xC2);
-    private static readonly (byte R, byte G, byte B) LightMutedText = (0x9A, 0x9A, 0xA4);
+    private static readonly (byte R, byte G, byte B) LightPrimaryText = (0xF7, 0xF7, 0xF5);
+    private static readonly (byte R, byte G, byte B) LightSecondaryText = (0xA9, 0xB0, 0xC0);
+    private static readonly (byte R, byte G, byte B) LightMutedText = (0x94, 0x9C, 0xB0);
 
-    private static readonly (byte R, byte G, byte B) DarkPrimaryText = (0x12, 0x12, 0x16);
-    private static readonly (byte R, byte G, byte B) DarkSecondaryText = (0x3A, 0x3A, 0x44);
-    private static readonly (byte R, byte G, byte B) DarkMutedText = (0x52, 0x52, 0x5E);
+    private static readonly (byte R, byte G, byte B) DarkPrimaryText = (0x14, 0x16, 0x1F);
+    private static readonly (byte R, byte G, byte B) DarkSecondaryText = (0x4E, 0x55, 0x66);
+    private static readonly (byte R, byte G, byte B) DarkMutedText = (0x5D, 0x64, 0x75);
 
     public static double GetRelativeLuminance(byte r, byte g, byte b)
     {
@@ -71,11 +71,11 @@ public static class ColorContrast
     {
         var bg = AppearanceValidator.TryParseRgb(backgroundHex, out var br, out var bgG, out var bb)
             ? (R: br, G: bgG, B: bb)
-            : (R: (byte)0x05, G: (byte)0x05, B: (byte)0x05);
+            : (R: (byte)0x07, G: (byte)0x08, B: (byte)0x0A);
 
         var accent = AppearanceValidator.TryParseRgb(accentHex, out var ar, out var ag, out var ab)
             ? (R: ar, G: ag, B: ab)
-            : (R: (byte)0x8B, G: (byte)0x9C, B: (byte)0xFF);
+            : (R: (byte)0x7A, G: (byte)0x97, B: (byte)0xFF);
 
         var useDarkText = ShouldUseDarkForeground(bg);
 
@@ -109,8 +109,8 @@ public static class ColorContrast
                 PrimaryText: LightPrimaryText,
                 SecondaryText: secondary,
                 MutedText: muted,
-                ElevatedSurface: ShiftColor(bg, 15),
-                SecondarySurface: ShiftColor(bg, 24),
+                ElevatedSurface: ShiftColor(bg, 11),
+                SecondarySurface: ShiftColor(bg, 17),
                 SubtleBorder: (0x24, 0xFF, 0xFF, 0xFF),
                 HoverSurface: (0x1A, 0xFF, 0xFF, 0xFF),
                 PressedSurface: (0x2B, 0xFF, 0xFF, 0xFF),
