@@ -448,6 +448,105 @@ public sealed class ClipboardViewModelTests
         });
     }
 
+    [Fact]
+    public void ClipboardControl_KeyboardNavigation25Entries_ScrollsIntoView_AndClearFlushesSearchUndo()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+            vm.EnableCommand.Execute(null);
+            for (var i = 1; i <= 25; i++)
+            {
+                service.Emit($"Entry #{i:00} — synthetic payload");
+            }
+
+            vm.TogglePinCommand.Execute(vm.Entries[24]);
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                var entriesList = (System.Windows.Controls.ListBox)control.FindName("EntriesList");
+                var listSv = FindVisualChild<System.Windows.Controls.ScrollViewer>(entriesList)!;
+                Assert.NotNull(listSv);
+                Assert.True(listSv.ScrollableHeight > 0);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Repeated Down reaches final entry and scrolls viewport down.
+                for (var i = 0; i < 24; i++)
+                {
+                    vm.MoveSelection(1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm.Entries[^1], vm.SelectedEntry);
+                Assert.True(listSv.VerticalOffset > 0);
+
+                // Repeated Up returns to first entry and scrolls viewport back to top.
+                for (var i = 0; i < 24; i++)
+                {
+                    vm.MoveSelection(-1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm.Entries[0], vm.SelectedEntry);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Typing into SearchBox then ConfirmClear must flush UndoStack so Undo cannot recover query.
+                var searchBox = (System.Windows.Controls.TextBox)control.FindName("SearchBox");
+                searchBox.Focus();
+                searchBox.AppendText("sensitive-query");
+                vm.SearchQuery = "sensitive-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm.RequestClearCommand.Execute(null);
+                vm.ConfirmClearCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static T? FindVisualChild<T>(System.Windows.DependencyObject parent) where T : System.Windows.DependencyObject
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private static System.Windows.ResourceDictionary CreateAppResources()
     {
         var rd = new System.Windows.ResourceDictionary();
