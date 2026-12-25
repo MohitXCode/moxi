@@ -12,11 +12,20 @@ namespace Moxi.App.ViewModels;
 /// </summary>
 public sealed partial class MediaViewModel : ObservableObject, IDisposable
 {
-    private static readonly Color FallbackAccent = Color.FromRgb(0x8B, 0x9C, 0xFF);
+    private static readonly Color FallbackAccent = Color.FromRgb(0x7A, 0x97, 0xFF);
+    private static readonly SolidColorBrush FrozenFallbackBrush = CreateFrozenBrush(FallbackAccent);
 
     private readonly IMediaSessionService _mediaService;
     private byte[]? _lastArtworkBytes;
+    private string _lastAccentHex = MediaAccentPolicy.DefaultAccentHex;
     private bool _disposed;
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var b = new SolidColorBrush(color);
+        b.Freeze();
+        return b;
+    }
 
     [ObservableProperty]
     private bool _hasActiveMedia;
@@ -26,6 +35,9 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isPaused;
+
+    [ObservableProperty]
+    private string _playbackStatusText = string.Empty;
 
     [ObservableProperty]
     private string _title = string.Empty;
@@ -43,7 +55,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     private bool _hasArtwork;
 
     [ObservableProperty]
-    private Brush _accentBrush = new SolidColorBrush(FallbackAccent);
+    private Brush _accentBrush = FrozenFallbackBrush;
 
     [ObservableProperty]
     private bool _canPlayPause;
@@ -78,6 +90,8 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     private MediaSessionSnapshot _snapshot = MediaSessionSnapshot.Empty;
     private bool _isUserSeeking;
     private long _snapshotSequence;
+    private long _seekSequence;
+    private int _commandInFlight;
 
     public event EventHandler? SeekCancelled;
 
@@ -119,6 +133,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
             !string.Equals(previousArtist, snapshot.Track.Artist, StringComparison.Ordinal)))
         {
             _isUserSeeking = false;
+            Interlocked.Increment(ref _seekSequence);
             SeekCancelled?.Invoke(this, EventArgs.Empty);
         }
 
@@ -127,6 +142,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
             HasActiveMedia = false;
             IsPlaying = false;
             IsPaused = false;
+            PlaybackStatusText = string.Empty;
             Title = string.Empty;
             Artist = string.Empty;
             SourceName = string.Empty;
@@ -148,10 +164,17 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         var track = snapshot.Track;
         HasActiveMedia = true;
         IsPlaying = snapshot.State == MediaPlaybackState.Playing;
-        IsPaused = snapshot.State == MediaPlaybackState.Paused;
-        Title = track.Title;
-        Artist = track.Artist;
-        SourceName = track.SourceName;
+        IsPaused = snapshot.State != MediaPlaybackState.Playing;
+        PlaybackStatusText = snapshot.State switch
+        {
+            MediaPlaybackState.Playing => "Playing",
+            MediaPlaybackState.Paused => "Paused",
+            MediaPlaybackState.Stopped => "Stopped",
+            _ => string.Empty,
+        };
+        Title = MediaAccentPolicy.NormalizeTitle(track.Title);
+        Artist = MediaAccentPolicy.NormalizeArtist(track.Artist);
+        SourceName = MediaAccentPolicy.NormalizeSource(track.SourceName);
 
         CanPlayPause = snapshot.Capabilities.CanPlayPause;
         CanSkipNext = snapshot.Capabilities.CanSkipNext;
@@ -160,7 +183,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         HasKnownDuration = track.HasKnownDuration;
         DurationText = track.HasKnownDuration ? MediaProgressCalculator.FormatTime(track.Duration) : "Live";
 
-        if (!ReferenceEquals(_lastArtworkBytes, track.ArtworkBytes))
+        if (!AreSameArtworkBytes(_lastArtworkBytes, track.ArtworkBytes))
         {
             _lastArtworkBytes = track.ArtworkBytes;
             Artwork = DecodeArtwork(track.ArtworkBytes);
@@ -191,6 +214,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         }
 
         _isUserSeeking = true;
+        Interlocked.Increment(ref _seekSequence);
     }
 
     public void PreviewSeek(double fraction)
@@ -213,6 +237,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var seq = Interlocked.Read(ref _seekSequence);
         _isUserSeeking = false;
         if (!_snapshot.HasActiveSession || _snapshot.Track is null || !CanSeek)
         {
@@ -221,6 +246,10 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
 
         var target = MediaProgressCalculator.FractionToPosition(fraction, _snapshot.Track.Duration);
         await _mediaService.SeekAsync(target);
+        if (_disposed || seq != Interlocked.Read(ref _seekSequence))
+        {
+            return;
+        }
     }
 
     public void CancelSeek()
@@ -231,6 +260,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         }
 
         _isUserSeeking = false;
+        Interlocked.Increment(ref _seekSequence);
         RefreshProgress(DateTimeOffset.UtcNow);
         SeekCancelled?.Invoke(this, EventArgs.Empty);
     }
@@ -238,27 +268,54 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task TogglePlayPauseAsync()
     {
-        if (CanPlayPause)
+        if (!CanPlayPause || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
         {
             await _mediaService.TogglePlayPauseAsync();
+        }
+        finally
+        {
+            Volatile.Write(ref _commandInFlight, 0);
         }
     }
 
     [RelayCommand]
     private async Task SkipNextAsync()
     {
-        if (CanSkipNext)
+        if (!CanSkipNext || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
         {
             await _mediaService.SkipNextAsync();
+        }
+        finally
+        {
+            Volatile.Write(ref _commandInFlight, 0);
         }
     }
 
     [RelayCommand]
     private async Task SkipPreviousAsync()
     {
-        if (CanSkipPrevious)
+        if (!CanSkipPrevious || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
         {
             await _mediaService.SkipPreviousAsync();
+        }
+        finally
+        {
+            Volatile.Write(ref _commandInFlight, 0);
         }
     }
 
@@ -332,25 +389,42 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
 
     private void SetAccent(string? hex)
     {
-        var color = FallbackAccent;
-        if (!string.IsNullOrWhiteSpace(hex))
+        var safeHex = MediaAccentPolicy.ResolveSafeAccentHex(hex);
+        if (string.Equals(_lastAccentHex, safeHex, StringComparison.OrdinalIgnoreCase))
         {
-            try
-            {
-                if (ColorConverter.ConvertFromString(hex) is Color parsed)
-                {
-                    color = parsed;
-                }
-            }
-            catch (FormatException)
-            {
-                color = FallbackAccent;
-            }
+            return;
         }
 
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        AccentBrush = brush;
+        _lastAccentHex = safeHex;
+        var color = FallbackAccent;
+        try
+        {
+            if (ColorConverter.ConvertFromString(safeHex) is Color parsed)
+            {
+                color = parsed;
+            }
+        }
+        catch (FormatException)
+        {
+            color = FallbackAccent;
+        }
+
+        AccentBrush = CreateFrozenBrush(color);
+    }
+
+    private static bool AreSameArtworkBytes(byte[]? left, byte[]? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Length != right.Length)
+        {
+            return false;
+        }
+
+        return left.Length <= 65536 && left.AsSpan().SequenceEqual(right);
     }
 
     private static BitmapImage? DecodeArtwork(byte[]? bytes)

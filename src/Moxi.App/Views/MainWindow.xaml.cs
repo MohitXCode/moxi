@@ -1594,12 +1594,19 @@ public partial class MainWindow : Window
         SessionMenu.Items.Clear();
         foreach (var session in _viewModel.Media.AvailableSessions)
         {
+            var stateText = session.State == MediaPlaybackState.Playing ? "Playing" : "Paused";
+            var label = string.IsNullOrWhiteSpace(session.TrackTitle)
+                ? $"{session.SourceName} ({stateText})"
+                : $"{session.SourceName} — {session.TrackTitle}";
             var item = new MenuItem
             {
-                Header = session.IsCurrent ? $"●  {session.SourceName}" : session.SourceName,
+                Header = session.IsCurrent ? $"●  {label}" : label,
                 Style = (Style)FindResource("MoxiMenuItemStyle"),
                 Tag = session.SessionId,
             };
+            System.Windows.Automation.AutomationProperties.SetName(
+                item,
+                $"{session.SourceName}, {stateText}{(session.IsCurrent ? ", active" : string.Empty)}");
             item.Click += async (_, _) =>
             {
                 if (item.Tag is string id)
@@ -1610,8 +1617,20 @@ public partial class MainWindow : Window
             SessionMenu.Items.Add(item);
         }
 
+        SessionMenu.PlacementTarget = SessionSwitcherButton;
+        SessionMenu.Closed -= OnSessionMenuClosed;
+        SessionMenu.Closed += OnSessionMenuClosed;
         SessionMenu.IsOpen = true;
         e.Handled = true;
+    }
+
+    private void OnSessionMenuClosed(object sender, RoutedEventArgs e)
+    {
+        SessionMenu.Closed -= OnSessionMenuClosed;
+        if (SessionSwitcherButton.IsVisible)
+        {
+            SessionSwitcherButton.Focus();
+        }
     }
 
     private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding, bool isTabResizeOnly = false)
