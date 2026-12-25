@@ -221,9 +221,17 @@ public partial class MediaPlayerControl : UserControl
 
         var fraction = Math.Clamp(_viewModel.ProgressFraction, 0.0, 1.0);
         var fillWidth = trackWidth * fraction;
+        var emphasized = _viewModel.CanSeek && (_isDragging || _isHoveringSeek || SeekTrackHost.IsKeyboardFocused);
+        var trackHeight = emphasized ? 4.5 : 3.0;
+        var trackRadius = trackHeight / 2.0;
+        SeekBgTrack.Height = trackHeight;
+        SeekBgTrack.CornerRadius = new CornerRadius(trackRadius);
+        SeekFill.Height = trackHeight;
+        SeekFill.CornerRadius = new CornerRadius(trackRadius);
         SeekFill.Width = fillWidth;
         SeekThumbTransform.X = Math.Clamp(fillWidth - 5.0, 0.0, Math.Max(0.0, trackWidth - 10.0));
-        SeekThumb.Opacity = _viewModel.CanSeek && (_isDragging || _isHoveringSeek || SeekTrackHost.IsKeyboardFocused) ? 1.0 : 0.0;
+        SeekThumb.Opacity = emphasized ? 1.0 : 0.0;
+        SeekTrackHost.Opacity = _viewModel.CanSeek ? 1.0 : 0.45;
         SeekTrackHost.Cursor = _viewModel.CanSeek ? Cursors.Hand : Cursors.Arrow;
     }
 
