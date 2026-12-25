@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Moxi.App.Controls;
@@ -128,6 +129,156 @@ public sealed class PremiumMediaPlayerTests
             control.SettleArtworkTransition();
             Assert.False(control.IsSeeking);
         });
+    }
+
+    [Fact]
+    public void MainWindow_ExplicitEmptyMediaNavigation_HighContrast_AndDelayedSeekRejection()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new Moxi.Core.Configuration.MoxiSettingsService(new InMemorySettingsStore());
+            var winSvc = new StubWindowService();
+            var themeSvc = new Moxi.App.Services.ThemeService();
+            var sm = new Moxi.Core.Notch.NotchStateMachine();
+            var mediaSvc = new StubMediaService();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new Moxi.Core.Clipboard.ClipboardHistory()),
+                new ShelfViewModel(new Moxi.Core.Shelf.FileShelf(), new StubShellService()),
+                new NotesViewModel(new Moxi.Core.Notes.NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new Moxi.Core.Timer.FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new Moxi.App.Services.SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new Moxi.Platform.Windows.TrayIconService();
+            using var hk = new Moxi.Platform.Windows.GlobalHotkeyService();
+            using var pw = new Moxi.Platform.Windows.DisplayPowerMonitor();
+
+            var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            win.Show();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            // Explicit Media selection without active session shows EmptyMediaPanel and "Media" header
+            sm.RequestExpand();
+            win.SettleMotionImmediately();
+            var activateTab = typeof(Moxi.App.Views.MainWindow).GetMethod("ActivateTab", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            activateTab.Invoke(win, [NotchTab.Media, true]);
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            var mediaPlayer = (MediaPlayerControl)win.FindName("MediaPlayer");
+            var emptyPanel = (FrameworkElement)mediaPlayer.FindName("EmptyMediaPanel");
+            var headerTitle = (TextBlock)win.FindName("HeaderTitleText");
+            Assert.Equal(Visibility.Visible, mediaPlayer.Visibility);
+            Assert.Equal(Visibility.Visible, emptyPanel.Visibility);
+            Assert.Equal("Media", headerTitle.Text);
+
+            // High Contrast overrides EffectiveAccentBrush and restores artwork accent when disabled
+            var art = CreatePngBytes(236, 72, 153);
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Track", "Artist", "Spotify", art, "#EC4899", TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            var applyHc = typeof(Moxi.App.Services.ThemeService).GetMethod("Apply", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            applyHc.Invoke(themeSvc, [settingsSvc.Current, true]);
+            Assert.Same(SystemColors.HighlightBrush, vm.Media.EffectiveAccentBrush);
+
+            applyHc.Invoke(themeSvc, [settingsSvc.Current, false]);
+            Assert.Same(vm.Media.AccentBrush, vm.Media.EffectiveAccentBrush);
+
+            win.Close();
+        });
+    }
+
+    [Fact]
+    public void MediaViewModel_AndControl_ReleaseReplacedArtworkReferences()
+    {
+        WeakReference? oldBitmapRef = null;
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var svc = new StubMediaService();
+            using var vm = new MediaViewModel(svc);
+            var control = new MediaPlayerControl { DataContext = vm, Width = 352 };
+            control.Measure(new Size(352, 200));
+            control.Arrange(new Rect(0, 0, 352, 160));
+            control.UpdateLayout();
+
+            var firstArt = CreatePngBytes(122, 151, 255);
+            svc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("First", "Artist", "Spotify", firstArt, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            control.UpdateLayout();
+            oldBitmapRef = new WeakReference(vm.Artwork);
+
+            for (var i = 0; i < 500; i++)
+            {
+                var nextArt = CreatePngBytes((byte)(10 + (i % 200)), (byte)(40 + (i % 180)), 220);
+                svc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                    new MediaTrack($"Track {i}", "Artist", "Spotify", nextArt, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow),
+                    new MediaCapabilities(true, true, true, true)));
+            }
+
+            control.SettleArtworkTransition();
+            control.DataContext = null;
+            control.UpdateLayout();
+        });
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(oldBitmapRef!.IsAlive);
+    }
+
+    private sealed class InMemorySettingsStore : Moxi.Core.Configuration.ISettingsStore
+    {
+        private Moxi.Core.Configuration.MoxiSettings _s = new();
+        public Task<Moxi.Core.Configuration.MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_s);
+        public Task SaveAsync(Moxi.Core.Configuration.MoxiSettings s, CancellationToken ct = default) { _s = s; return Task.CompletedTask; }
+    }
+    private sealed class StubWindowService : Moxi.Core.Platform.IPlatformWindowService
+    {
+        public event EventHandler? DisplaySettingsChanged { add { } remove { } }
+        public event EventHandler? SystemSuspended { add { } remove { } }
+        public event EventHandler? SystemResumed { add { } remove { } }
+        public event EventHandler? SessionLocked { add { } remove { } }
+        public event EventHandler? SessionUnlocked { add { } remove { } }
+        public IReadOnlyList<Moxi.Core.Platform.DisplayInfo> GetDisplays() => [new(@"\\.\DISPLAY1", true, 1920, 1080, 1, 1, 0, 0, 0, 0, 1920, 1032)];
+        public bool ShouldReduceMotion() => false;
+    }
+    private sealed class StubClipboardService : Moxi.Core.Clipboard.IClipboardService
+    {
+        public event EventHandler<Moxi.Core.Clipboard.ClipboardCapture>? TextCaptured { add { } remove { } }
+        public bool IsMonitoring => false;
+        public bool IsPaused => false;
+        public bool StartMonitoring() => false;
+        public void StopMonitoring() { }
+        public void SetPaused(bool paused) { }
+        public bool TrySetText(string text) => false;
+        public void CancelPendingCaptures() { }
+        public void ClearSuppressionState() { }
+        public void Dispose() { }
+    }
+    private sealed class StubNoteStore : Moxi.Core.Notes.INoteStore
+    {
+        public Task<Moxi.Core.Notes.NoteLoadResult> LoadAsync(CancellationToken ct = default) => Task.FromResult(new Moxi.Core.Notes.NoteLoadResult([]));
+        public Task SaveAsync(IReadOnlyList<Moxi.Core.Notes.Note> notes, CancellationToken ct = default) => Task.CompletedTask;
+    }
+    private sealed class StubTimerStore : Moxi.Core.Timer.IFocusTimerStore
+    {
+        public Task<Moxi.Core.Timer.FocusTimerLoadResult> LoadAsync(CancellationToken ct = default) => Task.FromResult(new Moxi.Core.Timer.FocusTimerLoadResult(null));
+        public Task SaveAsync(Moxi.Core.Timer.FocusTimerSnapshot snapshot, CancellationToken ct = default) => Task.CompletedTask;
+    }
+    private sealed class StubShellService : Moxi.Core.Shelf.IShellFileService
+    {
+        public Moxi.Core.Shelf.ShellPathMetadata? InspectPath(string path) => null;
+        public bool RevealInExplorer(string fullPath) => false;
+    }
+    private sealed class StubMonitorProvider : Moxi.Core.Monitoring.ISystemMetricsProvider
+    {
+        public Moxi.Core.Monitoring.SystemMetricsSnapshot Sample() => Moxi.Core.Monitoring.SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow);
+        public void ResetBaselines() { }
+        public void Dispose() { }
     }
 
     private static byte[] CreatePngBytes(byte r, byte g, byte b)

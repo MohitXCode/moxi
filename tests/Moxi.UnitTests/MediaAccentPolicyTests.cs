@@ -13,13 +13,38 @@ public sealed class MediaAccentPolicyTests
     [InlineData("#FAFAFA", MediaAccentPolicy.DefaultAccentHex)]
     [InlineData("#808080", MediaAccentPolicy.DefaultAccentHex)]
     [InlineData("#10FF0000", MediaAccentPolicy.DefaultAccentHex)]
-    [InlineData("#2030FF", "#2030FF")]
-    [InlineData("#203060", "#585860")]
+    [InlineData("#2030FF", "#3245FF")]
+    [InlineData("#203060", "#4D64B0")]
     [InlineData("#7A97FF", "#7A97FF")]
     [InlineData(" #4361EE ", "#4361EE")]
     public void ResolveSafeAccentHex_EnforcesContrastAndValidFallbacks(string? input, string expected)
     {
         Assert.Equal(expected, MediaAccentPolicy.ResolveSafeAccentHex(input));
+    }
+
+    [Theory]
+    [InlineData("#000000", "#12141A")]
+    [InlineData("#FFFFFF", "#12141A")]
+    [InlineData("#000080", "#12141A")]
+    [InlineData("#0000FF", "#12141A")]
+    [InlineData("#FF0000", "#12141A")]
+    [InlineData("#00FF00", "#12141A")]
+    [InlineData("#777777", "#12141A")]
+    [InlineData("#7A97FF", "#12141A")]
+    [InlineData("#4361EE", "#12141A")]
+    [InlineData("#0D1018", "#07080A")]
+    [InlineData("#7A97FF", "#F5F6FA")]
+    [InlineData("#FAFAFA", "#F5F6FA")]
+    [InlineData("#10FF0000", "#181B23")]
+    [InlineData("invalid", "#07080A")]
+    public void ResolveSafeAccentHex_AlwaysMeetsMinimumUiContrastOnDarkAndLightSurfaces(string candidate, string surface)
+    {
+        var resolved = MediaAccentPolicy.ResolveSafeAccentHex(candidate, surface);
+        Assert.True(Moxi.Core.Configuration.AppearanceValidator.TryParseRgb(resolved, out var r, out var g, out var b));
+        Assert.True(Moxi.Core.Configuration.AppearanceValidator.TryParseRgb(surface, out var br, out var bg, out var bb));
+        var ratio = Moxi.Core.Configuration.ColorContrast.GetContrastRatio((r, g, b), (br, bg, bb));
+        Assert.True(ratio >= Moxi.Core.Configuration.ColorContrast.LargeTextOrUiAaRatio,
+            $"Expected >= 3.0 contrast for {candidate} -> {resolved} on {surface}, got {ratio:F2}");
     }
 
     [Theory]
