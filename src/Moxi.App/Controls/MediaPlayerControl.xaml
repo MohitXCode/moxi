@@ -196,7 +196,7 @@
           <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
             <Ellipse Width="5"
                      Height="5"
-                     Fill="{Binding AccentBrush}"
+                     Fill="{Binding EffectiveAccentBrush}"
                      VerticalAlignment="Center"
                      Margin="0,0,6,0" />
             <TextBlock Text="{Binding SourceName}"
@@ -264,7 +264,7 @@
                   CornerRadius="1.5"
                   HorizontalAlignment="Left"
                   VerticalAlignment="Center"
-                  Background="{Binding AccentBrush}"
+                  Background="{Binding EffectiveAccentBrush}"
                   Width="0" />
           <Ellipse x:Name="SeekThumb"
                    Width="10"
@@ -272,7 +272,7 @@
                    HorizontalAlignment="Left"
                    VerticalAlignment="Center"
                    Fill="{DynamicResource MoxiPrimaryTextBrush}"
-                   Stroke="{Binding AccentBrush}"
+                   Stroke="{Binding EffectiveAccentBrush}"
                    StrokeThickness="1.5"
                    Opacity="0"
                    IsHitTestVisible="False">

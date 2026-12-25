@@ -31,6 +31,8 @@ public sealed class ThemeService : IDisposable
 
     public bool IsEffectiveDarkTheme { get; private set; } = true;
 
+    public bool IsHighContrastActive { get; private set; }
+
     public void StartListening()
     {
         lock (_sync)
@@ -85,6 +87,7 @@ public sealed class ThemeService : IDisposable
         }
 
         IsEffectiveDarkTheme = isDark;
+        IsHighContrastActive = isHighContrast;
 
         var app = Application.Current;
         if (app is not null)

@@ -218,7 +218,10 @@ public partial class MainWindow : Window
     {
         await _viewModel.LoadSettingsAsync();
         _themeService.StartListening();
+        _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
         _themeService.Apply(_viewModel.CurrentSettings);
+        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+        _viewModel.Media.SetNotchBackgroundHex(_viewModel.CurrentSettings.Appearance.NotchBackgroundHex);
         ApplyCurrentNotchGeometry();
         RebuildWidgetNavigation(_viewModel.CurrentSettings.Widgets);
         _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
@@ -335,6 +338,7 @@ public partial class MainWindow : Window
 
         _shortcutService?.Dispose();
         _settingsWindowService.Dispose();
+        _themeService.EffectiveThemeChanged -= OnEffectiveThemeChanged;
         _themeService.Dispose();
         _viewModel.Monitor.Dispose();
         _viewModel.Timer.Dispose();
@@ -720,6 +724,8 @@ public partial class MainWindow : Window
     private void OnAppSettingsChanged(object? sender, MoxiSettings settings)
     {
         _themeService.Apply(settings);
+        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+        _viewModel.Media.SetNotchBackgroundHex(settings.Appearance.NotchBackgroundHex);
         void ApplyNav()
         {
             var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
@@ -927,7 +933,10 @@ public partial class MainWindow : Window
                 {
                     _viewModel.ActiveTab = NotchTab.Media;
                 }
-                else if (!_viewModel.Media.HasActiveMedia && _viewModel.ActiveTab == NotchTab.Media)
+                else if (!_viewModel.Media.HasActiveMedia
+                    && _viewModel.ActiveTab == NotchTab.Media
+                    && !_navCoordinator.UserManuallySelectedInSession
+                    && !IsUserInteractingOrFocused())
                 {
                     _viewModel.ActiveTab = NotchTab.Home;
                 }
@@ -1249,13 +1258,10 @@ public partial class MainWindow : Window
         var homeSpec = _viewModel.ResolveHomePresentation();
         ExpandedClockContent.ApplyPresentation(homeSpec, _viewModel.Media.IsPlaying, _viewModel.Timer.IsRunning);
 
-        // Expanded notch shows whichever tab the user (or auto-media fallback) selected.
+        // Expanded notch shows whichever tab the user (or auto-media fallback) selected,
+        // including the dedicated Media empty state when Media is selected without an active session.
         ExpandedClockContent.Visibility = activeTab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
-        MediaPlayer.Visibility = activeTab == NotchTab.Media && hasMedia ? Visibility.Visible : Visibility.Collapsed;
-        if (activeTab == NotchTab.Media && !hasMedia)
-        {
-            ExpandedClockContent.Visibility = Visibility.Visible;
-        }
+        MediaPlayer.Visibility = activeTab == NotchTab.Media ? Visibility.Visible : Visibility.Collapsed;
 
         ClipboardPanel.Visibility = activeTab == NotchTab.Clipboard ? Visibility.Visible : Visibility.Collapsed;
         ShelfPanel.Visibility = activeTab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
@@ -1292,19 +1298,25 @@ public partial class MainWindow : Window
             NavMoreButton.Visibility = Visibility.Visible;
         }
 
-        if (activeTab == NotchTab.Media && hasMedia)
+        if (activeTab == NotchTab.Media)
         {
-            if (!string.Equals(HeaderTitleText.Text, _viewModel.Media.SourceName, StringComparison.Ordinal))
+            var mediaDisplay = NotchNavigationCatalog.Get(NotchTab.Media).DisplayName;
+            if (!string.Equals(HeaderTitleText.Text, mediaDisplay, StringComparison.Ordinal))
             {
-                HeaderTitleText.Text = _viewModel.Media.SourceName;
+                HeaderTitleText.Text = mediaDisplay;
             }
 
-            if (!ReferenceEquals(HeaderAccentDot.Fill, _viewModel.Media.AccentBrush))
+            var headerDotBrush = hasMedia
+                ? _viewModel.Media.EffectiveAccentBrush
+                : (Brush)FindResource("MoxiAccentBrush");
+            if (!ReferenceEquals(HeaderAccentDot.Fill, headerDotBrush))
             {
-                HeaderAccentDot.Fill = _viewModel.Media.AccentBrush;
+                HeaderAccentDot.Fill = headerDotBrush;
             }
 
-            var multiVis = _viewModel.Media.HasMultipleSessions ? Visibility.Visible : Visibility.Collapsed;
+            var multiVis = hasMedia && _viewModel.Media.HasMultipleSessions
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             if (SessionSwitcherButton.Visibility != multiVis)
             {
                 SessionSwitcherButton.Visibility = multiVis;
@@ -1589,8 +1601,18 @@ public partial class MainWindow : Window
         UpdateMonitorSampling();
     }
 
+    private void OnEffectiveThemeChanged(object? sender, bool _)
+    {
+        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+        if (IsInitialized)
+        {
+            SyncMediaPresentation();
+        }
+    }
+
     private void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
     {
+        _ = _viewModel.Media.RefreshAsync();
         SessionMenu.Items.Clear();
         foreach (var session in _viewModel.Media.AvailableSessions)
         {

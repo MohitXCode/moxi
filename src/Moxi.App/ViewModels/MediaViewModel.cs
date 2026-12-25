@@ -18,6 +18,8 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     private readonly IMediaSessionService _mediaService;
     private byte[]? _lastArtworkBytes;
     private string _lastAccentHex = MediaAccentPolicy.DefaultAccentHex;
+    private string? _notchBackgroundHex;
+    private bool _isHighContrast = System.Windows.SystemParameters.HighContrast;
     private bool _disposed;
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
@@ -55,7 +57,32 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     private bool _hasArtwork;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveAccentBrush))]
     private Brush _accentBrush = FrozenFallbackBrush;
+
+    public Brush EffectiveAccentBrush => _isHighContrast ? System.Windows.SystemColors.HighlightBrush : AccentBrush;
+
+    public void SetHighContrast(bool isHighContrast)
+    {
+        if (_isHighContrast == isHighContrast)
+        {
+            return;
+        }
+
+        _isHighContrast = isHighContrast;
+        OnPropertyChanged(nameof(EffectiveAccentBrush));
+    }
+
+    public void SetNotchBackgroundHex(string? notchBackgroundHex)
+    {
+        if (string.Equals(_notchBackgroundHex, notchBackgroundHex, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _notchBackgroundHex = notchBackgroundHex;
+        SetAccent(_snapshot.Track?.AccentHex, forceRecompute: true);
+    }
 
     [ObservableProperty]
     private bool _canPlayPause;
@@ -121,6 +148,13 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         var previousTitle = _snapshot.Track?.Title;
         var previousArtist = _snapshot.Track?.Artist;
         _snapshot = snapshot;
+
+        // Reset in-flight command ownership when the active session changes so a delayed command
+        // from an old session cannot block controls on the replacement session.
+        if (!string.Equals(previousSessionId, snapshot.SessionId, StringComparison.Ordinal))
+        {
+            Interlocked.Exchange(ref _commandInFlight, 0);
+        }
 
         // If the session or track changes mid-seek, cancel seeking cleanly so stale seek commits cannot target the new track.
         if (_isUserSeeking && (
@@ -238,6 +272,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         }
 
         var seq = Interlocked.Read(ref _seekSequence);
+        var sessionId = _snapshot.SessionId;
         _isUserSeeking = false;
         if (!_snapshot.HasActiveSession || _snapshot.Track is null || !CanSeek)
         {
@@ -245,11 +280,21 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         }
 
         var target = MediaProgressCalculator.FractionToPosition(fraction, _snapshot.Track.Duration);
-        await _mediaService.SeekAsync(target);
-        if (_disposed || seq != Interlocked.Read(ref _seekSequence))
+        try
+        {
+            await _mediaService.SeekAsync(target);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // Swallow native rejection/disappearance and reconcile timeline below if still on same session.
+        }
+
+        if (_disposed || seq != Interlocked.Read(ref _seekSequence) || !string.Equals(sessionId, _snapshot.SessionId, StringComparison.Ordinal))
         {
             return;
         }
+
+        RefreshProgress(DateTimeOffset.UtcNow);
     }
 
     public void CancelSeek()
@@ -387,10 +432,10 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         HasMultipleSessions = sessions.Count > 1;
     }
 
-    private void SetAccent(string? hex)
+    private void SetAccent(string? hex, bool forceRecompute = false)
     {
-        var safeHex = MediaAccentPolicy.ResolveSafeAccentHex(hex);
-        if (string.Equals(_lastAccentHex, safeHex, StringComparison.OrdinalIgnoreCase))
+        var safeHex = MediaAccentPolicy.ResolveSafeAccentHex(hex, _notchBackgroundHex);
+        if (!forceRecompute && string.Equals(_lastAccentHex, safeHex, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

@@ -137,7 +137,7 @@
                        Maximum="1"
                        Value="{Binding Media.ProgressFraction, Mode=OneWay}"
                        Background="{DynamicResource MoxiElevatedSurfaceBrush}"
-                       Foreground="{Binding Media.AccentBrush}"
+                       Foreground="{Binding Media.EffectiveAccentBrush}"
                        BorderThickness="0" />
         </Grid>
       </Border>
