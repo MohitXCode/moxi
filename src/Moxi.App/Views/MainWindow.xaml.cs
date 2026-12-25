@@ -109,6 +109,8 @@ public partial class MainWindow : Window
     private bool _isShutdownInProgress;
     private bool _animating;
     private DateTime _lastHoverExpandUtc;
+    private CancellationTokenSource? _sessionSwitcherRefreshCts;
+    private string? _lastSessionMenuSignature;
 
     public MainWindow(
         NotchViewModel viewModel,
@@ -347,6 +349,10 @@ public partial class MainWindow : Window
         _clipboardService.Dispose();
         _viewModel.Shelf.Dispose();
         _viewModel.Media.Dispose();
+        _sessionSwitcherRefreshCts?.Cancel();
+        _sessionSwitcherRefreshCts?.Dispose();
+        _sessionSwitcherRefreshCts = null;
+
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
     }
@@ -919,8 +925,18 @@ public partial class MainWindow : Window
             or nameof(MediaViewModel.Title)
             or nameof(MediaViewModel.SourceName)
             or nameof(MediaViewModel.AccentBrush)
-            or nameof(MediaViewModel.HasMultipleSessions))
+            or nameof(MediaViewModel.HasMultipleSessions)
+            or nameof(MediaViewModel.AvailableSessions))
         {
+            if (e.PropertyName == nameof(MediaViewModel.AvailableSessions))
+            {
+                if (SessionMenu.IsOpen)
+                {
+                    PopulateSessionMenuItems();
+                }
+
+                return;
+            }
             if (e.PropertyName == nameof(MediaViewModel.HasActiveMedia))
             {
                 var layout = _viewModel.CurrentSettings.Widgets;
@@ -1610,11 +1626,98 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
+    private async void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
     {
-        _ = _viewModel.Media.RefreshAsync();
+        e.Handled = true;
+        CancelSessionSwitcherRefresh();
+
+        var cts = new CancellationTokenSource();
+        _sessionSwitcherRefreshCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            var refreshTask = _viewModel.Media.RefreshAsync(token);
+            if (!refreshTask.IsCompleted)
+            {
+                await Task.WhenAny(refreshTask, Task.Delay(120, token));
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(token));
+            return;
+        }
+
+        CompleteSessionSwitcherOpen(token);
+    }
+
+    private void CompleteSessionSwitcherOpen(CancellationToken token)
+    {
+        if (token.IsCancellationRequested || _isExiting)
+        {
+            return;
+        }
+
+        _lastSessionMenuSignature = null;
+        if (!PopulateSessionMenuItems())
+        {
+            return;
+        }
+
+        SessionMenu.PlacementTarget = SessionSwitcherButton;
+        SessionMenu.Closed -= OnSessionMenuClosed;
+        SessionMenu.Closed += OnSessionMenuClosed;
+        SessionMenu.IsOpen = true;
+    }
+
+    private bool PopulateSessionMenuItems()
+    {
+        var sessions = _viewModel.Media.AvailableSessions;
+        if (sessions.Count == 0)
+        {
+            _lastSessionMenuSignature = null;
+            if (SessionMenu.IsOpen)
+            {
+                SessionMenu.IsOpen = false;
+            }
+
+            return false;
+        }
+
+        var signature = string.Join(
+            "|",
+            sessions.Select(static s => $"{s.SessionId}\t{s.SourceName}\t{(int)s.State}\t{s.IsCurrent}\t{s.TrackTitle}"));
+        if (string.Equals(_lastSessionMenuSignature, signature, StringComparison.Ordinal))
+        {
+            return SessionMenu.Items.Count > 0;
+        }
+
+        _lastSessionMenuSignature = signature;
+        string? focusedSessionId = null;
+        if (SessionMenu.IsOpen)
+        {
+            foreach (var existing in SessionMenu.Items.OfType<MenuItem>())
+            {
+                if (existing.IsKeyboardFocused && existing.Tag is string id)
+                {
+                    focusedSessionId = id;
+                    break;
+                }
+            }
+        }
+
         SessionMenu.Items.Clear();
-        foreach (var session in _viewModel.Media.AvailableSessions)
+        MenuItem? itemToFocus = null;
+        foreach (var session in sessions)
         {
             var stateText = session.State == MediaPlaybackState.Playing ? "Playing" : "Paused";
             var label = string.IsNullOrWhiteSpace(session.TrackTitle)
@@ -1637,22 +1740,38 @@ public partial class MainWindow : Window
                 }
             };
             SessionMenu.Items.Add(item);
+
+            if (focusedSessionId is not null
+                && string.Equals(session.SessionId, focusedSessionId, StringComparison.OrdinalIgnoreCase))
+            {
+                itemToFocus = item;
+            }
         }
 
-        SessionMenu.PlacementTarget = SessionSwitcherButton;
-        SessionMenu.Closed -= OnSessionMenuClosed;
-        SessionMenu.Closed += OnSessionMenuClosed;
-        SessionMenu.IsOpen = true;
-        e.Handled = true;
+        if (focusedSessionId is not null)
+        {
+            (itemToFocus ?? SessionMenu.Items.OfType<MenuItem>().FirstOrDefault())?.Focus();
+        }
+
+        return SessionMenu.Items.Count > 0;
     }
 
     private void OnSessionMenuClosed(object sender, RoutedEventArgs e)
     {
         SessionMenu.Closed -= OnSessionMenuClosed;
+        CancelSessionSwitcherRefresh();
+        _lastSessionMenuSignature = null;
         if (SessionSwitcherButton.IsVisible)
         {
             SessionSwitcherButton.Focus();
         }
+    }
+
+    private void CancelSessionSwitcherRefresh()
+    {
+        _sessionSwitcherRefreshCts?.Cancel();
+        _sessionSwitcherRefreshCts?.Dispose();
+        _sessionSwitcherRefreshCts = null;
     }
 
     private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding, bool isTabResizeOnly = false)
@@ -2198,8 +2317,15 @@ public partial class MainWindow : Window
         _ = ExitApplicationAsync();
     }
 
-    private async Task ExitApplicationAsync()
+    private Task<bool> ExitApplicationAsync() => ExitApplicationCoreAsync(shutdownApplication: true);
+
+    internal async Task<bool> ExitApplicationCoreAsync(bool shutdownApplication = true)
     {
+        if (_isShutdownInProgress)
+        {
+            return false;
+        }
+
         _isShutdownInProgress = true;
         try
         {
@@ -2249,12 +2375,17 @@ public partial class MainWindow : Window
 
             if (!canExit)
             {
-                return;
+                return false;
             }
 
             _isExiting = true;
             Close();
-            Application.Current.Shutdown(0);
+            if (shutdownApplication)
+            {
+                Application.Current?.Shutdown(0);
+            }
+
+            return true;
         }
         finally
         {

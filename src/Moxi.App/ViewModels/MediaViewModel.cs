@@ -118,7 +118,8 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     private bool _isUserSeeking;
     private long _snapshotSequence;
     private long _seekSequence;
-    private int _commandInFlight;
+    private long _activeCommandId;
+    private long _nextCommandId;
 
     public event EventHandler? SeekCancelled;
 
@@ -153,7 +154,7 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
         // from an old session cannot block controls on the replacement session.
         if (!string.Equals(previousSessionId, snapshot.SessionId, StringComparison.Ordinal))
         {
-            Interlocked.Exchange(ref _commandInFlight, 0);
+            Interlocked.Exchange(ref _activeCommandId, 0);
         }
 
         // If the session or track changes mid-seek, cancel seeking cleanly so stale seek commits cannot target the new track.
@@ -311,56 +312,41 @@ public sealed partial class MediaViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task TogglePlayPauseAsync()
-    {
-        if (!CanPlayPause || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
-        {
-            return;
-        }
-
-        try
-        {
-            await _mediaService.TogglePlayPauseAsync();
-        }
-        finally
-        {
-            Volatile.Write(ref _commandInFlight, 0);
-        }
-    }
+    private Task TogglePlayPauseAsync() =>
+        ExecutePlaybackCommandAsync(CanPlayPause, () => _mediaService.TogglePlayPauseAsync());
 
     [RelayCommand]
-    private async Task SkipNextAsync()
-    {
-        if (!CanSkipNext || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
-        {
-            return;
-        }
-
-        try
-        {
-            await _mediaService.SkipNextAsync();
-        }
-        finally
-        {
-            Volatile.Write(ref _commandInFlight, 0);
-        }
-    }
+    private Task SkipNextAsync() =>
+        ExecutePlaybackCommandAsync(CanSkipNext, () => _mediaService.SkipNextAsync());
 
     [RelayCommand]
-    private async Task SkipPreviousAsync()
+    private Task SkipPreviousAsync() =>
+        ExecutePlaybackCommandAsync(CanSkipPrevious, () => _mediaService.SkipPreviousAsync());
+
+    private async Task ExecutePlaybackCommandAsync(bool canExecute, Func<Task> operation)
     {
-        if (!CanSkipPrevious || Interlocked.CompareExchange(ref _commandInFlight, 1, 0) != 0)
+        if (_disposed || !canExecute)
+        {
+            return;
+        }
+
+        var commandId = Interlocked.Increment(ref _nextCommandId);
+        if (Interlocked.CompareExchange(ref _activeCommandId, commandId, 0) != 0)
         {
             return;
         }
 
         try
         {
-            await _mediaService.SkipPreviousAsync();
+            await operation();
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // Native session disappearance, cancellation, or COM rejection is reconciled via snapshot events.
         }
         finally
         {
-            Volatile.Write(ref _commandInFlight, 0);
+            Interlocked.CompareExchange(ref _activeCommandId, 0, commandId);
         }
     }
 
