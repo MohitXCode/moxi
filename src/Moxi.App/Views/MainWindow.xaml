@@ -134,7 +134,8 @@
                  VerticalAlignment="Center"
                  Visibility="Collapsed"
                  DataContext="{Binding Media}">
-        <Border DockPanel.Dock="Left"
+        <Border x:Name="CollapsedMediaArtworkBorder"
+                DockPanel.Dock="Left"
                 Width="20"
                 Height="20"
                 CornerRadius="6"
@@ -214,7 +215,7 @@
         <!-- Center content: safe trimmed track title OR privacy-preserving clock -->
         <Grid Margin="8,0" VerticalAlignment="Center">
           <TextBlock x:Name="CollapsedMediaTitleText"
-                     Text="{Binding Title}"
+                     Text=""
                      FontFamily="{StaticResource MoxiFontFamily}"
                      FontSize="12"
                      FontWeight="Medium"

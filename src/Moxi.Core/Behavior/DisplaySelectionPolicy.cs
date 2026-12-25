@@ -85,6 +85,46 @@ public static class DisplaySelectionPolicy
     }
 
     /// <summary>
+    /// Computes the maximum collapsed notch body width in DIPs that fits within both the selected
+    /// monitor's DIP bounds (accounting for DPI scale, horizontal alignment, offset, and left/right shoulders)
+    /// and the host window's own shoulder-inset capacity.
+    /// </summary>
+    public static double CalculateAvailableCollapsedBodyWidth(
+        DisplayInfo monitor,
+        double hostWidthDip,
+        double shoulderWidthDip,
+        HorizontalNotchPosition position,
+        int offsetDip,
+        double edgeMarginDip = 0)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+
+        var safeShoulders = Math.Max(0.0, shoulderWidthDip) * 2.0;
+        var hostBodyCapacity = Math.Max(40.0, hostWidthDip - safeShoulders);
+
+        if (monitor.DipWidth <= 0 || double.IsNaN(monitor.DipWidth) || double.IsInfinity(monitor.DipWidth))
+        {
+            return hostBodyCapacity;
+        }
+
+        if (monitor.DipWidth < hostWidthDip)
+        {
+            // When the target monitor is narrower than the fixed host window, the visible body is
+            // bounded directly by the monitor's DIP width minus both shoulders and edge margins.
+            var clampedMargin = Math.Max(0.0, edgeMarginDip) * 2.0;
+            return Math.Max(40.0, Math.Min(hostBodyCapacity, monitor.DipWidth - safeShoulders - clampedMargin));
+        }
+
+        var placement = CalculatePlacement(monitor, hostWidthDip, 1.0, position, offsetDip, edgeMarginDip);
+        var hostCenter = placement.Left + (hostWidthDip / 2.0);
+        var distToLeft = hostCenter - monitor.DipLeft;
+        var distToRight = (monitor.DipLeft + monitor.DipWidth) - hostCenter;
+        var symmetricSpan = Math.Max(0.0, Math.Min(distToLeft, distToRight) * 2.0);
+
+        return Math.Max(40.0, Math.Min(hostBodyCapacity, symmetricSpan - safeShoulders));
+    }
+
+    /// <summary>
     /// Computes clamped top-edge window coordinates in physical pixels (rounded) for direct
     /// <c>SetWindowPos</c> placement across mixed-DPI multi-monitor topologies without double DPI scaling.
     /// </summary>

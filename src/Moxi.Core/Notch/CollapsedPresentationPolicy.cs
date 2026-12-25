@@ -42,15 +42,18 @@ public readonly record struct CollapsedPresentationSpec(
     bool ShowMediaPausedGlyph,
     bool ShowTimer,
     string TimerStatusLabel,
-    bool IsTimerAccentRunning);
+    bool IsTimerAccentRunning,
+    bool IsNarrowConstrained);
 
 /// <summary>
-/// Resolves adaptive collapsed notch layout, width categories, and media-title privacy rules.
+/// Resolves adaptive collapsed notch layout, width categories, narrow-display fallbacks,
+/// and media-title privacy rules.
 /// </summary>
 public static class CollapsedPresentationPolicy
 {
     public const double TimerOnlyMinWidth = 176.0;
-    public const double CombinedPrivateMinWidth = 196.0;
+    public const double CombinedPrivateMinWidth = 168.0;
+    public const double CompactMarginThresholdWidth = 156.0;
 
     public static CollapsedPresentationSpec Resolve(CollapsedPresentationInput input)
     {
@@ -92,10 +95,24 @@ public static class CollapsedPresentationPolicy
         }
 
         var clampedWidth = Math.Min(desiredWidth, maxW);
+        var isNarrow = clampedWidth < desiredWidth - 0.5;
         var showMedia = input.HasActiveMedia;
         var showTimer = input.HasActiveTimer;
-        var showClock = !showTimer && (!showMedia || !input.ShowMediaTitle);
-        var timerLabel = !showTimer
+
+        // Content-priority fallbacks when constrained below standard adaptive widths:
+        // 1. Combined: >=236 DIP allows title; >=180 DIP drops title; >=148 DIP drops artwork; <148 DIP keeps timer + status only.
+        // 2. Media-only: >=156 DIP allows artwork + (title or clock) + status; 132..155 DIP drops artwork & title; <132 DIP keeps clock + status.
+        // 3. Timer-only: >=160 DIP shows timer + status label; <160 DIP hides status label to preserve tabular countdown.
+        var showMediaArtwork = showMedia && (!showTimer
+            ? clampedWidth >= 156.0
+            : clampedWidth >= 148.0);
+        var showMediaTitle = showMedia
+            && input.ShowMediaTitle
+            && safeTitle.Length > 0
+            && (!showTimer ? clampedWidth >= 156.0 : clampedWidth >= 236.0);
+        var showClock = !showTimer && (!showMedia || !showMediaTitle);
+        var showTimerStatusLabel = showTimer && !showMedia && clampedWidth >= 160.0;
+        var timerLabel = !showTimerStatusLabel
             ? string.Empty
             : (!input.IsTimerRunning ? "PAUSED" : (input.IsTimerBreak ? "BREAK" : "FOCUS"));
 
@@ -103,13 +120,14 @@ public static class CollapsedPresentationPolicy
             ActivityKind: kind,
             TargetWidth: clampedWidth,
             ShowClock: showClock,
-            ShowMediaArtwork: showMedia,
-            ShowMediaTitle: showMedia && input.ShowMediaTitle && safeTitle.Length > 0,
-            SafeMediaTitle: safeTitle,
+            ShowMediaArtwork: showMediaArtwork,
+            ShowMediaTitle: showMediaTitle,
+            SafeMediaTitle: showMediaTitle ? safeTitle : string.Empty,
             ShowPlaybackBars: showMedia && input.IsMediaPlaying,
             ShowMediaPausedGlyph: showMedia && !input.IsMediaPlaying,
             ShowTimer: showTimer,
             TimerStatusLabel: timerLabel,
-            IsTimerAccentRunning: showTimer && input.IsTimerRunning);
+            IsTimerAccentRunning: showTimer && input.IsTimerRunning,
+            IsNarrowConstrained: isNarrow || clampedWidth < CompactMarginThresholdWidth);
     }
 }
