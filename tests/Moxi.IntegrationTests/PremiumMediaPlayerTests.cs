@@ -298,6 +298,356 @@ public sealed class PremiumMediaPlayerTests
         return ms.ToArray();
     }
 
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("fail")]
+    [InlineData("cancel")]
+    public void PlaybackCommandOwnership_LateCompletionFromPreviousSession_CannotReleaseNewSessionGuard(string oldOutcome)
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var svc = new SwitchablePlaybackMediaService();
+            using var vm = new MediaViewModel(svc);
+
+            var sessionA = new MediaSessionSnapshot(
+                "session-a",
+                MediaPlaybackState.Playing,
+                new MediaTrack("Song A", "Artist A", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(10), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true));
+            var sessionB = new MediaSessionSnapshot(
+                "session-b",
+                MediaPlaybackState.Paused,
+                new MediaTrack("Song B", "Artist B", "Edge", null, "#4361EE", TimeSpan.FromMinutes(4), TimeSpan.FromSeconds(20), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true));
+
+            vm.ApplySnapshot(sessionA);
+
+            // 1. Session A begins a delayed playback command.
+            var gateA = new TaskCompletionSource();
+            svc.NextToggleGate = gateA;
+            var cmdA = vm.TogglePlayPauseCommand.ExecuteAsync(null);
+            Assert.Equal(1, svc.ToggleCalls);
+
+            // 2. Switch to Session B -> guard resets for new session.
+            vm.ApplySnapshot(sessionB);
+
+            // 3. Session B begins a delayed SkipNext command.
+            var gateB = new TaskCompletionSource();
+            svc.NextSkipNextGate = gateB;
+            var cmdB = vm.SkipNextCommand.ExecuteAsync(null);
+            Assert.Equal(1, svc.SkipNextCalls);
+
+            // 4. Session A's old command finishes (succeeds, faults, or cancels).
+            switch (oldOutcome)
+            {
+                case "complete":
+                    gateA.SetResult();
+                    break;
+                case "fail":
+                    gateA.SetException(new InvalidOperationException("Session A gone"));
+                    break;
+                case "cancel":
+                    gateA.SetCanceled();
+                    break;
+            }
+            PumpStaDispatcher();
+            Assert.True(cmdA.IsCompleted);
+
+            // 5. Session B's guard MUST still be held (SkipPrevious cannot bypass it).
+            var cmdBBlocked = vm.SkipPreviousCommand.ExecuteAsync(null);
+            Assert.Equal(0, svc.SkipPreviousCalls);
+            Assert.True(cmdBBlocked.IsCompleted);
+
+            // 6. Once Session B's command finishes, a new command on Session B succeeds.
+            gateB.SetResult();
+            PumpStaDispatcher();
+            Assert.True(cmdB.IsCompleted);
+
+            var cmdBAfter = vm.SkipPreviousCommand.ExecuteAsync(null);
+            PumpStaDispatcher();
+            Assert.True(cmdBAfter.IsCompleted);
+            Assert.Equal(1, svc.SkipPreviousCalls);
+        });
+    }
+
+    [Fact]
+    public void RejectedSeek_RestoresTimelineToActualSnapshotPosition()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var svc = new SwitchablePlaybackMediaService { RejectSeek = true };
+            using var vm = new MediaViewModel(svc);
+
+            var snapshot = new MediaSessionSnapshot(
+                "session-seek",
+                MediaPlaybackState.Paused,
+                new MediaTrack("Track", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(40), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true));
+            vm.ApplySnapshot(snapshot);
+            Assert.Equal(0.2, vm.ProgressFraction, 2);
+
+            vm.BeginSeek();
+            vm.PreviewSeek(0.85);
+            Assert.Equal(0.85, vm.ProgressFraction, 2);
+
+            var commitTask = vm.CommitSeekAsync(0.85);
+            PumpStaDispatcher();
+            Assert.True(commitTask.IsCompleted);
+            Assert.Equal(1, svc.SeekCalls);
+            Assert.Equal(0.2, vm.ProgressFraction, 2);
+            Assert.Equal("0:40", vm.ElapsedText);
+        });
+    }
+
+    [Fact]
+    public void SessionSwitcher_RefreshesMetadataOnOpen_UpdatesDelayedAndRemovedSessions_AndHandlesGracefulClose()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var mediaSvc = new SwitchablePlaybackMediaService();
+            mediaSvc.SetSessions(
+            [
+                new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Active Song"),
+                new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Old Chrome Title"),
+            ]);
+            mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
+                "s1",
+                MediaPlaybackState.Playing,
+                new MediaTrack("Active Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+
+            var settingsSvc = new Moxi.Core.Configuration.MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.LoadAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new Moxi.App.Services.ThemeService();
+            var sm = new Moxi.Core.Notch.NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new Moxi.Core.Clipboard.ClipboardHistory()),
+                new ShelfViewModel(new Moxi.Core.Shelf.FileShelf(), new StubShellService()),
+                new NotesViewModel(new Moxi.Core.Notes.NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new Moxi.Core.Timer.FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new Moxi.App.Services.SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new Moxi.Platform.Windows.TrayIconService();
+            using var hk = new Moxi.Platform.Windows.GlobalHotkeyService();
+            using var dpm = new Moxi.Platform.Windows.DisplayPowerMonitor();
+            var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, dpm, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+
+            win.Show();
+            PumpStaDispatcher();
+            vm.ActiveTab = NotchTab.Media;
+            PumpStaDispatcher();
+
+            // Fast refresh updates inactive title before menu opens.
+            mediaSvc.NextRefreshAction = () =>
+            {
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Active Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Updated Chrome Title"),
+                ]);
+                return Task.CompletedTask;
+            };
+
+            var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
+            var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
+            switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            PumpStaDispatcher();
+
+            Assert.True(sessionMenu.IsOpen);
+            var headers1 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
+            Assert.Contains(headers1, h => h is not null && h.Contains("Updated Chrome Title", StringComparison.Ordinal));
+            sessionMenu.IsOpen = false;
+            PumpStaDispatcher();
+
+            // Delayed refresh (>120ms) opens responsively, then updates live when a session is removed and title clears.
+            var delayedRefreshGate = new TaskCompletionSource();
+            mediaSvc.NextRefreshAction = () => delayedRefreshGate.Task;
+            switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            PumpStaDispatcher(180);
+
+            Assert.True(sessionMenu.IsOpen);
+
+            mediaSvc.SetSessions(
+            [
+                new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, string.Empty),
+            ]);
+            delayedRefreshGate.SetResult();
+            PumpStaDispatcher();
+
+            var headers2 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
+            Assert.Single(headers2);
+            Assert.Contains("Spotify (Playing)", headers2[0], StringComparison.Ordinal);
+
+            sessionMenu.IsOpen = false;
+            PumpStaDispatcher();
+
+            // Production shutdown verification: invoke MainWindow.ExitApplicationCoreAsync(shutdownApplication: false)
+            // so ShutdownCoordinator + Close() + OnWindowClosed run without tearing down the shared test Application.
+            var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
+            PumpStaDispatcher(50);
+            Assert.True(exitTask.IsCompletedSuccessfully);
+            Assert.True(exitTask.Result);
+
+            Assert.Equal(0, mediaSvc.SnapshotSubscriberCount);
+            Assert.Equal(0, mediaSvc.SessionsSubscriberCount);
+        });
+    }
+
+    private static void PumpStaDispatcher(int delayMs = 0)
+    {
+        if (delayMs > 0)
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var timer = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(delayMs),
+                System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => frame.Continue = false,
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            timer.Stop();
+        }
+
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            () => { },
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private sealed class SwitchablePlaybackMediaService : IMediaSessionService
+    {
+        public event EventHandler<MediaSessionSnapshot>? SnapshotChanged;
+        public event EventHandler<IReadOnlyList<MediaSessionSummary>>? SessionsChanged;
+
+        private readonly List<EventHandler<MediaSessionSnapshot>> _snapshotHandlers = [];
+        private readonly List<EventHandler<IReadOnlyList<MediaSessionSummary>>> _sessionHandlers = [];
+
+        public int SnapshotSubscriberCount => _snapshotHandlers.Count;
+        public int SessionsSubscriberCount => _sessionHandlers.Count;
+
+        event EventHandler<MediaSessionSnapshot>? IMediaSessionService.SnapshotChanged
+        {
+            add
+            {
+                if (value is not null)
+                {
+                    _snapshotHandlers.Add(value);
+                }
+
+                SnapshotChanged += value;
+            }
+            remove
+            {
+                if (value is not null)
+                {
+                    _snapshotHandlers.Remove(value);
+                }
+
+                SnapshotChanged -= value;
+            }
+        }
+
+        event EventHandler<IReadOnlyList<MediaSessionSummary>>? IMediaSessionService.SessionsChanged
+        {
+            add
+            {
+                if (value is not null)
+                {
+                    _sessionHandlers.Add(value);
+                }
+
+                SessionsChanged += value;
+            }
+            remove
+            {
+                if (value is not null)
+                {
+                    _sessionHandlers.Remove(value);
+                }
+
+                SessionsChanged -= value;
+            }
+        }
+
+        public MediaSessionSnapshot CurrentSnapshot { get; private set; } = MediaSessionSnapshot.Empty;
+        public IReadOnlyList<MediaSessionSummary> AvailableSessions { get; private set; } = [];
+        public TaskCompletionSource? NextToggleGate { get; set; }
+        public TaskCompletionSource? NextSkipNextGate { get; set; }
+        public Func<Task>? NextRefreshAction { get; set; }
+        public bool RejectSeek { get; set; }
+        public int ToggleCalls { get; private set; }
+        public int SkipNextCalls { get; private set; }
+        public int SkipPreviousCalls { get; private set; }
+        public int SeekCalls { get; private set; }
+
+        public void SetActiveSnapshot(MediaSessionSnapshot snapshot)
+        {
+            CurrentSnapshot = snapshot;
+            SnapshotChanged?.Invoke(this, snapshot);
+        }
+
+        public void SetSessions(IReadOnlyList<MediaSessionSummary> sessions)
+        {
+            AvailableSessions = sessions;
+            SessionsChanged?.Invoke(this, sessions);
+        }
+
+        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public async Task TogglePlayPauseAsync(CancellationToken ct = default)
+        {
+            ToggleCalls++;
+            var gate = NextToggleGate;
+            NextToggleGate = null;
+            if (gate is not null)
+            {
+                await gate.Task;
+            }
+        }
+
+        public async Task SkipNextAsync(CancellationToken ct = default)
+        {
+            SkipNextCalls++;
+            var gate = NextSkipNextGate;
+            NextSkipNextGate = null;
+            if (gate is not null)
+            {
+                await gate.Task;
+            }
+        }
+
+        public Task SkipPreviousAsync(CancellationToken ct = default)
+        {
+            SkipPreviousCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task SeekAsync(TimeSpan position, CancellationToken ct = default)
+        {
+            SeekCalls++;
+            if (RejectSeek)
+            {
+                throw new InvalidOperationException("Seek rejected by media session");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task SelectSessionAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task RefreshAsync(CancellationToken ct = default)
+        {
+            var action = NextRefreshAction;
+            NextRefreshAction = null;
+            return action is not null ? action() : Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
     private sealed class StubMediaService : IMediaSessionService
     {
         public event EventHandler<MediaSessionSnapshot>? SnapshotChanged;
