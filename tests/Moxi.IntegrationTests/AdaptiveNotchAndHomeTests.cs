@@ -71,14 +71,17 @@ public sealed class AdaptiveNotchAndHomeTests
             var privateClock = (TextBlock)win.FindName("CollapsedMediaPrivateClock");
             var collapsedLayer = (FrameworkElement)win.FindName("CollapsedLayer");
 
-            // Active media with ShowCollapsedMediaTitle=false (default) must hide title & keep 164 DIP width
+            // Active media with ShowCollapsedMediaTitle=false (default) must hide title, clear Text/ToolTip/Automation, & keep 164 DIP width
             mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
                 new MediaTrack("Secret Song Title", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
                 new MediaCapabilities(true, true, true, true)));
             win.SettleMotionImmediately();
 
             Assert.Equal(Visibility.Collapsed, titleBlock.Visibility);
+            Assert.Equal(string.Empty, titleBlock.Text);
             Assert.Null(titleBlock.ToolTip);
+            Assert.Equal("Active media", System.Windows.Automation.AutomationProperties.GetName(titleBlock));
+            Assert.Equal(string.Empty, System.Windows.Automation.AutomationProperties.GetHelpText(titleBlock));
             Assert.Equal(Visibility.Visible, privateClock.Visibility);
             Assert.Equal(164, collapsedLayer.Width);
 
@@ -88,15 +91,69 @@ public sealed class AdaptiveNotchAndHomeTests
             win.SettleMotionImmediately();
 
             Assert.Equal(Visibility.Visible, titleBlock.Visibility);
+            Assert.Equal("Secret Song Title", titleBlock.Text);
             Assert.Equal("Secret Song Title", titleBlock.ToolTip);
+            Assert.Equal("Secret Song Title", System.Windows.Automation.AutomationProperties.GetName(titleBlock));
             Assert.Equal(244, collapsedLayer.Width);
 
-            // Expanding to Home shows SingleMediaCard and respects OpenMediaRequested
+            // Metadata-only title update (Track A -> Track B) updates Text & ToolTip without navigating or resizing
+            vm.ActiveTab = NotchTab.Home;
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var statsBeforeTitleSwap = win.GetMotionStats();
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Updated Track B", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.Equal("Updated Track B", titleBlock.Text);
+            Assert.Equal("Updated Track B", titleBlock.ToolTip);
+            Assert.Equal(NotchTab.Home, vm.ActiveTab);
+            Assert.Equal(statsBeforeTitleSwap.Requested, win.GetMotionStats().Requested);
+
+            // Disabling ShowCollapsedMediaTitle clears Text/ToolTip/Automation immediately
+            settingsSvc.UpdateAsync(s => s with { Appearance = s.Appearance with { ShowCollapsedMediaTitle = false } }).GetAwaiter().GetResult();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            win.SettleMotionImmediately();
+
+            Assert.Equal(string.Empty, titleBlock.Text);
+            Assert.Null(titleBlock.ToolTip);
+            Assert.Equal("Active media", System.Windows.Automation.AutomationProperties.GetName(titleBlock));
+
+            // Expanding to Home shows SingleMediaCard and isolates quick-action clicks from card navigation
             sm.RequestExpand();
             win.SettleMotionImmediately();
+            vm.ActiveTab = NotchTab.Home;
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             var home = (Moxi.App.Controls.HomeWidgetControl)win.FindName("ExpandedClockContent");
             var singleMediaCard = (FrameworkElement)home.FindName("SingleMediaCard");
+            var playBtn = (Button)home.FindName("SingleMediaPlayButton");
             Assert.Equal(Visibility.Visible, singleMediaCard.Visibility);
+
+            playBtn.Command?.Execute(playBtn.CommandParameter);
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(1, mediaSvc.TogglePlayPauseCalls);
+            Assert.Equal(NotchTab.Home, vm.ActiveTab);
+            Assert.True(sm.IsExpandedOrExpanding);
+
+            // Runtime widget hiding hides SingleMediaCard immediately without stopping mediaSvc
+            settingsSvc.UpdateAsync(s =>
+            {
+                var (_, hiddenMedia) = Moxi.Core.Widgets.WidgetNavigationPolicy.TryMoveToPlacement(
+                    s.Widgets, Moxi.Core.Widgets.WidgetLayoutSettings.MediaWidgetId, Moxi.Core.Widgets.WidgetPlacement.Hidden);
+                return s with { Widgets = hiddenMedia };
+            }).GetAwaiter().GetResult();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(Visibility.Collapsed, singleMediaCard.Visibility);
+            Assert.True(vm.Media.HasActiveMedia);
+
+            // Adaptive media change mid-collapse must preserve Collapsing state (not hijack into resize-only)
+            sm.RequestCollapse(force: true);
+            Assert.Equal(NotchState.Collapsing, sm.CurrentState);
+            mediaSvc.RaiseSnapshot(MediaSessionSnapshot.Empty);
+            Assert.Equal(NotchState.Collapsing, sm.CurrentState);
+            win.SettleMotionImmediately();
+            Assert.Equal(NotchState.Collapsed, sm.CurrentState);
+            Assert.Equal(0, win.GetMotionStats().Outstanding);
 
             // More menu includes leading vector icons on items
             var navMore = (Button)win.FindName("NavMoreButton");
@@ -107,8 +164,55 @@ public sealed class AdaptiveNotchAndHomeTests
             Assert.NotNull(firstMenuItem.Icon);
             moreMenu.IsOpen = false;
 
+            // Narrow mixed-DPI monitor (378px @ 1.5x = 252 DIP -> 220 DIP body capacity) clamps 244 DIP media title to 220 DIP
+            winSvc.Displays = [new(@"\\.\DISPLAY1", true, 378, 800, 1.5, 1.5, 0, 0, 0, 0, 378, 760)];
+            winSvc.RaiseDisplayChanged();
+            settingsSvc.UpdateAsync(s => s with { Appearance = s.Appearance with { ShowCollapsedMediaTitle = true } }).GetAwaiter().GetResult();
+            mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                new MediaTrack("Long Title On Narrow HiDPI", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+            win.SettleMotionImmediately();
+            Assert.Equal(220, collapsedLayer.Width);
+
             win.Close();
         });
+    }
+
+    [Fact]
+    public async Task AppearanceSettings_ShowCollapsedMediaTitle_FailedSaveAndDiscardRestoresCommittedValue()
+    {
+        var store = new FailingSaveSettingsStore();
+        var svc = new MoxiSettingsService(store);
+        await svc.EnsureLoadedAsync();
+
+        var vm = new AppearanceSettingsViewModel(svc, TimeSpan.FromMilliseconds(1), uiDispatch: a => a());
+        Assert.False(vm.ShowCollapsedMediaTitle);
+
+        store.FailSaves = true;
+        vm.ShowCollapsedMediaTitle = true;
+        Assert.False(await vm.FlushPendingAsync());
+        Assert.True(vm.HasSaveError);
+
+        vm.DiscardPendingChanges();
+        Assert.False(vm.ShowCollapsedMediaTitle);
+        Assert.False(svc.Current.Appearance.ShowCollapsedMediaTitle);
+    }
+
+    private sealed class FailingSaveSettingsStore : ISettingsStore
+    {
+        private MoxiSettings _s = new();
+        public bool FailSaves { get; set; }
+        public Task<MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_s);
+        public Task SaveAsync(MoxiSettings s, CancellationToken ct = default)
+        {
+            if (FailSaves)
+            {
+                throw new InvalidOperationException("Simulated disk error");
+            }
+
+            _s = s;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class InMemorySettingsStore : ISettingsStore
@@ -120,13 +224,15 @@ public sealed class AdaptiveNotchAndHomeTests
 
     private sealed class StubWindowService : IPlatformWindowService
     {
-        public event EventHandler? DisplaySettingsChanged { add { } remove { } }
+        public IReadOnlyList<DisplayInfo> Displays { get; set; } = [new(@"\\.\DISPLAY1", true, 1920, 1080, 1, 1, 0, 0, 0, 0, 1920, 1032)];
+        public event EventHandler? DisplaySettingsChanged;
         public event EventHandler? SystemSuspended { add { } remove { } }
         public event EventHandler? SystemResumed { add { } remove { } }
         public event EventHandler? SessionLocked { add { } remove { } }
         public event EventHandler? SessionUnlocked { add { } remove { } }
-        public IReadOnlyList<DisplayInfo> GetDisplays() => [new(@"\\.\DISPLAY1", true, 1920, 1080, 1, 1, 0, 0, 0, 0, 1920, 1032)];
+        public IReadOnlyList<DisplayInfo> GetDisplays() => Displays;
         public bool ShouldReduceMotion() => false;
+        public void RaiseDisplayChanged() => DisplaySettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class StubMediaService : IMediaSessionService
@@ -135,13 +241,14 @@ public sealed class AdaptiveNotchAndHomeTests
         public event EventHandler<IReadOnlyList<MediaSessionSummary>>? SessionsChanged { add { } remove { } }
         public MediaSessionSnapshot CurrentSnapshot { get; private set; } = MediaSessionSnapshot.Empty;
         public IReadOnlyList<MediaSessionSummary> AvailableSessions => [];
+        public int TogglePlayPauseCalls { get; private set; }
         public void RaiseSnapshot(MediaSessionSnapshot snapshot)
         {
             CurrentSnapshot = snapshot;
             SnapshotChanged?.Invoke(this, snapshot);
         }
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public Task TogglePlayPauseAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task TogglePlayPauseAsync(CancellationToken ct = default) { TogglePlayPauseCalls++; return Task.CompletedTask; }
         public Task SkipNextAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task SkipPreviousAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task SeekAsync(TimeSpan position, CancellationToken ct = default) => Task.CompletedTask;

@@ -114,7 +114,7 @@ public sealed class CollapsedPresentationPolicyTests
     }
 
     [Theory]
-    [InlineData(false, 196)]
+    [InlineData(false, 168)]
     [InlineData(true, 268)]
     public void Resolve_CombinedMediaAndTimer_UsesStableDualWidthAndClampsToNarrowDisplay(
         bool showTitle, double expectedUnclamped)
@@ -192,6 +192,74 @@ public sealed class CollapsedPresentationPolicyTests
         Assert.Equal(1.0, step.CollapsedOpacity);
         Assert.Equal(0.0, step.ExpandedOpacity);
         Assert.False(step.IsExpandedLayerVisible);
+    }
+
+    [Theory]
+    [InlineData(120, false, false, false, false)]
+    [InlineData(136, false, false, false, false)]
+    [InlineData(164, true, true, true, true)]
+    [InlineData(176, true, true, true, true)]
+    [InlineData(196, true, true, true, true)]
+    [InlineData(220, true, true, true, true)]
+    [InlineData(244, true, true, true, true)]
+    [InlineData(268, true, true, true, true)]
+    public void Resolve_ConstrainedBodyWidths_AppliesPredictableFallbacks(
+        double maxWidth,
+        bool expectedMediaArt,
+        bool expectedTitleWhenEnabled,
+        bool expectedCombinedArt,
+        bool expectedTimerStatus)
+    {
+        var mediaOnly = CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            164, maxWidth, true, true, true, "Midnight Horizon", false, false, false));
+        Assert.True(mediaOnly.TargetWidth <= maxWidth);
+        Assert.Equal(expectedMediaArt, mediaOnly.ShowMediaArtwork);
+        Assert.Equal(expectedTitleWhenEnabled, mediaOnly.ShowMediaTitle);
+        Assert.True(mediaOnly.ShowPlaybackBars);
+
+        var combined = CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            164, maxWidth, true, true, false, "Midnight Horizon", true, true, false));
+        Assert.True(combined.TargetWidth <= maxWidth);
+        Assert.Equal(expectedCombinedArt, combined.ShowMediaArtwork);
+        Assert.True(combined.ShowTimer);
+
+        var timerOnly = CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            164, maxWidth, false, false, false, null, true, true, false));
+        Assert.True(timerOnly.TargetWidth <= maxWidth);
+        Assert.True(timerOnly.ShowTimer);
+        Assert.Equal(expectedTimerStatus, !string.IsNullOrEmpty(timerOnly.TimerStatusLabel));
+    }
+
+    [Theory]
+    [InlineData("   ", false, "")]
+    [InlineData("", false, "")]
+    [InlineData("夜に駆ける — YOASOBI", true, "夜に駆ける — YOASOBI")]
+    public void Resolve_WhitespaceEmptyAndUnicodeTitles_HandledSafely(
+        string rawTitle, bool showTitle, string expectedSafe)
+    {
+        var spec = CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            164, 268, true, true, showTitle, rawTitle, false, false, false));
+        Assert.Equal(expectedSafe, spec.SafeMediaTitle);
+        Assert.Equal(showTitle && expectedSafe.Length > 0, spec.ShowMediaTitle);
+    }
+
+    [Fact]
+    public void DisplaySelectionPolicy_CalculateAvailableCollapsedBodyWidth_AccountsForDpiAndShoulders()
+    {
+        // Standard 1920px @ 1.0x monitor -> bounded by host 440 - 32 shoulders = 408
+        var standard = new Moxi.Core.Platform.DisplayInfo(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0, 0, 0, 0, 0, 1920, 1032);
+        Assert.Equal(408.0, Moxi.Core.Behavior.DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth(
+            standard, 440, 16, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 0));
+
+        // Mixed-DPI narrow monitor: 378 physical px @ 1.5x = 252 DIP -> 252 - 32 shoulders = 220 DIP
+        var narrowHiDpi = new Moxi.Core.Platform.DisplayInfo(@"\\.\DISPLAY2", false, 378, 800, 1.5, 1.5, 1920, 0, 1920, 0, 378, 760);
+        Assert.Equal(220.0, Moxi.Core.Behavior.DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth(
+            narrowHiDpi, 440, 16, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 0));
+
+        // Physically impossible dimension (60 DIP -> 60 - 32 = 28) -> clamps cleanly to 40 DIP minimum
+        var impossible = new Moxi.Core.Platform.DisplayInfo(@"\\.\DISPLAY3", false, 60, 400, 1.0, 1.0, 0, 0, 0, 0, 60, 400);
+        Assert.Equal(40.0, Moxi.Core.Behavior.DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth(
+            impossible, 440, 16, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 0));
     }
 
     private sealed class FakeClock : Moxi.Core.Motion.IMonotonicClock
