@@ -1235,6 +1235,10 @@ public partial class MainWindow : Window
         {
             var isCollapsedResizeOnly = currentState == NotchState.Collapsed;
             AnimateSurface(_collapsedTargetWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false, isTabResizeOnly: isCollapsedResizeOnly);
+            if (!_isRepositioning && _availableCollapsedBodyWidth < (HostWidthDip - (ShoulderWidth * 2.0) - 0.5))
+            {
+                RepositionOnSelectedMonitor();
+            }
         }
         else if (currentState == NotchState.Collapsed && !_animating)
         {
@@ -1916,6 +1920,9 @@ public partial class MainWindow : Window
         _isRepositioning = true;
         try
         {
+            var visibleTotalWidth = (_viewModel.StateMachine.IsExpandedOrExpanding
+                ? ExpandedWidth
+                : _collapsedTargetWidth) + (ShoulderWidth * 2.0);
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
             {
@@ -1924,7 +1931,8 @@ public partial class MainWindow : Window
                     HostWidthDip,
                     HostHeightDip,
                     settings.Behavior.HorizontalPosition,
-                    settings.Behavior.HorizontalOffsetDip);
+                    settings.Behavior.HorizontalOffsetDip,
+                    visibleWidthDip: visibleTotalWidth);
 
                 if (WindowsPlatformWindowService.SetWindowPositionPhysical(this, x, y, width, height))
                 {
@@ -1937,7 +1945,8 @@ public partial class MainWindow : Window
                 HostWidthDip,
                 HostHeightDip,
                 settings.Behavior.HorizontalPosition,
-                settings.Behavior.HorizontalOffsetDip);
+                settings.Behavior.HorizontalOffsetDip,
+                visibleWidthDip: visibleTotalWidth);
             Left = placement.Left;
             Top = placement.Top;
             Width = placement.Width;

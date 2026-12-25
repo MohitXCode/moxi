@@ -262,6 +262,57 @@ public sealed class CollapsedPresentationPolicyTests
             impossible, 440, 16, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 0));
     }
 
+    [Theory]
+    [InlineData(152, 1.0, 0, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 0)]
+    [InlineData(168, 1.25, -400, Moxi.Core.Behavior.HorizontalNotchPosition.Left, -80)]
+    [InlineData(196, 1.5, 0, Moxi.Core.Behavior.HorizontalNotchPosition.Right, 120)]
+    [InlineData(228, 1.0, -300, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 400)]
+    [InlineData(276, 1.75, 1920, Moxi.Core.Behavior.HorizontalNotchPosition.Left, -400)]
+    [InlineData(300, 2.0, -1000, Moxi.Core.Behavior.HorizontalNotchPosition.Right, 0)]
+    [InlineData(360, 1.0, 0, Moxi.Core.Behavior.HorizontalNotchPosition.Center, 60)]
+    [InlineData(440, 1.5, 0, Moxi.Core.Behavior.HorizontalNotchPosition.Left, 0)]
+    [InlineData(480, 1.0, 0, Moxi.Core.Behavior.HorizontalNotchPosition.Right, 0)]
+    public void DisplaySelectionPolicy_NarrowAndStandardMonitors_KeepVisibleNotchWithinMonitorBounds(
+        double monitorDipWidth,
+        double dpiScale,
+        double monitorDipLeft,
+        Moxi.Core.Behavior.HorizontalNotchPosition position,
+        int offsetDip)
+    {
+        var physWidth = (int)Math.Round(monitorDipWidth * dpiScale);
+        var physLeft = (int)Math.Round(monitorDipLeft * dpiScale);
+        var monitor = new Moxi.Core.Platform.DisplayInfo(
+            @"\\.\DISPLAY2", false, physWidth, 900, dpiScale, dpiScale, physLeft, 0, physLeft, 0, physWidth, 860);
+
+        var bodyCap = Moxi.Core.Behavior.DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth(
+            monitor, 440, 16, position, offsetDip);
+        var spec = CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            164, bodyCap, true, true, true, "Midnight Horizon", false, false, false));
+        var visibleTotalWidth = spec.TargetWidth + 32.0;
+
+        var placement = Moxi.Core.Behavior.DisplaySelectionPolicy.CalculatePlacement(
+            monitor, 440, 320, position, offsetDip, visibleWidthDip: visibleTotalWidth);
+        var hostCenter = placement.Left + (440.0 / 2.0);
+        var visibleLeft = hostCenter - (visibleTotalWidth / 2.0);
+        var visibleRight = hostCenter + (visibleTotalWidth / 2.0);
+
+        if (visibleTotalWidth <= monitor.DipWidth + 0.01)
+        {
+            Assert.True(visibleLeft >= monitor.DipLeft - 0.5, $"visibleLeft={visibleLeft} < DipLeft={monitor.DipLeft}");
+            Assert.True(visibleRight <= monitor.DipLeft + monitor.DipWidth + 0.5, $"visibleRight={visibleRight} > DipRight={monitor.DipLeft + monitor.DipWidth}");
+        }
+
+        var (px, _, pHostW, _) = Moxi.Core.Behavior.DisplaySelectionPolicy.CalculatePhysicalPlacement(
+            monitor, 440, 320, position, offsetDip, visibleWidthDip: visibleTotalWidth);
+        var pCenter = px + (pHostW / 2.0);
+        var pVisHalf = (visibleTotalWidth * dpiScale) / 2.0;
+        if (visibleTotalWidth <= monitor.DipWidth + 0.01)
+        {
+            Assert.True(pCenter - pVisHalf >= monitor.BoundsLeft - 1.5);
+            Assert.True(pCenter + pVisHalf <= monitor.BoundsLeft + monitor.Width + 1.5);
+        }
+    }
+
     private sealed class FakeClock : Moxi.Core.Motion.IMonotonicClock
     {
         private double _seconds;

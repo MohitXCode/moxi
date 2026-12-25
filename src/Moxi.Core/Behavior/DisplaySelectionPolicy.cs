@@ -62,11 +62,37 @@ public static class DisplaySelectionPolicy
         double hostHeightDip,
         HorizontalNotchPosition position,
         int offsetDip,
-        double edgeMarginDip = 0)
+        double edgeMarginDip = 0,
+        double? visibleWidthDip = null)
     {
         ArgumentNullException.ThrowIfNull(monitor);
 
         var clampedMargin = Math.Max(0, edgeMarginDip);
+        var clampedOffset = Math.Clamp(offsetDip, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
+        var top = monitor.DipTop;
+
+        if (monitor.DipWidth > 0 && monitor.DipWidth < hostWidthDip)
+        {
+            var visibleWidth = Math.Min(monitor.DipWidth, Math.Max(40.0, visibleWidthDip ?? hostWidthDip));
+            var halfVisible = visibleWidth / 2.0;
+            var minCenter = monitor.DipLeft + halfVisible + clampedMargin;
+            var maxCenter = monitor.DipLeft + monitor.DipWidth - halfVisible - clampedMargin;
+            if (minCenter > maxCenter)
+            {
+                minCenter = maxCenter = monitor.DipLeft + (monitor.DipWidth / 2.0);
+            }
+
+            var anchorCenter = position switch
+            {
+                HorizontalNotchPosition.Left => monitor.DipLeft + clampedMargin + halfVisible,
+                HorizontalNotchPosition.Right => monitor.DipLeft + monitor.DipWidth - clampedMargin - halfVisible,
+                _ => monitor.DipLeft + (monitor.DipWidth / 2.0),
+            };
+
+            var center = Math.Clamp(anchorCenter + clampedOffset, minCenter, maxCenter);
+            return new WindowPlacement(center - (hostWidthDip / 2.0), top, hostWidthDip, hostHeightDip);
+        }
+
         var minLeft = monitor.DipLeft;
         var maxLeft = Math.Max(minLeft, monitor.DipLeft + monitor.DipWidth - hostWidthDip);
 
@@ -77,10 +103,7 @@ public static class DisplaySelectionPolicy
             _ => monitor.DipLeft + ((monitor.DipWidth - hostWidthDip) / 2.0),
         };
 
-        var clampedOffset = Math.Clamp(offsetDip, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
         var left = Math.Clamp(anchorLeft + clampedOffset, minLeft, maxLeft);
-        var top = monitor.DipTop;
-
         return new WindowPlacement(left, top, hostWidthDip, hostHeightDip);
     }
 
@@ -134,7 +157,8 @@ public static class DisplaySelectionPolicy
         double hostHeightDip,
         HorizontalNotchPosition position,
         int offsetDip,
-        double edgeMarginDip = 0)
+        double edgeMarginDip = 0,
+        double? visibleWidthDip = null)
     {
         ArgumentNullException.ThrowIfNull(monitor);
 
@@ -143,6 +167,33 @@ public static class DisplaySelectionPolicy
         var physWidth = Math.Max(1, (int)Math.Round(hostWidthDip * scaleX));
         var physHeight = Math.Max(1, (int)Math.Round(hostHeightDip * scaleY));
         var physMargin = Math.Max(0, (int)Math.Round(edgeMarginDip * scaleX));
+        var clampedOffsetDip = Math.Clamp(offsetDip, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
+        var physOffset = clampedOffsetDip * scaleX;
+        var y = (int)Math.Round(monitor.BoundsTop);
+
+        if (monitor.Width > 0 && monitor.Width < physWidth)
+        {
+            var visiblePhys = Math.Min(monitor.Width, Math.Max(40.0 * scaleX, (visibleWidthDip ?? hostWidthDip) * scaleX));
+            var halfVisible = visiblePhys / 2.0;
+            var minCenter = monitor.BoundsLeft + halfVisible + physMargin;
+            var maxCenter = monitor.BoundsLeft + monitor.Width - halfVisible - physMargin;
+            if (minCenter > maxCenter)
+            {
+                minCenter = maxCenter = monitor.BoundsLeft + (monitor.Width / 2.0);
+            }
+
+            var anchorCenter = position switch
+            {
+                HorizontalNotchPosition.Left => monitor.BoundsLeft + physMargin + halfVisible,
+                HorizontalNotchPosition.Right => monitor.BoundsLeft + monitor.Width - physMargin - halfVisible,
+                _ => monitor.BoundsLeft + (monitor.Width / 2.0),
+            };
+
+            var center = Math.Clamp(anchorCenter + physOffset, minCenter, maxCenter);
+            var narrowX = (int)Math.Round(center - (physWidth / 2.0));
+            return (narrowX, y, physWidth, physHeight);
+        }
+
         var minLeft = (int)Math.Round(monitor.BoundsLeft);
         var maxLeft = Math.Max(minLeft, (int)Math.Round(monitor.BoundsLeft + monitor.Width) - physWidth);
 
@@ -153,10 +204,7 @@ public static class DisplaySelectionPolicy
             _ => monitor.BoundsLeft + ((monitor.Width - physWidth) / 2.0),
         };
 
-        var clampedOffsetDip = Math.Clamp(offsetDip, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
-        var physOffset = clampedOffsetDip * scaleX;
         var x = Math.Clamp((int)Math.Round(anchorLeft + physOffset), minLeft, maxLeft);
-        var y = (int)Math.Round(monitor.BoundsTop);
         return (x, y, physWidth, physHeight);
     }
 
