@@ -134,6 +134,8 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _feedbackCts;
     private int _preferredSelectionIndex = -1;
 
+    public event EventHandler? HistoryClearedOrDisabled;
+
     public ClipboardViewModel(IClipboardService clipboardService, ClipboardHistory? history = null)
     {
         _clipboardService = clipboardService;
@@ -196,6 +198,34 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(StatusBadgeText));
     }
 
+    public void RefreshRelativeTimes() => RefreshRelativeTimes(DateTimeOffset.UtcNow);
+
+    public void RefreshRelativeTimes(DateTimeOffset nowUtc)
+    {
+        if (Entries.Count == 0)
+        {
+            return;
+        }
+
+        var snapshot = _history.Search(SearchQuery);
+        if (snapshot.Count != Entries.Count)
+        {
+            RefreshList(nowUtc);
+            return;
+        }
+
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (Entries[i].Id != snapshot[i].Id)
+            {
+                RefreshList(nowUtc);
+                return;
+            }
+
+            Entries[i].RelativeTime = FormatRelativeTime(snapshot[i].CopiedAtUtc, nowUtc);
+        }
+    }
+
     public void RefreshList() => RefreshList(DateTimeOffset.UtcNow);
 
     public void RefreshList(DateTimeOffset nowUtc)
@@ -238,9 +268,18 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         }
 
         // Reconcile remaining and newly added entries in place with Pinned/Recent section headers.
+        // Existing items keep their cached preview strings since Text is immutable per entry Id.
         var sawPinnedHeader = false;
         var sawRecentHeader = false;
-        var hasAnyPinned = matches.Any(static m => m.IsPinned);
+        var hasAnyPinned = false;
+        for (var m = 0; m < matches.Count; m++)
+        {
+            if (matches[m].IsPinned)
+            {
+                hasAnyPinned = true;
+                break;
+            }
+        }
 
         for (var i = 0; i < matches.Count; i++)
         {
@@ -260,7 +299,9 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
             if (i < Entries.Count && Entries[i].Id == e.Id)
             {
-                Entries[i].Update(e.PreviewText, e.DisplayPreview, e.AccessibleSummary, e.Text, relTime, e.IsPinned, sectionHeader);
+                Entries[i].RelativeTime = relTime;
+                Entries[i].IsPinned = e.IsPinned;
+                Entries[i].SectionHeader = sectionHeader;
                 continue;
             }
 
@@ -276,7 +317,9 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
             if (existingIndex >= 0)
             {
-                Entries[existingIndex].Update(e.PreviewText, e.DisplayPreview, e.AccessibleSummary, e.Text, relTime, e.IsPinned, sectionHeader);
+                Entries[existingIndex].RelativeTime = relTime;
+                Entries[existingIndex].IsPinned = e.IsPinned;
+                Entries[existingIndex].SectionHeader = sectionHeader;
                 Entries.Move(existingIndex, i);
             }
             else
@@ -374,6 +417,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         IsPaused = false;
         ShowFeedback("Disabled & erased");
         RefreshList();
+        HistoryClearedOrDisabled?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
@@ -470,6 +514,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         IsConfirmingClear = false;
         ShowFeedback("Cleared");
         RefreshList();
+        HistoryClearedOrDisabled?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]

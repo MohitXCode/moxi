@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -7,9 +8,13 @@ namespace Moxi.App.Controls;
 
 public partial class ClipboardControl : UserControl
 {
+    private ClipboardViewModel? _subscribedVm;
+
     public ClipboardControl()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        Unloaded += OnUnloaded;
         ConfirmClearButton.IsVisibleChanged += (_, e) =>
         {
             if (e.NewValue is true)
@@ -39,8 +44,48 @@ public partial class ClipboardControl : UserControl
     {
         if (e.NewValue is true && DataContext is ClipboardViewModel { IsEnabled: true } vm)
         {
-            vm.RefreshList();
+            vm.RefreshRelativeTimes();
         }
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        DetachVm();
+        if (e.NewValue is ClipboardViewModel vm)
+        {
+            _subscribedVm = vm;
+            vm.PropertyChanged += OnViewModelPropertyChanged;
+            vm.HistoryClearedOrDisabled += OnHistoryClearedOrDisabled;
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => DetachVm();
+
+    private void DetachVm()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm.HistoryClearedOrDisabled -= OnHistoryClearedOrDisabled;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ClipboardViewModel.SelectedEntry)
+            && _subscribedVm?.SelectedEntry is { } selected
+            && EntriesList.IsVisible)
+        {
+            EntriesList.ScrollIntoView(selected);
+        }
+    }
+
+    private void OnHistoryClearedOrDisabled(object? sender, EventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.IsUndoEnabled = false;
+        SearchBox.IsUndoEnabled = true;
     }
 
     private void OnActionClick(object sender, RoutedEventArgs e)
@@ -116,7 +161,12 @@ public partial class ClipboardControl : UserControl
             return;
         }
 
-        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && vm.IsEnabled)
+        if (e.Key == Key.F
+            && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && vm.IsEnabled
+            && !ClipboardOverflowMenu.IsOpen
+            && !vm.IsConfirmingClear
+            && !vm.IsConfirmingDisable)
         {
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
