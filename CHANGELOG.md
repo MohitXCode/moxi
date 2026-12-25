@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Premium Native Windows Media Player (Phase 12E.2)** (`MediaAccentPolicy`, `MediaSessionSummary`, `MediaViewModel`, `MediaPlayerControl`, `WindowsMediaSessionService`, `MainWindow`, `MediaAccentPolicyTests`, `PremiumMediaPlayerTests`):
+  - Refined `MediaPlayerControl` with Hybrid D `68×68` rounded artwork (`12` DIP radius, `1px` border, crisp vector music placeholder), `15.5` DIP SemiBold track title, `12.5` DIP artist, `11` DIP source + playback status indicator, and a dedicated empty/unavailable state (`No active Windows media session`).
+  - Upgraded `SeekTrackGrid` with hover/drag/keyboard-focus track thickness emphasis (`3` DIP -> `4.5` DIP), centered accent-ringed `SeekThumb`, and disabled visual state when `!CanSeek`.
+  - Upgraded transport controls (`Previous`, `Play`, `Pause`, `Next`) to crisp `16×16` Hybrid D vector geometry with `36×36` circular Play/Pause, `32×32` Skip buttons, and optical alignment.
+  - Added `MediaAccentPolicy` for WCAG-friendly accent luminance/saturation normalization (preventing near-black, near-white, low-saturation, or invalid colors) plus metadata fallbacks (`Untitled track`, `Unknown artist`, `Media`).
+  - Optimized `MediaViewModel` with cached frozen `AccentBrush`, artwork byte deduplication (`AreSameArtworkBytes`), stale async seek sequence guards, and duplicate rapid-click command protection.
+  - Enhanced `MainWindow.SessionMenu` with `MediaSessionSummary.TrackTitle`, playback state labels, accessible names, and focus restoration to `SessionSwitcherButton` on dismissal.
+  - Added `MediaAccentPolicyTests` and `PremiumMediaPlayerTests` (**539 total passing tests**).
+
 - **Adaptive Collapsed Notch, Contextual Home & Refined Navigation (Phase 12E.1 / 12E.1.1)** (`CollapsedPresentationPolicy`, `DisplaySelectionPolicy`, `HomePresentationPolicy`, `HomeWidgetControl`, `NotchNavigationCatalog`, `NotchTransitionCoordinator`, `AppearanceSettings`, `AppearanceSettingsViewModel`, `SettingsSearchItem`, `NotchViewModel`, `MainWindow`, `SettingsWindow`, `Controls.xaml`, `CollapsedPresentationPolicyTests`, `AdaptiveNotchAndHomeTests`):
   - Added pure, testable `CollapsedPresentationPolicy` driving adaptive collapsed notch widths (`164` DIP idle / media-private, `168` DIP combined-private, `176` DIP timer-only, `244` DIP media-title, `268` DIP combined-title) with narrow-display content-priority fallbacks (`120`–`268` DIP) and event-driven `DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth` bounds (accounting for selected monitor, DPI scale, left/right shoulders without double-counting, horizontal alignment, and custom offset).
   - Hardened `MainWindow` collapsed media-title privacy: `CollapsedMediaTitleText` never binds raw `Media.Title`, clears `Text`, `ToolTip`, `AutomationProperties.Name`, and `HelpText` when `ShowCollapsedMediaTitle` is `false`, handles title-only `MediaViewModel.Title` metadata changes without unnecessary resizes or navigation, and preserves `Collapsing` transitions when adaptive state changes mid-collapse.
