@@ -627,17 +627,31 @@
           <!-- Group: Motion -->
           <TextBlock Text="Motion" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
-            <DockPanel Margin="16,14,16,14">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <RadioButton Content="Default" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionDefault}" AutomationProperties.Name="Default motion intensity" />
-                <RadioButton Content="Subtle" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionSubtle}" AutomationProperties.Name="Subtle motion intensity" />
-                <RadioButton Content="Off" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionOff}" AutomationProperties.Name="Animations off" />
-              </StackPanel>
-              <StackPanel Margin="0,0,12,0">
-                <TextBlock Text="Motion intensity" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                <TextBlock Text="Windows reduced motion still takes priority when enabled in General." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
-              </StackPanel>
-            </DockPanel>
+            <StackPanel>
+              <DockPanel Margin="16,14,16,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <RadioButton Content="Default" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionDefault}" AutomationProperties.Name="Default motion intensity" />
+                  <RadioButton Content="Subtle" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionSubtle}" AutomationProperties.Name="Subtle motion intensity" />
+                  <RadioButton Content="Off" GroupName="MotionMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsMotionOff}" AutomationProperties.Name="Animations off" />
+                </StackPanel>
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Motion intensity" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Windows reduced motion still takes priority when enabled in General." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+              <Border Height="1" Background="{DynamicResource SettingsBorderBrush}" />
+              <DockPanel Margin="16,14,16,14">
+                <ToggleButton DockPanel.Dock="Right"
+                              Style="{StaticResource SettingsToggleStyle}"
+                              IsChecked="{Binding ShowCollapsedMediaTitle}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="Show media titles when collapsed" />
+                <StackPanel Margin="0,0,12,0">
+                  <TextBlock Text="Show media titles when collapsed" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Display the active track title in the collapsed notch. Off by default for screen-sharing privacy." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </StackPanel>
           </Border>
 
           <!-- Reset Appearance with inline confirmation -->

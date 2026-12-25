@@ -104,6 +104,9 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private string _motionMode = AppearanceSettings.DefaultMotionMode;
 
     [ObservableProperty]
+    private bool _showCollapsedMediaTitle;
+
+    [ObservableProperty]
     private bool _isPreviewExpanded;
 
     [ObservableProperty]
@@ -526,6 +529,14 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             var normalized = AppearanceValidator.NormalizeMotionMode(value);
             QueueDiscretePersist(nameof(MotionMode), s => s with { Appearance = s.Appearance with { MotionMode = normalized } });
+        }
+    }
+
+    partial void OnShowCollapsedMediaTitleChanged(bool value)
+    {
+        if (!_applyingFromService)
+        {
+            QueueDiscretePersist(nameof(ShowCollapsedMediaTitle), s => s with { Appearance = s.Appearance with { ShowCollapsedMediaTitle = value } });
         }
     }
 
@@ -1134,13 +1145,14 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private void ApplySnapshot(MoxiSettings settings)
     {
         var appearance = AppearanceValidator.Normalize(settings.Appearance);
-        bool keepTheme, keepAccent, keepBg, keepMotion, keepOpacity, keepWidth, keepHeight, keepCRadius, keepERadius;
+        bool keepTheme, keepAccent, keepBg, keepMotion, keepShowMediaTitle, keepOpacity, keepWidth, keepHeight, keepCRadius, keepERadius;
         lock (_stateSync)
         {
             keepTheme = _pendingDiscrete.ContainsKey(nameof(Theme)) || _pendingReset;
             keepAccent = _pendingDiscrete.ContainsKey(nameof(AccentColorHex)) || _pendingReset;
             keepBg = _pendingDiscrete.ContainsKey(nameof(NotchBackgroundHex)) || _pendingReset;
             keepMotion = _pendingDiscrete.ContainsKey(nameof(MotionMode)) || _pendingReset;
+            keepShowMediaTitle = _pendingDiscrete.ContainsKey(nameof(ShowCollapsedMediaTitle)) || _pendingReset;
             keepOpacity = _pendingOpacity.HasValue || _pendingReset;
             keepWidth = _pendingCollapsedWidth.HasValue || _pendingReset;
             keepHeight = _pendingCollapsedHeight.HasValue || _pendingReset;
@@ -1202,6 +1214,11 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             if (!keepMotion)
             {
                 MotionMode = appearance.MotionMode;
+            }
+
+            if (!keepShowMediaTitle)
+            {
+                ShowCollapsedMediaTitle = appearance.ShowCollapsedMediaTitle;
             }
         }
         finally
