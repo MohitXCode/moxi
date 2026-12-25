@@ -113,7 +113,7 @@
                  Height="6"
                  Margin="0,0,7,0"
                  VerticalAlignment="Center"
-                 Fill="{Binding AccentBrush}" />
+                 Fill="{Binding EffectiveAccentBrush}" />
         <TextBlock Text="{Binding CollapsedTimeText}"
                    Style="{StaticResource MoxiClockCompactStyle}"
                    Typography.NumeralAlignment="Tabular"
@@ -170,7 +170,7 @@
                       VerticalAlignment="Center"
                       Visibility="Collapsed"
                       DataContext="{Binding DataContext.Timer, RelativeSource={RelativeSource AncestorType=Window}}">
-            <Ellipse Width="5" Height="5" Margin="0,0,5,0" Fill="{Binding AccentBrush}" VerticalAlignment="Center" />
+            <Ellipse Width="5" Height="5" Margin="0,0,5,0" Fill="{Binding EffectiveAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{Binding CollapsedTimeText}"
                        FontFamily="{StaticResource MoxiFontFamily}"
                        FontSize="12"
@@ -184,17 +184,17 @@
           <StackPanel x:Name="PlaybackBars"
                       Orientation="Horizontal"
                       VerticalAlignment="Center">
-            <Rectangle x:Name="Bar1" Width="2.5" Height="11" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
+            <Rectangle x:Name="Bar1" Width="2.5" Height="11" RadiusX="1.2" RadiusY="1.2" Fill="{Binding EffectiveAccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
               <Rectangle.RenderTransform>
                 <ScaleTransform x:Name="Bar1Scale" ScaleY="0.55" />
               </Rectangle.RenderTransform>
             </Rectangle>
-            <Rectangle x:Name="Bar2" Width="2.5" Height="14" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
+            <Rectangle x:Name="Bar2" Width="2.5" Height="14" RadiusX="1.2" RadiusY="1.2" Fill="{Binding EffectiveAccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
               <Rectangle.RenderTransform>
                 <ScaleTransform x:Name="Bar2Scale" ScaleY="0.78" />
               </Rectangle.RenderTransform>
             </Rectangle>
-            <Rectangle x:Name="Bar3" Width="2.5" Height="12" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+            <Rectangle x:Name="Bar3" Width="2.5" Height="12" RadiusX="1.2" RadiusY="1.2" Fill="{Binding EffectiveAccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
               <Rectangle.RenderTransform>
                 <ScaleTransform x:Name="Bar3Scale" ScaleY="0.58" />
               </Rectangle.RenderTransform>

@@ -61,4 +61,5 @@ public sealed record MediaSessionSummary(
     string SessionId,
     string SourceName,
     MediaPlaybackState State,
-    bool IsCurrent);
+    bool IsCurrent,
+    string TrackTitle = "");
