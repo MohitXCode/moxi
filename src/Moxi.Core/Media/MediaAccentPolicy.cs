@@ -1,23 +1,37 @@
 using System.Globalization;
+using Moxi.Core.Configuration;
 
 namespace Moxi.Core.Media;
 
 /// <summary>
-/// Pure accent contrast normalization and metadata fallback helpers for the Media player.
+/// Pure WCAG contrast normalization and metadata fallback helpers for the Media player.
 /// </summary>
 public static class MediaAccentPolicy
 {
     public const string DefaultAccentHex = "#7A97FF";
 
     /// <summary>
-    /// Normalizes a candidate hex accent color so it maintains readable contrast on dark notch
-    /// surfaces (#07080A / #12141A) and avoids almost-black, almost-white, or invalid values.
+    /// Normalizes a candidate hex accent color using <see cref="ColorContrast"/> so progress fills,
+    /// seek thumb outlines, and status indicators achieve at least 3:1 contrast against the notch
+    /// surface while preserving artwork hue where practical.
     /// </summary>
-    public static string ResolveSafeAccentHex(string? candidateHex)
+    public static string ResolveSafeAccentHex(
+        string? candidateHex,
+        string? notchBackgroundHex = null,
+        double targetRatio = ColorContrast.LargeTextOrUiAaRatio)
     {
+        var bg = AppearanceValidator.TryParseRgb(notchBackgroundHex, out var br, out var bgG, out var bb)
+            ? (R: br, G: bgG, B: bb)
+            : (R: (byte)0x12, G: (byte)0x14, B: (byte)0x1A);
+
+        var fallback = ColorContrast.ShouldUseDarkForeground(bg)
+            ? (R: (byte)0x2E, G: (byte)0x4A, B: (byte)0xC7)
+            : (R: (byte)0x7A, G: (byte)0x97, B: (byte)0xFF);
+        var fallbackHex = $"#{fallback.R:X2}{fallback.G:X2}{fallback.B:X2}";
+
         if (string.IsNullOrWhiteSpace(candidateHex))
         {
-            return DefaultAccentHex;
+            return fallbackHex;
         }
 
         var span = candidateHex.AsSpan().Trim();
@@ -30,7 +44,7 @@ public static class MediaAccentPolicy
         {
             if (!byte.TryParse(span[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a) || a < 128)
             {
-                return DefaultAccentHex;
+                return fallbackHex;
             }
 
             span = span[2..];
@@ -41,29 +55,28 @@ public static class MediaAccentPolicy
             || !byte.TryParse(span.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
             || !byte.TryParse(span.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
         {
-            return DefaultAccentHex;
+            return fallbackHex;
         }
 
         var max = Math.Max(r, Math.Max(g, b));
         var min = Math.Min(r, Math.Min(g, b));
         var sat = max == 0 ? 0.0 : (max - min) / (double)max;
 
-        // Low-saturation grayscale or near-black / near-white falls back to the approved Moxi accent.
-        if (sat < 0.16 || max < 64 || (min > 232 && max > 240))
+        // Very low-saturation grayscale or near-black (<24) cannot preserve a meaningful hue.
+        if (sat < 0.16 || max < 24)
         {
-            return DefaultAccentHex;
+            return fallbackHex;
         }
 
-        // Lift dark accents slightly for WCAG-friendly contrast on #07080A while preserving valid curated accents (#7A97FF, #4361EE).
-        var nr = Math.Max((int)r, 88);
-        var ng = Math.Max((int)g, 88);
-        var nb = Math.Max((int)b, 88);
-        if (max >= 120)
+        // Near-white on dark backgrounds or near-black on light backgrounds falls back to the contrast-safe accent.
+        if ((min > 232 && max > 240 && !ColorContrast.ShouldUseDarkForeground(bg))
+            || (max < 24 && ColorContrast.ShouldUseDarkForeground(bg)))
         {
-            return $"#{r:X2}{g:X2}{b:X2}";
+            return fallbackHex;
         }
 
-        return $"#{nr:X2}{ng:X2}{nb:X2}";
+        var safe = ColorContrast.EnsureContrast((r, g, b), bg, targetRatio, fallback);
+        return $"#{safe.R:X2}{safe.G:X2}{safe.B:X2}";
     }
 
     public static string NormalizeTitle(string? title) =>

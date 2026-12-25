@@ -119,7 +119,7 @@ public static class ColorContrast
         }
     }
 
-    private static (byte R, byte G, byte B) EnsureContrast(
+    public static (byte R, byte G, byte B) EnsureContrast(
         (byte R, byte G, byte B) candidate,
         (byte R, byte G, byte B) background,
         double targetRatio,

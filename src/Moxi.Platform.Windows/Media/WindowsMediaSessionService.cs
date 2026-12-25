@@ -17,6 +17,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
     private readonly Lock _gate = new();
     private readonly List<(string SessionId, string AppId, GlobalSystemMediaTransportControlsSession Session)> _trackedSessions = [];
+    private readonly Dictionary<string, string> _sessionTitles = new(StringComparer.OrdinalIgnoreCase);
     private int _nextSessionSequence;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _activeSession;
@@ -161,6 +162,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
         SyncActiveSession();
         await RefreshSnapshotAsync();
+        await RefreshTrackedSessionTitlesAsync(cancellationToken);
     }
 
     public void Dispose()
@@ -185,6 +187,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
         _cachedArtworkKey = null;
         _cachedArtworkBytes = null;
         _cachedAccentHex = null;
+        _sessionTitles.Clear();
         _trackedSessions.Clear();
     }
 
@@ -303,14 +306,65 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
                 displayName = $"{baseName} ({idx})";
             }
 
+            var cachedTitle = _sessionTitles.GetValueOrDefault(entry.SessionId, string.Empty);
             summaries.Add(new MediaSessionSummary(
                 SessionId: entry.SessionId,
                 SourceName: displayName,
                 State: MapPlaybackState(SafeGetPlaybackStatus(entry.Session)),
-                IsCurrent: ReferenceEquals(entry.Session, _activeSession)));
+                IsCurrent: ReferenceEquals(entry.Session, _activeSession),
+                TrackTitle: cachedTitle));
+        }
+
+        var activeIds = activeEntries.Select(static e => e.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var staleId in _sessionTitles.Keys.Where(id => !activeIds.Contains(id)).ToList())
+        {
+            _sessionTitles.Remove(staleId);
         }
 
         PublishSessions(summaries);
+    }
+
+    private async Task RefreshTrackedSessionTitlesAsync(CancellationToken cancellationToken)
+    {
+        var snapshotEntries = _trackedSessions.ToList();
+        var updated = false;
+
+        foreach (var entry in snapshotEntries)
+        {
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_sessionTitles.ContainsKey(entry.SessionId))
+            {
+                continue;
+            }
+
+            try
+            {
+                var props = await entry.Session.TryGetMediaPropertiesAsync();
+                if (_disposed || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (_trackedSessions.Any(e => string.Equals(e.SessionId, entry.SessionId, StringComparison.OrdinalIgnoreCase))
+                    && !string.IsNullOrWhiteSpace(props?.Title))
+                {
+                    _sessionTitles[entry.SessionId] = props.Title.Trim();
+                    updated = true;
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or OperationCanceledException)
+            {
+            }
+        }
+
+        if (updated && !_disposed)
+        {
+            SyncActiveSession();
+        }
     }
 
     private async Task RefreshSnapshotAsync()
@@ -354,6 +408,10 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             var matchedSummary = AvailableSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.OrdinalIgnoreCase));
             var sourceName = matchedSummary is not null ? matchedSummary.SourceName : FormatSourceName(session.SourceAppUserModelId);
             var title = string.IsNullOrWhiteSpace(properties?.Title) ? "Unknown title" : properties.Title.Trim();
+            if (!string.IsNullOrWhiteSpace(properties?.Title))
+            {
+                _sessionTitles[sessionId] = title;
+            }
             var artist = string.IsNullOrWhiteSpace(properties?.Artist)
                 ? (string.IsNullOrWhiteSpace(properties?.AlbumTitle) ? sourceName : properties.AlbumTitle.Trim())
                 : properties.Artist.Trim();
