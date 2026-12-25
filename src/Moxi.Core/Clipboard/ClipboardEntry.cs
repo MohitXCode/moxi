@@ -15,6 +15,10 @@ public sealed record ClipboardEntry(
 
     public string PreviewText => BuildPreview(Text, 96);
 
+    public string DisplayPreview => BuildPreview(Text, 160);
+
+    public string AccessibleSummary => BuildPreview(Text, 48);
+
     private static string BuildPreview(string value, int maxLength)
     {
         if (string.IsNullOrEmpty(value))
