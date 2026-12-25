@@ -31,24 +31,54 @@ public partial class ClipboardControl : UserControl
     public event EventHandler? SearchFocusRequested;
 
     public bool IsInteracting =>
-        SearchBox.IsKeyboardFocusWithin ||
-        (DataContext is ClipboardViewModel { IsConfirmingClear: true } or ClipboardViewModel { IsConfirmingDisable: true });
+        SearchBox.IsKeyboardFocusWithin
+        || ClipboardOverflowMenu.IsOpen
+        || (DataContext is ClipboardViewModel { IsConfirmingClear: true } or ClipboardViewModel { IsConfirmingDisable: true });
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true && DataContext is ClipboardViewModel { IsEnabled: true } vm)
+        {
+            vm.RefreshList();
+        }
+    }
 
     private void OnActionClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
     }
 
+    private void OnClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => SearchBox.Focus());
+    }
+
+    private void OnMoreClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ClipboardOverflowMenu.PlacementTarget = ClipboardMoreButton;
+        ClipboardOverflowMenu.IsOpen = true;
+    }
+
+    private void OnOverflowMenuClosed(object sender, RoutedEventArgs e)
+    {
+        if (ClipboardMoreButton.IsVisible)
+        {
+            ClipboardMoreButton.Focus();
+        }
+    }
+
     private void OnCancelClearClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ClearButton.Focus());
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ClipboardMoreButton.Focus());
     }
 
     private void OnCancelDisableClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => DisableButton.Focus());
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ClipboardMoreButton.Focus());
     }
 
     private void OnNotNowClick(object sender, RoutedEventArgs e)
@@ -86,9 +116,23 @@ public partial class ClipboardControl : UserControl
             return;
         }
 
+        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && vm.IsEnabled)
+        {
+            SearchBox.Focus();
+            Keyboard.Focus(SearchBox);
+            SearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
-            if (vm.IsConfirmingDisable)
+            if (ClipboardOverflowMenu.IsOpen)
+            {
+                ClipboardOverflowMenu.IsOpen = false;
+                e.Handled = true;
+            }
+            else if (vm.IsConfirmingDisable)
             {
                 vm.CancelDisableCommand.Execute(null);
                 e.Handled = true;
@@ -107,8 +151,9 @@ public partial class ClipboardControl : UserControl
             return;
         }
 
-        // Do not intercept keys while a confirmation is active or when a button holds focus.
+        // Do not intercept keys while a confirmation/menu is active or when a button holds focus.
         if (!vm.IsEnabled
+            || ClipboardOverflowMenu.IsOpen
             || vm.IsConfirmingClear
             || vm.IsConfirmingDisable
             || Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase)
