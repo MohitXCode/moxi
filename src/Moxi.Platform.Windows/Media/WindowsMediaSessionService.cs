@@ -601,11 +601,11 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             var r = Math.Clamp((int)Math.Round(rSum / count), 96, 240);
             var gVal = Math.Clamp((int)Math.Round(gSum / count), 96, 240);
             var b = Math.Clamp((int)Math.Round(bSum / count), 96, 240);
-            return $"#{r:X2}{gVal:X2}{b:X2}";
+            return MediaAccentPolicy.ResolveSafeAccentHex($"#{r:X2}{gVal:X2}{b:X2}");
         }
         catch (Exception ex) when (ex is ArgumentException or ExternalException)
         {
-            return DefaultAccentHex;
+            return MediaAccentPolicy.DefaultAccentHex;
         }
     }
 
