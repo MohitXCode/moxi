@@ -17,12 +17,13 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
     private readonly Lock _gate = new();
     private readonly List<(string SessionId, string AppId, GlobalSystemMediaTransportControlsSession Session)> _trackedSessions = [];
-    private readonly Dictionary<string, string> _sessionTitles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SessionTitleCache _titleCache = new();
     private int _nextSessionSequence;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _activeSession;
     private string? _userSelectedSessionId;
     private CancellationTokenSource? _refreshCts;
+    private CancellationTokenSource? _titleRefreshCts;
     private long _refreshVersion;
     private bool _disposed;
 
@@ -77,11 +78,18 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
         try
         {
-            await session.TryTogglePlayPauseAsync();
+            var succeeded = await session.TryTogglePlayPauseAsync();
+            if (!succeeded && !_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await RefreshSnapshotAsync();
+            }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            await HandleSessionLostAsync();
+            if (!_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await HandleSessionLostAsync();
+            }
         }
     }
 
@@ -95,11 +103,18 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
         try
         {
-            await session.TrySkipNextAsync();
+            var succeeded = await session.TrySkipNextAsync();
+            if (!succeeded && !_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await RefreshSnapshotAsync();
+            }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            await HandleSessionLostAsync();
+            if (!_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await HandleSessionLostAsync();
+            }
         }
     }
 
@@ -113,11 +128,18 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
 
         try
         {
-            await session.TrySkipPreviousAsync();
+            var succeeded = await session.TrySkipPreviousAsync();
+            if (!succeeded && !_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await RefreshSnapshotAsync();
+            }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            await HandleSessionLostAsync();
+            if (!_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await HandleSessionLostAsync();
+            }
         }
     }
 
@@ -133,11 +155,18 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
         var clamped = MediaProgressCalculator.ClampSeekTarget(position, snapshot.Track.Duration);
         try
         {
-            await session.TryChangePlaybackPositionAsync(clamped.Ticks);
+            var succeeded = await session.TryChangePlaybackPositionAsync(clamped.Ticks);
+            if (!succeeded && !_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await RefreshSnapshotAsync();
+            }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            await HandleSessionLostAsync();
+            if (!_disposed && ReferenceEquals(_activeSession, session))
+            {
+                await HandleSessionLostAsync();
+            }
         }
     }
 
@@ -187,7 +216,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
         _cachedArtworkKey = null;
         _cachedArtworkBytes = null;
         _cachedAccentHex = null;
-        _sessionTitles.Clear();
+        _titleCache.Clear();
         _trackedSessions.Clear();
     }
 
@@ -294,6 +323,8 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             .ToDictionary(static g => g.Key, static g => g.Count(), StringComparer.OrdinalIgnoreCase);
         var seenCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
+        _titleCache.ReconcileActiveSessions(activeEntries.Select(static e => (e.SessionId, (object)e.Session)));
+
         var summaries = new List<MediaSessionSummary>(activeEntries.Count);
         foreach (var entry in activeEntries)
         {
@@ -306,7 +337,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
                 displayName = $"{baseName} ({idx})";
             }
 
-            var cachedTitle = _sessionTitles.GetValueOrDefault(entry.SessionId, string.Empty);
+            var cachedTitle = _titleCache.GetTitleOrEmpty(entry.SessionId);
             summaries.Add(new MediaSessionSummary(
                 SessionId: entry.SessionId,
                 SourceName: displayName,
@@ -315,44 +346,41 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
                 TrackTitle: cachedTitle));
         }
 
-        var activeIds = activeEntries.Select(static e => e.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var staleId in _sessionTitles.Keys.Where(id => !activeIds.Contains(id)).ToList())
-        {
-            _sessionTitles.Remove(staleId);
-        }
-
         PublishSessions(summaries);
     }
 
     private async Task RefreshTrackedSessionTitlesAsync(CancellationToken cancellationToken)
     {
+        CancellationToken linkedToken;
+        lock (_gate)
+        {
+            _titleRefreshCts?.Cancel();
+            _titleRefreshCts?.Dispose();
+            _titleRefreshCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedToken = _titleRefreshCts.Token;
+        }
+
+        var epoch = _titleCache.BeginRefreshEpoch();
         var snapshotEntries = _trackedSessions.ToList();
         var updated = false;
 
         foreach (var entry in snapshotEntries)
         {
-            if (_disposed || cancellationToken.IsCancellationRequested)
+            if (_disposed || linkedToken.IsCancellationRequested)
             {
                 return;
-            }
-
-            if (_sessionTitles.ContainsKey(entry.SessionId))
-            {
-                continue;
             }
 
             try
             {
                 var props = await entry.Session.TryGetMediaPropertiesAsync();
-                if (_disposed || cancellationToken.IsCancellationRequested)
+                if (_disposed || linkedToken.IsCancellationRequested)
                 {
                     return;
                 }
 
-                if (_trackedSessions.Any(e => string.Equals(e.SessionId, entry.SessionId, StringComparison.OrdinalIgnoreCase))
-                    && !string.IsNullOrWhiteSpace(props?.Title))
+                if (_titleCache.TryApplyRefreshedTitle(epoch, entry.SessionId, entry.Session, props?.Title))
                 {
-                    _sessionTitles[entry.SessionId] = props.Title.Trim();
                     updated = true;
                 }
             }
@@ -361,7 +389,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             }
         }
 
-        if (updated && !_disposed)
+        if (updated && !_disposed && !linkedToken.IsCancellationRequested)
         {
             SyncActiveSession();
         }
@@ -408,10 +436,7 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             var matchedSummary = AvailableSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.OrdinalIgnoreCase));
             var sourceName = matchedSummary is not null ? matchedSummary.SourceName : FormatSourceName(session.SourceAppUserModelId);
             var title = string.IsNullOrWhiteSpace(properties?.Title) ? "Unknown title" : properties.Title.Trim();
-            if (!string.IsNullOrWhiteSpace(properties?.Title))
-            {
-                _sessionTitles[sessionId] = title;
-            }
+            _titleCache.SetActiveSessionTitle(sessionId, session, properties?.Title);
             var artist = string.IsNullOrWhiteSpace(properties?.Artist)
                 ? (string.IsNullOrWhiteSpace(properties?.AlbumTitle) ? sourceName : properties.AlbumTitle.Trim())
                 : properties.Artist.Trim();
@@ -529,6 +554,10 @@ public sealed class WindowsMediaSessionService : IMediaSessionService
             _refreshCts?.Cancel();
             _refreshCts?.Dispose();
             _refreshCts = null;
+
+            _titleRefreshCts?.Cancel();
+            _titleRefreshCts?.Dispose();
+            _titleRefreshCts = null;
         }
     }
 
