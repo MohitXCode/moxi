@@ -98,6 +98,12 @@ public partial class MainWindow : Window
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
     private double _currentRadius = CollapsedRadius;
+    private double _collapsedTargetWidth = CollapsedWidth;
+    private double _availableCollapsedBodyWidth = NotchGeometrySpec.AdaptiveCombinedMaxWidth;
+    private NotchTab? _lastNavStyledTab;
+    private bool? _lastNavStyledHasMedia;
+    private bool? _lastNavStyledIsOverflow;
+    private string? _lastNavStyledLayoutSig;
     private bool _isPointerInside;
     private bool _isExiting;
     private bool _isShutdownInProgress;
@@ -160,6 +166,8 @@ public partial class MainWindow : Window
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         TimerPanel.InputFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
+        ExpandedClockContent.OpenMediaRequested += (_, _) => ActivateTab(NotchTab.Media);
+        ExpandedClockContent.OpenTimerRequested += (_, _) => ActivateTab(NotchTab.Timer);
         _viewModel.Notes.CopyHandler = text => _clipboardService.TrySetText(text);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
@@ -623,7 +631,7 @@ public partial class MainWindow : Window
         else if (state == NotchState.Collapsing)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();
-            AnimateSurface(_viewModel.CollapsedWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
+            AnimateSurface(_collapsedTargetWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
         }
         else if (state == NotchState.Pinned)
         {
@@ -638,7 +646,8 @@ public partial class MainWindow : Window
             }
 
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
-            StateCaption.Text = "Pinned open";
+            PinButton.ToolTip = "Unpin notch";
+            ExpandedClockContent.SetStateCaption("Pinned open");
             var targetHeight = GetTargetExpandedHeight();
             if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1 || _motion.IsAnimating)
             {
@@ -648,7 +657,8 @@ public partial class MainWindow : Window
         else if (state == NotchState.Expanded)
         {
             PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
-            StateCaption.Text = "Click or Esc to collapse";
+            PinButton.ToolTip = "Pin notch open";
+            ExpandedClockContent.SetStateCaption("Click or Esc to collapse");
         }
         else if (state == NotchState.Collapsed)
         {
@@ -688,8 +698,10 @@ public partial class MainWindow : Window
         else if (e.PropertyName is nameof(NotchViewModel.CollapsedWidth)
             or nameof(NotchViewModel.CollapsedHeight)
             or nameof(NotchViewModel.CollapsedCornerRadius)
-            or nameof(NotchViewModel.ExpandedCornerRadius))
+            or nameof(NotchViewModel.ExpandedCornerRadius)
+            or nameof(NotchViewModel.ShowCollapsedMediaTitle))
         {
+            SyncMediaPresentation();
             ApplyCurrentNotchGeometry();
         }
         else if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
@@ -861,13 +873,15 @@ public partial class MainWindow : Window
     {
         if (_animating)
         {
+            var state = _viewModel.StateMachine.CurrentState;
             var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
+            var isResizeOnly = state is NotchState.Collapsed or NotchState.Expanded or NotchState.Pinned;
             AnimateSurface(
-                expanded ? ExpandedWidth : _viewModel.CollapsedWidth,
+                expanded ? ExpandedWidth : _collapsedTargetWidth,
                 expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight,
                 expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius,
                 expanded,
-                isTabResizeOnly: expanded);
+                isTabResizeOnly: isResizeOnly);
             return;
         }
 
@@ -880,7 +894,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _currentWidth = _viewModel.CollapsedWidth;
+            _currentWidth = _collapsedTargetWidth;
             _currentHeight = _viewModel.CollapsedHeight;
             _currentRadius = _viewModel.CollapsedCornerRadius;
             CollapsedLayer.Width = _currentWidth;
@@ -896,6 +910,7 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MediaViewModel.HasActiveMedia)
             or nameof(MediaViewModel.IsPlaying)
             or nameof(MediaViewModel.IsPaused)
+            or nameof(MediaViewModel.Title)
             or nameof(MediaViewModel.SourceName)
             or nameof(MediaViewModel.AccentBrush)
             or nameof(MediaViewModel.HasMultipleSessions))
@@ -1059,9 +1074,19 @@ public partial class MainWindow : Window
 
             foreach (var item in overflowItems)
             {
+                var iconPath = new System.Windows.Shapes.Path
+                {
+                    Width = 13,
+                    Height = 13,
+                    Stretch = Stretch.Uniform,
+                    Data = NotchNavigationCatalog.GetFrozenIconGeometry(item.WidgetId),
+                };
+                iconPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MoxiSecondaryTextBrush");
+
                 var menuItem = new MenuItem
                 {
                     Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName,
+                    Icon = iconPath,
                     Tag = item,
                     Style = (Style)FindResource("MoxiMenuItemStyle"),
                 };
@@ -1082,9 +1107,19 @@ public partial class MainWindow : Window
                 MoreWidgetsMenu.Items.Add(separator);
             }
 
+            var settingsIcon = new System.Windows.Shapes.Path
+            {
+                Width = 13,
+                Height = 13,
+                Stretch = Stretch.Uniform,
+                Data = Geometry.Parse(NotchNavigationCatalog.SettingsIconData),
+            };
+            settingsIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MoxiSecondaryTextBrush");
+
             var settingsItem = new MenuItem
             {
                 Header = "Settings…",
+                Icon = settingsIcon,
                 Style = (Style)FindResource("MoxiMenuItemStyle"),
             };
             settingsItem.Click += OnMenuSettingsClick;
@@ -1125,11 +1160,94 @@ public partial class MainWindow : Window
         var hasTimer = _viewModel.Timer.IsActiveForCollapsed;
         var activeTab = _viewModel.ActiveTab;
 
-        // Collapsed notch: clock (default), timer pill, media pill, or combined media+timer pill.
-        CollapsedClockContent.Visibility = !hasMedia && !hasTimer ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedTimerContent.Visibility = !hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedMediaContent.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedMediaTimerChip.Visibility = hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
+        var maxCollapsedWidth = _availableCollapsedBodyWidth;
+        var collapsedSpec = _viewModel.ResolveCollapsedPresentation(maxCollapsedWidth);
+        var previousTargetWidth = _collapsedTargetWidth;
+        _collapsedTargetWidth = collapsedSpec.TargetWidth;
+
+        // Collapsed notch: adaptive idle clock, timer pill, media pill, or combined media+timer pill.
+        CollapsedClockContent.Visibility = collapsedSpec.ShowClock && !hasMedia
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedTimerContent.Visibility = collapsedSpec.ShowTimer && !hasMedia
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedTimerStatusText.Visibility = !string.IsNullOrEmpty(collapsedSpec.TimerStatusLabel)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (!string.Equals(CollapsedTimerStatusText.Text, collapsedSpec.TimerStatusLabel, StringComparison.Ordinal))
+        {
+            CollapsedTimerStatusText.Text = collapsedSpec.TimerStatusLabel;
+        }
+
+        CollapsedMediaContent.Visibility = hasMedia
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaContent.Margin = collapsedSpec.IsNarrowConstrained
+            ? new Thickness(8, 0, 8, 0)
+            : new Thickness(14, 0, 14, 0);
+        CollapsedMediaArtworkBorder.Visibility = collapsedSpec.ShowMediaArtwork
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaTimerChip.Visibility = hasMedia && collapsedSpec.ShowTimer
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaTitleText.Visibility = collapsedSpec.ShowMediaTitle
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaPrivateClock.Visibility = hasMedia && !collapsedSpec.ShowMediaTitle && !collapsedSpec.ShowTimer
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        PlaybackBars.Visibility = collapsedSpec.ShowPlaybackBars
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaPausedGlyph.Visibility = collapsedSpec.ShowMediaPausedGlyph
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // Privacy guarantee: never bind raw Media.Title or expose hidden track titles via tooltip or automation.
+        var safeCollapsedTitle = collapsedSpec.ShowMediaTitle ? collapsedSpec.SafeMediaTitle : string.Empty;
+        if (!string.Equals(CollapsedMediaTitleText.Text, safeCollapsedTitle, StringComparison.Ordinal))
+        {
+            CollapsedMediaTitleText.Text = safeCollapsedTitle;
+        }
+
+        var desiredToolTip = collapsedSpec.ShowMediaTitle ? safeCollapsedTitle : null;
+        if (!Equals(CollapsedMediaTitleText.ToolTip, desiredToolTip))
+        {
+            CollapsedMediaTitleText.ToolTip = desiredToolTip;
+        }
+
+        var desiredAutoName = collapsedSpec.ShowMediaTitle ? safeCollapsedTitle : "Active media";
+        if (!string.Equals(System.Windows.Automation.AutomationProperties.GetName(CollapsedMediaTitleText), desiredAutoName, StringComparison.Ordinal))
+        {
+            System.Windows.Automation.AutomationProperties.SetName(CollapsedMediaTitleText, desiredAutoName);
+        }
+
+        if (CollapsedMediaTitleText.ReadLocalValue(System.Windows.Automation.AutomationProperties.HelpTextProperty) != DependencyProperty.UnsetValue)
+        {
+            CollapsedMediaTitleText.ClearValue(System.Windows.Automation.AutomationProperties.HelpTextProperty);
+        }
+
+        var currentState = _viewModel.StateMachine.CurrentState;
+        if (!_viewModel.StateMachine.IsExpandedOrExpanding
+            && Math.Abs(_collapsedTargetWidth - previousTargetWidth) > 0.5)
+        {
+            var isCollapsedResizeOnly = currentState == NotchState.Collapsed;
+            AnimateSurface(_collapsedTargetWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false, isTabResizeOnly: isCollapsedResizeOnly);
+            if (!_isRepositioning && _availableCollapsedBodyWidth < (HostWidthDip - (ShoulderWidth * 2.0) - 0.5))
+            {
+                RepositionOnSelectedMonitor();
+            }
+        }
+        else if (currentState == NotchState.Collapsed && !_animating)
+        {
+            CollapsedLayer.Width = _collapsedTargetWidth;
+        }
+
+        // Contextual Home presentation
+        var homeSpec = _viewModel.ResolveHomePresentation();
+        ExpandedClockContent.ApplyPresentation(homeSpec, _viewModel.Media.IsPlaying, _viewModel.Timer.IsRunning);
 
         // Expanded notch shows whichever tab the user (or auto-media fallback) selected.
         ExpandedClockContent.Visibility = activeTab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -1149,29 +1267,48 @@ public partial class MainWindow : Window
 
         var layout = _viewModel.CurrentSettings.Widgets;
         var isSecondaryActive = NotchNavigationCatalog.IsOverflow(activeTab, layout);
-        var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
-        var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
-        foreach (var pair in _primaryButtons)
+        if (_lastNavStyledTab != activeTab
+            || _lastNavStyledHasMedia != hasMedia
+            || _lastNavStyledIsOverflow != isSecondaryActive
+            || !string.Equals(_lastNavStyledLayoutSig, _lastPrimaryLayoutSignature, StringComparison.Ordinal))
         {
-            pair.Value.Style = activeTab == pair.Key ? activeStyle : normalStyle;
-            if (pair.Key == NotchTab.Media)
-            {
-                pair.Value.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
-            }
-        }
+            _lastNavStyledTab = activeTab;
+            _lastNavStyledHasMedia = hasMedia;
+            _lastNavStyledIsOverflow = isSecondaryActive;
+            _lastNavStyledLayoutSig = _lastPrimaryLayoutSignature;
 
-        NavMoreButton.Style = isSecondaryActive ? activeStyle : normalStyle;
-        NavMoreButton.Visibility = NotchNavigationCatalog.GetOverflowItems(layout: layout).Count > 0 || true
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+            var activeStyle = (Style)FindResource("MoxiPinActiveButtonStyle");
+            var normalStyle = (Style)FindResource("MoxiIconButtonStyle");
+            foreach (var pair in _primaryButtons)
+            {
+                pair.Value.Style = activeTab == pair.Key ? activeStyle : normalStyle;
+                if (pair.Key == NotchTab.Media)
+                {
+                    pair.Value.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+
+            NavMoreButton.Style = isSecondaryActive ? activeStyle : normalStyle;
+            NavMoreButton.Visibility = Visibility.Visible;
+        }
 
         if (activeTab == NotchTab.Media && hasMedia)
         {
-            HeaderTitleText.Text = _viewModel.Media.SourceName;
-            HeaderAccentDot.Fill = _viewModel.Media.AccentBrush;
-            SessionSwitcherButton.Visibility = _viewModel.Media.HasMultipleSessions
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            if (!string.Equals(HeaderTitleText.Text, _viewModel.Media.SourceName, StringComparison.Ordinal))
+            {
+                HeaderTitleText.Text = _viewModel.Media.SourceName;
+            }
+
+            if (!ReferenceEquals(HeaderAccentDot.Fill, _viewModel.Media.AccentBrush))
+            {
+                HeaderAccentDot.Fill = _viewModel.Media.AccentBrush;
+            }
+
+            var multiVis = _viewModel.Media.HasMultipleSessions ? Visibility.Visible : Visibility.Collapsed;
+            if (SessionSwitcherButton.Visibility != multiVis)
+            {
+                SessionSwitcherButton.Visibility = multiVis;
+            }
         }
         else if (activeTab == NotchTab.Timer)
         {
@@ -1616,7 +1753,7 @@ public partial class MainWindow : Window
         MediaPlayer.SettleArtworkTransition();
         StopRenderingLoop();
         var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
-        var targetW = expanded ? ExpandedWidth : _viewModel.CollapsedWidth;
+        var targetW = expanded ? ExpandedWidth : _collapsedTargetWidth;
         var targetH = expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight;
         var targetR = expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius;
 
@@ -1772,10 +1909,20 @@ public partial class MainWindow : Window
 
         _lastMonitorDeviceName = monitor.DeviceName;
         _fullscreenService?.UpdateTargetMonitor(_lastMonitorDeviceName);
+        var previousAvailableWidth = _availableCollapsedBodyWidth;
+        _availableCollapsedBodyWidth = DisplaySelectionPolicy.CalculateAvailableCollapsedBodyWidth(
+            monitor,
+            HostWidthDip,
+            ShoulderWidth,
+            settings.Behavior.HorizontalPosition,
+            settings.Behavior.HorizontalOffsetDip);
 
         _isRepositioning = true;
         try
         {
+            var visibleTotalWidth = (_viewModel.StateMachine.IsExpandedOrExpanding
+                ? ExpandedWidth
+                : _collapsedTargetWidth) + (ShoulderWidth * 2.0);
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
             {
@@ -1784,7 +1931,8 @@ public partial class MainWindow : Window
                     HostWidthDip,
                     HostHeightDip,
                     settings.Behavior.HorizontalPosition,
-                    settings.Behavior.HorizontalOffsetDip);
+                    settings.Behavior.HorizontalOffsetDip,
+                    visibleWidthDip: visibleTotalWidth);
 
                 if (WindowsPlatformWindowService.SetWindowPositionPhysical(this, x, y, width, height))
                 {
@@ -1797,7 +1945,8 @@ public partial class MainWindow : Window
                 HostWidthDip,
                 HostHeightDip,
                 settings.Behavior.HorizontalPosition,
-                settings.Behavior.HorizontalOffsetDip);
+                settings.Behavior.HorizontalOffsetDip,
+                visibleWidthDip: visibleTotalWidth);
             Left = placement.Left;
             Top = placement.Top;
             Width = placement.Width;
@@ -1806,6 +1955,10 @@ public partial class MainWindow : Window
         finally
         {
             _isRepositioning = false;
+            if (IsInitialized && Math.Abs(_availableCollapsedBodyWidth - previousAvailableWidth) > 0.5)
+            {
+                SyncMediaPresentation();
+            }
         }
     }
 

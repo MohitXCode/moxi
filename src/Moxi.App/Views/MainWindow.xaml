@@ -108,7 +108,8 @@
                   VerticalAlignment="Center"
                   Visibility="Collapsed"
                   DataContext="{Binding Timer}">
-        <Ellipse Width="6"
+        <Ellipse x:Name="CollapsedTimerDot"
+                 Width="6"
                  Height="6"
                  Margin="0,0,7,0"
                  VerticalAlignment="Center"
@@ -117,15 +118,24 @@
                    Style="{StaticResource MoxiClockCompactStyle}"
                    Typography.NumeralAlignment="Tabular"
                    VerticalAlignment="Center" />
+        <TextBlock x:Name="CollapsedTimerStatusText"
+                   Text="FOCUS"
+                   FontFamily="{StaticResource MoxiFontFamily}"
+                   FontSize="9.5"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource MoxiMutedTextBrush}"
+                   Margin="6,0,0,0"
+                   VerticalAlignment="Center" />
       </StackPanel>
 
-      <!-- Active media pill: rounded art left + subtle 3-bar playback indicator right -->
+      <!-- Active media pill: rounded art left + optional title or private clock + right status/timer -->
       <DockPanel x:Name="CollapsedMediaContent"
                  Margin="14,0"
                  VerticalAlignment="Center"
                  Visibility="Collapsed"
                  DataContext="{Binding Media}">
-        <Border DockPanel.Dock="Left"
+        <Border x:Name="CollapsedMediaArtworkBorder"
+                DockPanel.Dock="Left"
                 Width="20"
                 Height="20"
                 CornerRadius="6"
@@ -137,7 +147,7 @@
                   Height="10"
                   Stretch="Uniform"
                   Fill="{DynamicResource MoxiMutedTextBrush}"
-                  Data="M12,3V13.55A4,4 0 1,0 14,17V7H18V3H12Z"
+                  Data="M9,4.5V13.2A2.8,2.8 0 1,1 7.5,10.8V5.5L16,3.5V11.2A2.8,2.8 0 1,1 14.5,8.8V5.6L9,6.9Z"
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center" />
             <Border CornerRadius="6"
@@ -149,45 +159,78 @@
           </Grid>
         </Border>
 
-        <!-- Decorative playback bars (render-transform animated; stopped when paused/hidden/expanded/sleeping) -->
-        <StackPanel x:Name="PlaybackBars"
-                    DockPanel.Dock="Right"
+        <StackPanel DockPanel.Dock="Right"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center">
-          <Rectangle x:Name="Bar1" Width="2.5" Height="11" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
-            <Rectangle.RenderTransform>
-              <ScaleTransform x:Name="Bar1Scale" ScaleY="0.55" />
-            </Rectangle.RenderTransform>
-          </Rectangle>
-          <Rectangle x:Name="Bar2" Width="2.5" Height="14" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
-            <Rectangle.RenderTransform>
-              <ScaleTransform x:Name="Bar2Scale" ScaleY="0.78" />
-            </Rectangle.RenderTransform>
-          </Rectangle>
-          <Rectangle x:Name="Bar3" Width="2.5" Height="12" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-            <Rectangle.RenderTransform>
-              <ScaleTransform x:Name="Bar3Scale" ScaleY="0.58" />
-            </Rectangle.RenderTransform>
-          </Rectangle>
+          <!-- Combined media + timer countdown chip -->
+          <StackPanel x:Name="CollapsedMediaTimerChip"
+                      Orientation="Horizontal"
+                      Margin="0,0,8,0"
+                      VerticalAlignment="Center"
+                      Visibility="Collapsed"
+                      DataContext="{Binding DataContext.Timer, RelativeSource={RelativeSource AncestorType=Window}}">
+            <Ellipse Width="5" Height="5" Margin="0,0,5,0" Fill="{Binding AccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding CollapsedTimeText}"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Decorative playback bars (render-transform animated; stopped when paused/hidden/expanded/sleeping) -->
+          <StackPanel x:Name="PlaybackBars"
+                      Orientation="Horizontal"
+                      VerticalAlignment="Center">
+            <Rectangle x:Name="Bar1" Width="2.5" Height="11" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
+              <Rectangle.RenderTransform>
+                <ScaleTransform x:Name="Bar1Scale" ScaleY="0.55" />
+              </Rectangle.RenderTransform>
+            </Rectangle>
+            <Rectangle x:Name="Bar2" Width="2.5" Height="14" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" Margin="0,0,2.5,0">
+              <Rectangle.RenderTransform>
+                <ScaleTransform x:Name="Bar2Scale" ScaleY="0.78" />
+              </Rectangle.RenderTransform>
+            </Rectangle>
+            <Rectangle x:Name="Bar3" Width="2.5" Height="12" RadiusX="1.2" RadiusY="1.2" Fill="{Binding AccentBrush}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+              <Rectangle.RenderTransform>
+                <ScaleTransform x:Name="Bar3Scale" ScaleY="0.58" />
+              </Rectangle.RenderTransform>
+            </Rectangle>
+          </StackPanel>
+
+          <!-- Static paused glyph when playback is paused -->
+          <Path x:Name="CollapsedMediaPausedGlyph"
+                Width="10"
+                Height="10"
+                Stretch="Uniform"
+                Fill="{DynamicResource MoxiMutedTextBrush}"
+                Data="M5.5,4.5H8.5V15.5H5.5V4.5M11.5,4.5H14.5V15.5H11.5V4.5Z"
+                VerticalAlignment="Center"
+                Visibility="Collapsed" />
         </StackPanel>
 
-        <!-- Combined media + timer countdown chip -->
-        <StackPanel x:Name="CollapsedMediaTimerChip"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Visibility="Collapsed"
-                    DataContext="{Binding DataContext.Timer, RelativeSource={RelativeSource AncestorType=Window}}">
-          <Ellipse Width="5" Height="5" Margin="0,0,5,0" Fill="{Binding AccentBrush}" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding CollapsedTimeText}"
+        <!-- Center content: safe trimmed track title OR privacy-preserving clock -->
+        <Grid Margin="8,0" VerticalAlignment="Center">
+          <TextBlock x:Name="CollapsedMediaTitleText"
+                     Text=""
                      FontFamily="{StaticResource MoxiFontFamily}"
                      FontSize="12"
-                     FontWeight="SemiBold"
-                     Typography.NumeralAlignment="Tabular"
+                     FontWeight="Medium"
                      Foreground="{DynamicResource MoxiPrimaryTextBrush}"
-                     VerticalAlignment="Center" />
-        </StackPanel>
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center"
+                     Visibility="Collapsed"
+                     AutomationProperties.Name="Active media" />
+          <TextBlock x:Name="CollapsedMediaPrivateClock"
+                     Text="{Binding DataContext.CompactTimeText, RelativeSource={RelativeSource AncestorType=Window}}"
+                     Style="{StaticResource MoxiClockCompactStyle}"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     Visibility="Collapsed" />
+        </Grid>
       </DockPanel>
     </Grid>
 
@@ -307,44 +350,9 @@
             </StackPanel>
           </DockPanel>
 
-          <!-- Default expanded clock content (Home tab) -->
-          <Grid x:Name="ExpandedClockContent" Grid.Row="1">
-            <Grid.RowDefinitions>
-              <RowDefinition Height="*" />
-              <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-
-            <StackPanel Grid.Row="0"
-                        VerticalAlignment="Center"
-                        HorizontalAlignment="Left"
-                        Margin="0,2,0,0">
-              <TextBlock Text="{Binding HeroTimeText}"
-                         Style="{StaticResource MoxiClockHeroStyle}"
-                         AutomationProperties.Name="Current time" />
-              <TextBlock Text="{Binding DateText}"
-                         Style="{StaticResource MoxiDateTextStyle}"
-                         Margin="1,4,0,0"
-                         AutomationProperties.Name="Current date" />
-            </StackPanel>
-
-            <Border Grid.Row="1"
-                    BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
-                    BorderThickness="0,1,0,0"
-                    Padding="0,10,0,0">
-              <DockPanel LastChildFill="False">
-                <TextBlock x:Name="StateCaption"
-                           DockPanel.Dock="Left"
-                           Text="Click or Esc to collapse"
-                           Style="{StaticResource MoxiCaptionStyle}"
-                           VerticalAlignment="Center" />
-                <TextBlock DockPanel.Dock="Right"
-                           Text="{Binding ShortcutHintText}"
-                           Style="{StaticResource MoxiCaptionStyle}"
-                           Foreground="{DynamicResource MoxiSecondaryTextBrush}"
-                           VerticalAlignment="Center" />
-              </DockPanel>
-            </Border>
-          </Grid>
+          <!-- Contextual Home content (Home tab) -->
+          <controls:HomeWidgetControl x:Name="ExpandedClockContent"
+                                      Grid.Row="1" />
 
           <!-- Active media player content (Media tab) -->
           <controls:MediaPlayerControl x:Name="MediaPlayer"

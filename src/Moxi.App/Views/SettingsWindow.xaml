@@ -624,6 +624,22 @@
             </StackPanel>
           </Border>
 
+          <!-- Group: Collapsed notch -->
+          <TextBlock Text="Collapsed notch" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
+            <DockPanel Margin="16,14,16,14">
+              <ToggleButton DockPanel.Dock="Right"
+                            Style="{StaticResource SettingsToggleStyle}"
+                            IsChecked="{Binding ShowCollapsedMediaTitle}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="Show media titles when collapsed" />
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Show media titles when collapsed" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                <TextBlock Text="Display the current track title in the collapsed notch. Keep this off to hide titles while sharing your screen. Artwork and expanded media controls remain visible." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
           <!-- Group: Motion -->
           <TextBlock Text="Motion" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}">
@@ -652,7 +668,7 @@
                         AutomationProperties.Name="Reset appearance settings to defaults" />
                 <StackPanel Margin="0,0,12,0">
                   <TextBlock Text="Reset appearance" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                  <TextBlock Text="Restores theme, colors, opacity, geometry, and motion only." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="Restores theme, colors, opacity, geometry, collapsed title privacy, and motion only." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
 

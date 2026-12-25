@@ -292,9 +292,9 @@ public sealed class NotchTransitionCoordinator
     {
         if (_isTabResizeOnly)
         {
-            CollapsedOpacity = 0.0;
-            ExpandedOpacity = 1.0;
-            IsExpandedLayerVisible = true;
+            CollapsedOpacity = _isExpanding ? 0.0 : 1.0;
+            ExpandedOpacity = _isExpanding ? 1.0 : 0.0;
+            IsExpandedLayerVisible = _isExpanding;
             return;
         }
 

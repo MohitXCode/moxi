@@ -56,4 +56,10 @@ public sealed record AppearanceSettings
 
     /// <summary>Gets the motion intensity preference (Default, Subtle, or Off).</summary>
     public string MotionMode { get; init; } = DefaultMotionMode;
+
+    /// <summary>
+    /// Gets a value indicating whether active media track titles are shown in the collapsed notch.
+    /// Defaults to <c>false</c> to protect user privacy during screen sharing.
+    /// </summary>
+    public bool ShowCollapsedMediaTitle { get; init; }
 }
