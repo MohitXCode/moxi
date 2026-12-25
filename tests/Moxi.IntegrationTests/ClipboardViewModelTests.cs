@@ -339,4 +339,127 @@ public sealed class ClipboardViewModelTests
         Assert.Null(vm.SelectedEntry);
         Assert.True(vm.IsEmptyAfterSearch);
     }
+
+    [Fact]
+    public void DeleteEntry_SelectsNextLogicalNeighbor_AndClearSearchRestoresList()
+    {
+        var service = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("entry-1");
+        service.Emit("entry-2");
+        service.Emit("entry-3");
+
+        // Entries are ordered newest-first: [entry-3, entry-2, entry-1]
+        vm.SelectedEntry = vm.Entries[1]; // entry-2
+        vm.DeleteEntryCommand.Execute(vm.Entries[1]);
+
+        Assert.Equal(2, vm.Entries.Count);
+        Assert.Equal("entry-1", vm.SelectedEntry?.RawText);
+
+        vm.SearchQuery = "entry-3";
+        Assert.Single(vm.Entries);
+        vm.ClearSearchCommand.Execute(null);
+        Assert.Equal(2, vm.Entries.Count);
+        Assert.Equal("entry-3", vm.SelectedEntry?.RawText);
+    }
+
+    [Fact]
+    public void CopyFailure_SetsErrorFeedback_AndPinnedSectionsLabelMixedHistory()
+    {
+        var service = new FakeClipboardService { ShouldSucceedCopy = false };
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("alpha");
+        service.Emit("beta");
+        vm.TogglePinCommand.Execute(vm.Entries[1]); // pin alpha
+
+        Assert.Equal("Pinned", vm.Entries[0].SectionHeader);
+        Assert.Equal("Recent", vm.Entries[1].SectionHeader);
+
+        vm.CopyEntryCommand.Execute(vm.Entries[0]);
+        Assert.True(vm.HasFeedback);
+        Assert.True(vm.IsFeedbackError);
+        Assert.Equal("Clipboard busy", vm.FeedbackText);
+
+        service.ShouldSucceedCopy = true;
+        vm.CopyEntryCommand.Execute(vm.Entries[0]);
+        Assert.False(vm.IsFeedbackError);
+        Assert.Equal("Copied", vm.FeedbackText);
+    }
+
+    [Fact]
+    public void ClipboardControl_EscapeHierarchy_AndActionClickSafety()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+            vm.EnableCommand.Execute(null);
+            service.Emit("first");
+            service.Emit("second");
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+
+                vm.SearchQuery = "first";
+                vm.RequestClearCommand.Execute(null);
+                Assert.True(vm.IsConfirmingClear);
+
+                // First Escape cancels confirmation, keeping search intact.
+                control.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()),
+                    0,
+                    System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent });
+                Assert.False(vm.IsConfirmingClear);
+                Assert.Equal("first", vm.SearchQuery);
+
+                // Second Escape clears search.
+                control.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()),
+                    0,
+                    System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent });
+                Assert.Equal(string.Empty, vm.SearchQuery);
+                Assert.Equal(2, vm.Entries.Count);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static System.Windows.ResourceDictionary CreateAppResources()
+    {
+        var rd = new System.Windows.ResourceDictionary();
+        foreach (var name in new[] { "Colors", "Spacing", "Dimensions", "Typography", "Controls" })
+        {
+            rd.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/Moxi;component/Themes/{name}.xaml", UriKind.Absolute),
+            });
+        }
+
+        rd.Add("BooleanToVisibilityConverter", new System.Windows.Controls.BooleanToVisibilityConverter());
+        return rd;
+    }
 }

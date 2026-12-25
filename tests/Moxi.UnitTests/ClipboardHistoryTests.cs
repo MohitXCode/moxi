@@ -253,4 +253,17 @@ public sealed class ClipboardHistoryTests
         Assert.All(history.GetAll(), static e => Assert.True(e.IsPinned));
         Assert.DoesNotContain(history.GetAll(), static e => e.Text == "p3");
     }
+
+    [Fact]
+    public void DisplayPreview_AndAccessibleSummary_TruncateSafelyWithoutMutatingRawText()
+    {
+        var longText = new string('a', 200);
+        var entry = new ClipboardEntry(Guid.NewGuid(), longText, BaseTime);
+
+        Assert.Equal(longText, entry.Text);
+        Assert.True(entry.PreviewText.Length <= 97);
+        Assert.True(entry.DisplayPreview.Length <= 161);
+        Assert.True(entry.AccessibleSummary.Length <= 49);
+        Assert.EndsWith("…", entry.AccessibleSummary, StringComparison.Ordinal);
+    }
 }
