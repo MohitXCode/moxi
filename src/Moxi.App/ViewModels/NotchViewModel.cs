@@ -94,6 +94,7 @@ public sealed partial class NotchViewModel : ObservableObject
                 OnPropertyChanged(nameof(CollapsedHeight));
                 OnPropertyChanged(nameof(CollapsedCornerRadius));
                 OnPropertyChanged(nameof(ExpandedCornerRadius));
+                OnPropertyChanged(nameof(ShowCollapsedMediaTitle));
             }
 
             if (dispatcher is null || dispatcher.CheckAccess())
@@ -168,6 +169,26 @@ public sealed partial class NotchViewModel : ObservableObject
 
     public double ExpandedCornerRadius => _settingsService.Current.Appearance.ExpandedCornerRadius;
 
+    public bool ShowCollapsedMediaTitle => _settingsService.Current.Appearance.ShowCollapsedMediaTitle;
+
+    public CollapsedPresentationSpec ResolveCollapsedPresentation(double maxDisplayWidth) =>
+        CollapsedPresentationPolicy.Resolve(new CollapsedPresentationInput(
+            BaseCollapsedWidth: CollapsedWidth,
+            MaxDisplayWidth: maxDisplayWidth,
+            HasActiveMedia: Media.HasActiveMedia,
+            IsMediaPlaying: Media.IsPlaying,
+            ShowMediaTitle: ShowCollapsedMediaTitle,
+            MediaTitle: Media.Title,
+            HasActiveTimer: Timer.IsActiveForCollapsed,
+            IsTimerRunning: Timer.IsRunning,
+            IsTimerBreak: Timer.Phase != Core.Timer.FocusPhase.Focus));
+
+    public HomePresentationSpec ResolveHomePresentation() =>
+        HomePresentationPolicy.Resolve(
+            hasActiveMedia: Media.HasActiveMedia,
+            hasActiveTimer: Timer.IsActiveForCollapsed,
+            widgets: CurrentSettings.Widgets);
+
     public int HoverDelayMs => _settingsService.Current.HoverDelayMs;
 
     public int CollapseDelayMs => _settingsService.Current.CollapseDelayMs;
@@ -188,6 +209,7 @@ public sealed partial class NotchViewModel : ObservableObject
         OnPropertyChanged(nameof(CollapsedHeight));
         OnPropertyChanged(nameof(CollapsedCornerRadius));
         OnPropertyChanged(nameof(ExpandedCornerRadius));
+        OnPropertyChanged(nameof(ShowCollapsedMediaTitle));
     }
 
     public async Task SetHoverToExpandAsync(bool enabled, CancellationToken cancellationToken = default)

@@ -1,0 +1,369 @@
+<UserControl x:Class="Moxi.App.Controls.HomeWidgetControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <Geometry x:Key="HomePlayIcon">M6,4.5L14.5,10L6,15.5V4.5Z</Geometry>
+    <Geometry x:Key="HomePauseIcon">M5.5,4.5H8.5V15.5H5.5V4.5M11.5,4.5H14.5V15.5H11.5V4.5Z</Geometry>
+    <Geometry x:Key="HomeMusicIcon">M11,3.5V12.6A2.9,2.9 0 1,1 9.5,10.1V5.2L15,3.8V11.1A2.9,2.9 0 1,1 13.5,8.6V5.5L11,6.1Z</Geometry>
+  </UserControl.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <!-- Mode A: Idle (clean clock & date, zero decorative cards) -->
+    <StackPanel x:Name="IdlePanel"
+                Grid.Row="0"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Left"
+                Margin="0,2,0,0">
+      <TextBlock Text="{Binding HeroTimeText}"
+                 Style="{StaticResource MoxiClockHeroStyle}"
+                 AutomationProperties.Name="Current time" />
+      <TextBlock Text="{Binding DateText}"
+                 Style="{StaticResource MoxiDateTextStyle}"
+                 Margin="1,4,0,0"
+                 AutomationProperties.Name="Current date" />
+    </StackPanel>
+
+    <!-- Mode B / C: Single active context (MediaOnly or TimerOnly) -->
+    <Grid x:Name="SingleContextPanel"
+          Grid.Row="0"
+          VerticalAlignment="Center"
+          Visibility="Collapsed">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+
+      <StackPanel Grid.Column="0" VerticalAlignment="Center">
+        <TextBlock Text="{Binding HeroTimeText}"
+                   Style="{StaticResource MoxiClockHeroStyle}"
+                   FontSize="30"
+                   AutomationProperties.Name="Current time" />
+        <TextBlock Text="{Binding DateText}"
+                   Style="{StaticResource MoxiDateTextStyle}"
+                   FontSize="12"
+                   Margin="1,3,0,0"
+                   AutomationProperties.Name="Current date" />
+      </StackPanel>
+
+      <!-- Single Media Card -->
+      <Border x:Name="SingleMediaCard"
+              Grid.Column="2"
+              Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+              BorderThickness="1"
+              CornerRadius="12"
+              Padding="12,10"
+              Visibility="Collapsed">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <DockPanel Grid.Row="0">
+            <Button x:Name="SingleMediaPlayButton"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="28"
+                    Height="28"
+                    Margin="8,0,0,0"
+                    Command="{Binding Media.TogglePlayPauseCommand}"
+                    IsEnabled="{Binding Media.CanPlayPause}"
+                    ToolTip="Play or pause"
+                    AutomationProperties.Name="Play or pause media">
+              <Path x:Name="SingleMediaPlayGlyph"
+                    Width="11"
+                    Height="11"
+                    Stretch="Uniform"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="{StaticResource HomePauseIcon}" />
+            </Button>
+
+            <Button x:Name="SingleMediaOpenButton"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="Auto"
+                    Height="Auto"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Center"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnOpenMediaClick"
+                    AutomationProperties.Name="Open Media widget">
+              <DockPanel>
+                <Border DockPanel.Dock="Left"
+                        Width="30"
+                        Height="30"
+                        CornerRadius="7"
+                        Margin="0,0,10,0"
+                        Background="{DynamicResource MoxiElevatedSurfaceBrush}"
+                        ClipToBounds="True">
+                  <Grid>
+                    <Path Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource MoxiMutedTextBrush}" Data="{StaticResource HomeMusicIcon}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border CornerRadius="7" Visibility="{Binding Media.HasArtwork, Converter={StaticResource BooleanToVisibilityConverter}}">
+                      <Border.Background>
+                        <ImageBrush ImageSource="{Binding Media.Artwork}" Stretch="UniformToFill" />
+                      </Border.Background>
+                    </Border>
+                  </Grid>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Media.SourceName}"
+                             FontFamily="{StaticResource MoxiFontFamily}"
+                             FontSize="10"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Media.Title}"
+                             FontFamily="{StaticResource MoxiFontFamily}"
+                             FontSize="12.5"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                             TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DockPanel>
+            </Button>
+          </DockPanel>
+
+          <ProgressBar Grid.Row="2"
+                       Height="3"
+                       Minimum="0"
+                       Maximum="1"
+                       Value="{Binding Media.ProgressFraction, Mode=OneWay}"
+                       Background="{DynamicResource MoxiElevatedSurfaceBrush}"
+                       Foreground="{Binding Media.AccentBrush}"
+                       BorderThickness="0" />
+        </Grid>
+      </Border>
+
+      <!-- Single Timer Card -->
+      <Border x:Name="SingleTimerCard"
+              Grid.Column="2"
+              Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+              BorderThickness="1"
+              CornerRadius="12"
+              Padding="12,10"
+              Visibility="Collapsed">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <DockPanel Grid.Row="0">
+            <Button x:Name="SingleTimerToggleButton"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="28"
+                    Height="28"
+                    Margin="8,0,0,0"
+                    Command="{Binding Timer.PrimaryActionCommand}"
+                    ToolTip="{Binding Timer.PrimaryActionLabel}"
+                    AutomationProperties.Name="Pause or resume focus timer">
+              <Path x:Name="SingleTimerToggleGlyph"
+                    Width="11"
+                    Height="11"
+                    Stretch="Uniform"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="{StaticResource HomePauseIcon}" />
+            </Button>
+
+            <Button x:Name="SingleTimerOpenButton"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="Auto"
+                    Height="Auto"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnOpenTimerClick"
+                    AutomationProperties.Name="Open Focus Timer widget">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Timer.PhaseLabel}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="10.5"
+                           FontWeight="SemiBold"
+                           Foreground="{Binding Timer.AccentBrush}" />
+                <TextBlock Text="{Binding Timer.CollapsedTimeText}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Typography.NumeralAlignment="Tabular"
+                           Foreground="{DynamicResource MoxiPrimaryTextBrush}" />
+              </StackPanel>
+            </Button>
+          </DockPanel>
+
+          <ProgressBar Grid.Row="2"
+                       Height="3"
+                       Minimum="0"
+                       Maximum="1"
+                       Value="{Binding Timer.ProgressFraction, Mode=OneWay}"
+                       Background="{DynamicResource MoxiElevatedSurfaceBrush}"
+                       Foreground="{Binding Timer.AccentBrush}"
+                       BorderThickness="0" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Mode D: Dual context (Media + Timer simultaneous) -->
+    <Grid x:Name="DualContextPanel"
+          Grid.Row="0"
+          VerticalAlignment="Center"
+          Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="10" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <DockPanel Grid.Row="0">
+        <TextBlock DockPanel.Dock="Left"
+                   Text="{Binding HeroTimeText}"
+                   Style="{StaticResource MoxiClockHeroStyle}"
+                   FontSize="26"
+                   VerticalAlignment="Bottom"
+                   AutomationProperties.Name="Current time" />
+        <TextBlock DockPanel.Dock="Right"
+                   Text="{Binding DateText}"
+                   Style="{StaticResource MoxiDateTextStyle}"
+                   FontSize="12"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Bottom"
+                   Margin="10,0,0,3"
+                   AutomationProperties.Name="Current date" />
+      </DockPanel>
+
+      <Grid Grid.Row="2">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="8" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0"
+                Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+                BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="10,8">
+          <DockPanel>
+            <Button x:Name="DualMediaPlayButton"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="26"
+                    Height="26"
+                    Margin="6,0,0,0"
+                    Command="{Binding Media.TogglePlayPauseCommand}"
+                    IsEnabled="{Binding Media.CanPlayPause}"
+                    AutomationProperties.Name="Play or pause media">
+              <Path x:Name="DualMediaPlayGlyph"
+                    Width="10"
+                    Height="10"
+                    Stretch="Uniform"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="{StaticResource HomePauseIcon}" />
+            </Button>
+            <Button x:Name="DualMediaOpenButton"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="Auto"
+                    Height="Auto"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnOpenMediaClick"
+                    AutomationProperties.Name="Open Media widget">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Media.Title}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Media.SourceName}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="10.5"
+                           Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                           TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Button>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Column="2"
+                Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+                BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="10,8">
+          <DockPanel>
+            <Button x:Name="DualTimerToggleButton"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="26"
+                    Height="26"
+                    Margin="6,0,0,0"
+                    Command="{Binding Timer.PrimaryActionCommand}"
+                    AutomationProperties.Name="Pause or resume focus timer">
+              <Path x:Name="DualTimerToggleGlyph"
+                    Width="10"
+                    Height="10"
+                    Stretch="Uniform"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="{StaticResource HomePauseIcon}" />
+            </Button>
+            <Button x:Name="DualTimerOpenButton"
+                    Style="{StaticResource MoxiIconButtonStyle}"
+                    Width="Auto"
+                    Height="Auto"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnOpenTimerClick"
+                    AutomationProperties.Name="Open Focus Timer widget">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Timer.CollapsedTimeText}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Typography.NumeralAlignment="Tabular"
+                           Foreground="{Binding Timer.AccentBrush}" />
+                <TextBlock Text="{Binding Timer.PhaseLabel}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="10.5"
+                           Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                           TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Button>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- Bottom caption & shortcut hint -->
+    <Border Grid.Row="1"
+            BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="0,10,0,0">
+      <DockPanel LastChildFill="False">
+        <TextBlock x:Name="StateCaption"
+                   DockPanel.Dock="Left"
+                   Text="Click or Esc to collapse"
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   VerticalAlignment="Center" />
+        <TextBlock DockPanel.Dock="Right"
+                   Text="{Binding ShortcutHintText}"
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                   VerticalAlignment="Center" />
+      </DockPanel>
+    </Border>
+  </Grid>
+</UserControl>

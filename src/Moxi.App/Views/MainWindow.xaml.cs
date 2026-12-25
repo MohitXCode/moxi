@@ -98,6 +98,7 @@ public partial class MainWindow : Window
     private double _currentWidth = CollapsedWidth;
     private double _currentHeight = CollapsedHeight;
     private double _currentRadius = CollapsedRadius;
+    private double _collapsedTargetWidth = CollapsedWidth;
     private bool _isPointerInside;
     private bool _isExiting;
     private bool _isShutdownInProgress;
@@ -160,6 +161,8 @@ public partial class MainWindow : Window
         ClipboardPanel.SearchFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         NotesPanel.EditorFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
         TimerPanel.InputFocusRequested += (_, _) => OverlayWindowHelper.ActivateForKeyboard(this);
+        ExpandedClockContent.OpenMediaRequested += (_, _) => ActivateTab(NotchTab.Media);
+        ExpandedClockContent.OpenTimerRequested += (_, _) => ActivateTab(NotchTab.Timer);
         _viewModel.Notes.CopyHandler = text => _clipboardService.TrySetText(text);
         _windowService.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _windowService.SystemSuspended += OnSystemSuspended;
@@ -623,7 +626,7 @@ public partial class MainWindow : Window
         else if (state == NotchState.Collapsing)
         {
             _ = _viewModel.Notes.FlushPendingSaveAsync();
-            AnimateSurface(_viewModel.CollapsedWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
+            AnimateSurface(_collapsedTargetWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false);
         }
         else if (state == NotchState.Pinned)
         {
@@ -638,7 +641,8 @@ public partial class MainWindow : Window
             }
 
             PinButton.Style = (Style)FindResource("MoxiPinActiveButtonStyle");
-            StateCaption.Text = "Pinned open";
+            PinButton.ToolTip = "Unpin notch";
+            ExpandedClockContent.SetStateCaption("Pinned open");
             var targetHeight = GetTargetExpandedHeight();
             if (_currentWidth < ExpandedWidth - 1 || Math.Abs(_currentHeight - targetHeight) > 1 || _motion.IsAnimating)
             {
@@ -648,7 +652,8 @@ public partial class MainWindow : Window
         else if (state == NotchState.Expanded)
         {
             PinButton.Style = (Style)FindResource("MoxiIconButtonStyle");
-            StateCaption.Text = "Click or Esc to collapse";
+            PinButton.ToolTip = "Pin notch open";
+            ExpandedClockContent.SetStateCaption("Click or Esc to collapse");
         }
         else if (state == NotchState.Collapsed)
         {
@@ -688,8 +693,10 @@ public partial class MainWindow : Window
         else if (e.PropertyName is nameof(NotchViewModel.CollapsedWidth)
             or nameof(NotchViewModel.CollapsedHeight)
             or nameof(NotchViewModel.CollapsedCornerRadius)
-            or nameof(NotchViewModel.ExpandedCornerRadius))
+            or nameof(NotchViewModel.ExpandedCornerRadius)
+            or nameof(NotchViewModel.ShowCollapsedMediaTitle))
         {
+            SyncMediaPresentation();
             ApplyCurrentNotchGeometry();
         }
         else if (e.PropertyName == nameof(NotchViewModel.ActiveTab))
@@ -863,11 +870,11 @@ public partial class MainWindow : Window
         {
             var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
             AnimateSurface(
-                expanded ? ExpandedWidth : _viewModel.CollapsedWidth,
+                expanded ? ExpandedWidth : _collapsedTargetWidth,
                 expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight,
                 expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius,
                 expanded,
-                isTabResizeOnly: expanded);
+                isTabResizeOnly: true);
             return;
         }
 
@@ -880,7 +887,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _currentWidth = _viewModel.CollapsedWidth;
+            _currentWidth = _collapsedTargetWidth;
             _currentHeight = _viewModel.CollapsedHeight;
             _currentRadius = _viewModel.CollapsedCornerRadius;
             CollapsedLayer.Width = _currentWidth;
@@ -1059,9 +1066,19 @@ public partial class MainWindow : Window
 
             foreach (var item in overflowItems)
             {
+                var iconPath = new System.Windows.Shapes.Path
+                {
+                    Width = 13,
+                    Height = 13,
+                    Stretch = Stretch.Uniform,
+                    Data = NotchNavigationCatalog.GetFrozenIconGeometry(item.WidgetId),
+                };
+                iconPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MoxiSecondaryTextBrush");
+
                 var menuItem = new MenuItem
                 {
                     Header = active == item.Tab ? $"●  {item.DisplayName}" : item.DisplayName,
+                    Icon = iconPath,
                     Tag = item,
                     Style = (Style)FindResource("MoxiMenuItemStyle"),
                 };
@@ -1082,9 +1099,19 @@ public partial class MainWindow : Window
                 MoreWidgetsMenu.Items.Add(separator);
             }
 
+            var settingsIcon = new System.Windows.Shapes.Path
+            {
+                Width = 13,
+                Height = 13,
+                Stretch = Stretch.Uniform,
+                Data = Geometry.Parse(NotchNavigationCatalog.SettingsIconData),
+            };
+            settingsIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MoxiSecondaryTextBrush");
+
             var settingsItem = new MenuItem
             {
                 Header = "Settings…",
+                Icon = settingsIcon,
                 Style = (Style)FindResource("MoxiMenuItemStyle"),
             };
             settingsItem.Click += OnMenuSettingsClick;
@@ -1125,11 +1152,54 @@ public partial class MainWindow : Window
         var hasTimer = _viewModel.Timer.IsActiveForCollapsed;
         var activeTab = _viewModel.ActiveTab;
 
-        // Collapsed notch: clock (default), timer pill, media pill, or combined media+timer pill.
-        CollapsedClockContent.Visibility = !hasMedia && !hasTimer ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedTimerContent.Visibility = !hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedMediaContent.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedMediaTimerChip.Visibility = hasMedia && hasTimer ? Visibility.Visible : Visibility.Collapsed;
+        var maxCollapsedWidth = Math.Max(NotchGeometrySpec.AdaptiveCombinedMaxWidth, _viewModel.CollapsedWidth);
+        var collapsedSpec = _viewModel.ResolveCollapsedPresentation(maxCollapsedWidth);
+        var previousTargetWidth = _collapsedTargetWidth;
+        _collapsedTargetWidth = collapsedSpec.TargetWidth;
+
+        // Collapsed notch: adaptive idle clock, timer pill, media pill, or combined media+timer pill.
+        CollapsedClockContent.Visibility = collapsedSpec.ShowClock && !collapsedSpec.ShowMediaArtwork
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedTimerContent.Visibility = collapsedSpec.ShowTimer && !collapsedSpec.ShowMediaArtwork
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedTimerStatusText.Text = collapsedSpec.TimerStatusLabel;
+        CollapsedMediaContent.Visibility = collapsedSpec.ShowMediaArtwork
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaTimerChip.Visibility = collapsedSpec.ShowMediaArtwork && collapsedSpec.ShowTimer
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaTitleText.Visibility = collapsedSpec.ShowMediaTitle
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaPrivateClock.Visibility = collapsedSpec.ShowMediaArtwork && !collapsedSpec.ShowMediaTitle && !collapsedSpec.ShowTimer
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        PlaybackBars.Visibility = collapsedSpec.ShowPlaybackBars
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CollapsedMediaPausedGlyph.Visibility = collapsedSpec.ShowMediaPausedGlyph
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // Privacy guarantee: never expose hidden track titles via tooltip or automation when disabled.
+        CollapsedMediaTitleText.ToolTip = collapsedSpec.ShowMediaTitle ? collapsedSpec.SafeMediaTitle : null;
+
+        if (!_viewModel.StateMachine.IsExpandedOrExpanding
+            && Math.Abs(_collapsedTargetWidth - previousTargetWidth) > 0.5)
+        {
+            AnimateSurface(_collapsedTargetWidth, _viewModel.CollapsedHeight, _viewModel.CollapsedCornerRadius, expanding: false, isTabResizeOnly: true);
+        }
+        else if (!_viewModel.StateMachine.IsExpandedOrExpanding && !_animating)
+        {
+            CollapsedLayer.Width = _collapsedTargetWidth;
+        }
+
+        // Contextual Home presentation
+        var homeSpec = _viewModel.ResolveHomePresentation();
+        ExpandedClockContent.ApplyPresentation(homeSpec, _viewModel.Media.IsPlaying, _viewModel.Timer.IsRunning);
 
         // Expanded notch shows whichever tab the user (or auto-media fallback) selected.
         ExpandedClockContent.Visibility = activeTab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -1616,7 +1686,7 @@ public partial class MainWindow : Window
         MediaPlayer.SettleArtworkTransition();
         StopRenderingLoop();
         var expanded = _viewModel.StateMachine.IsExpandedOrExpanding;
-        var targetW = expanded ? ExpandedWidth : _viewModel.CollapsedWidth;
+        var targetW = expanded ? ExpandedWidth : _collapsedTargetWidth;
         var targetH = expanded ? GetTargetExpandedHeight() : _viewModel.CollapsedHeight;
         var targetR = expanded ? _viewModel.ExpandedCornerRadius : _viewModel.CollapsedCornerRadius;
 
