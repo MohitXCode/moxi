@@ -9,7 +9,7 @@ In its current Pre-Alpha foundation state, Moxi:
 - Stores no personal data on remote servers.
 - Makes **no network requests**.
 - Includes **no telemetry, analytics, or crash-reporting SDKs**.
-- Does **not** read the clipboard or monitor user files.
+- Does **not** read the clipboard by default or monitor user files (only future plain-text updates are captured after explicit opt-in consent).
 - Defines a local configuration path at `%LOCALAPPDATA%\Moxi\settings.json` via `WindowsAppPaths` and `JsonSettingsStore`.
 - Reads active media metadata and artwork solely from Windows Global System Media Transport Controls (GSMTC) in memory — **no listening history is saved**, no metadata is uploaded, and no third-party artwork APIs are queried. Track titles are **hidden in the collapsed notch by default** (`ShowCollapsedMediaTitle = false`) for screen-sharing privacy unless explicitly enabled in **Settings -> Appearance**.
 - Provides an **opt-in, memory-only clipboard history** that is **disabled by default**. It does not read existing clipboard contents when enabled, listens only to future `WM_CLIPBOARDUPDATE` events after consent, respects Windows exclusion markers (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInHistory`), never writes clipboard entries to disk or logs, and clears all entries (including pinned ones) on erase or application exit.

@@ -339,4 +339,349 @@ public sealed class ClipboardViewModelTests
         Assert.Null(vm.SelectedEntry);
         Assert.True(vm.IsEmptyAfterSearch);
     }
+
+    [Fact]
+    public void DeleteEntry_SelectsNextLogicalNeighbor_AndClearSearchRestoresList()
+    {
+        var service = new FakeClipboardService();
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("entry-1");
+        service.Emit("entry-2");
+        service.Emit("entry-3");
+
+        // Entries are ordered newest-first: [entry-3, entry-2, entry-1]
+        vm.SelectedEntry = vm.Entries[1]; // entry-2
+        vm.DeleteEntryCommand.Execute(vm.Entries[1]);
+
+        Assert.Equal(2, vm.Entries.Count);
+        Assert.Equal("entry-1", vm.SelectedEntry?.RawText);
+
+        vm.SearchQuery = "entry-3";
+        Assert.Single(vm.Entries);
+        vm.ClearSearchCommand.Execute(null);
+        Assert.Equal(2, vm.Entries.Count);
+        Assert.Equal("entry-3", vm.SelectedEntry?.RawText);
+    }
+
+    [Fact]
+    public void CopyFailure_SetsErrorFeedback_AndPinnedSectionsLabelMixedHistory()
+    {
+        var service = new FakeClipboardService { ShouldSucceedCopy = false };
+        using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+        vm.EnableCommand.Execute(null);
+
+        service.Emit("alpha");
+        service.Emit("beta");
+        vm.TogglePinCommand.Execute(vm.Entries[1]); // pin alpha
+
+        Assert.Equal("Pinned", vm.Entries[0].SectionHeader);
+        Assert.Equal("Recent", vm.Entries[1].SectionHeader);
+
+        vm.CopyEntryCommand.Execute(vm.Entries[0]);
+        Assert.True(vm.HasFeedback);
+        Assert.True(vm.IsFeedbackError);
+        Assert.Equal("Clipboard busy", vm.FeedbackText);
+
+        service.ShouldSucceedCopy = true;
+        vm.CopyEntryCommand.Execute(vm.Entries[0]);
+        Assert.False(vm.IsFeedbackError);
+        Assert.Equal("Copied", vm.FeedbackText);
+    }
+
+    [Fact]
+    public void ClipboardControl_EscapeHierarchy_AndActionClickSafety()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+            vm.EnableCommand.Execute(null);
+            service.Emit("first");
+            service.Emit("second");
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+
+                vm.SearchQuery = "first";
+                vm.RequestClearCommand.Execute(null);
+                Assert.True(vm.IsConfirmingClear);
+
+                // First Escape cancels confirmation, keeping search intact.
+                control.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()),
+                    0,
+                    System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent });
+                Assert.False(vm.IsConfirmingClear);
+                Assert.Equal("first", vm.SearchQuery);
+
+                // Second Escape clears search.
+                control.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()),
+                    0,
+                    System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent });
+                Assert.Equal(string.Empty, vm.SearchQuery);
+                Assert.Equal(2, vm.Entries.Count);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClipboardControl_KeyboardNavigation25Entries_ScrollsIntoView_AndClearFlushesSearchUndo()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm = new ClipboardViewModel(service, new ClipboardHistory());
+            vm.EnableCommand.Execute(null);
+            for (var i = 1; i <= 25; i++)
+            {
+                service.Emit($"Entry #{i:00} — synthetic payload");
+            }
+
+            vm.TogglePinCommand.Execute(vm.Entries[24]);
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                var entriesList = (System.Windows.Controls.ListBox)control.FindName("EntriesList");
+                var listSv = FindVisualChild<System.Windows.Controls.ScrollViewer>(entriesList)!;
+                Assert.NotNull(listSv);
+                Assert.True(listSv.ScrollableHeight > 0);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Repeated Down reaches final entry and scrolls viewport down.
+                for (var i = 0; i < 24; i++)
+                {
+                    vm.MoveSelection(1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm.Entries[^1], vm.SelectedEntry);
+                Assert.True(listSv.VerticalOffset > 0, $"Expected VerticalOffset > 0, got VerticalOffset={listSv.VerticalOffset}, ScrollableHeight={listSv.ScrollableHeight}, IsLoaded={control.IsLoaded}");
+
+                // Repeated Up returns to first entry and scrolls viewport back to top.
+                for (var i = 0; i < 24; i++)
+                {
+                    vm.MoveSelection(-1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm.Entries[0], vm.SelectedEntry);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Typing into SearchBox then ConfirmClear must flush UndoStack so Undo cannot recover query.
+                var searchBox = (System.Windows.Controls.TextBox)control.FindName("SearchBox");
+                searchBox.Focus();
+                searchBox.AppendText("sensitive-query");
+                vm.SearchQuery = "sensitive-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm.RequestClearCommand.Execute(null);
+                vm.ConfirmClearCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClipboardControl_ReloadWithUnchangedDataContext_AndReplacement_PreserveScrollingAndUndoCleanup()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm1 = new ClipboardViewModel(service, new ClipboardHistory());
+            vm1.EnableCommand.Execute(null);
+            for (var i = 1; i <= 25; i++)
+            {
+                service.Emit($"Reload item #{i:00} — synthetic payload");
+            }
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm1, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                // Unload and reload twice with the exact same DataContext (DataContextChanged does not re-fire).
+                for (var cycle = 0; cycle < 2; cycle++)
+                {
+                    host.Content = null;
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    host.Content = control;
+                    host.UpdateLayout();
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                // Keyboard scrolling must still work after reload with unchanged DataContext.
+                var entriesList = (System.Windows.Controls.ListBox)control.FindName("EntriesList");
+                var listSv = FindVisualChild<System.Windows.Controls.ScrollViewer>(entriesList)!;
+                Assert.NotNull(listSv);
+                vm1.SelectedEntry = vm1.Entries[0];
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                for (var i = 0; i < 24; i++)
+                {
+                    vm1.MoveSelection(1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm1.Entries[^1], vm1.SelectedEntry);
+                Assert.True(listSv.VerticalOffset > 0);
+
+                for (var i = 0; i < 24; i++)
+                {
+                    vm1.MoveSelection(-1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm1.Entries[0], vm1.SelectedEntry);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Clear history after reload must flush SearchBox undo stack (Ctrl+Z cannot recover query).
+                var searchBox = (System.Windows.Controls.TextBox)control.FindName("SearchBox");
+                searchBox.Focus();
+                searchBox.AppendText("reload-clear-query");
+                vm1.SearchQuery = "reload-clear-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.RequestClearCommand.Execute(null);
+                vm1.ConfirmClearCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+                Assert.False(searchBox.Undo());
+                Assert.Equal(string.Empty, searchBox.Text);
+
+                // Disable and erase after reload must also flush SearchBox undo stack.
+                searchBox.AppendText("reload-disable-query");
+                vm1.SearchQuery = "reload-disable-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.RequestDisableCommand.Execute(null);
+                vm1.ConfirmDisableCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+                Assert.False(searchBox.Undo());
+                Assert.Equal(string.Empty, searchBox.Text);
+
+                // Replace DataContext -> old VM is detached, new VM works cleanly.
+                using var vm2 = new ClipboardViewModel(service, new ClipboardHistory());
+                vm2.EnableCommand.Execute(null);
+                service.Emit("vm2-entry");
+                control.DataContext = vm2;
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                searchBox.AppendText("vm2-query");
+                vm2.SearchQuery = "vm2-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.ConfirmClearCommand.Execute(null); // old VM event must not affect control
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal("vm2-query", searchBox.Text);
+
+                vm2.ConfirmDisableCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static T? FindVisualChild<T>(System.Windows.DependencyObject parent) where T : System.Windows.DependencyObject
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static System.Windows.ResourceDictionary CreateAppResources()
+    {
+        var rd = new System.Windows.ResourceDictionary();
+        foreach (var name in new[] { "Colors", "Spacing", "Dimensions", "Typography", "Controls" })
+        {
+            rd.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/Moxi;component/Themes/{name}.xaml", UriKind.Absolute),
+            });
+        }
+
+        rd.Add("BooleanToVisibilityConverter", new System.Windows.Controls.BooleanToVisibilityConverter());
+        return rd;
+    }
 }

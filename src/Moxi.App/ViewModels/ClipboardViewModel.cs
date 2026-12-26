@@ -14,21 +14,33 @@ public sealed partial class ClipboardEntryItem : ObservableObject
     public ClipboardEntryItem(
         Guid id,
         string previewText,
+        string displayPreview,
+        string accessibleSummary,
         string rawText,
         string relativeTime,
-        bool isPinned)
+        bool isPinned,
+        string sectionHeader = "")
     {
         Id = id;
         _previewText = previewText;
+        _displayPreview = displayPreview;
+        _accessibleSummary = accessibleSummary;
         _rawText = rawText;
         _relativeTime = relativeTime;
         _isPinned = isPinned;
+        _sectionHeader = sectionHeader;
     }
 
     public Guid Id { get; }
 
     [ObservableProperty]
     private string _previewText;
+
+    [ObservableProperty]
+    private string _displayPreview;
+
+    [ObservableProperty]
+    private string _accessibleSummary;
 
     [ObservableProperty]
     private string _rawText;
@@ -42,12 +54,29 @@ public sealed partial class ClipboardEntryItem : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    public void Update(string previewText, string rawText, string relativeTime, bool isPinned)
+    [ObservableProperty]
+    private string _sectionHeader;
+
+    public bool HasSectionHeader => !string.IsNullOrEmpty(SectionHeader);
+
+    partial void OnSectionHeaderChanged(string value) => OnPropertyChanged(nameof(HasSectionHeader));
+
+    public void Update(
+        string previewText,
+        string displayPreview,
+        string accessibleSummary,
+        string rawText,
+        string relativeTime,
+        bool isPinned,
+        string sectionHeader)
     {
         PreviewText = previewText;
+        DisplayPreview = displayPreview;
+        AccessibleSummary = accessibleSummary;
         RawText = rawText;
         RelativeTime = relativeTime;
         IsPinned = isPinned;
+        SectionHeader = sectionHeader;
     }
 }
 
@@ -91,10 +120,21 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     private bool _hasFeedback;
 
     [ObservableProperty]
+    private bool _isFeedbackError;
+
+    [ObservableProperty]
     private bool _hasEntries;
 
     [ObservableProperty]
     private bool _isEmptyAfterSearch;
+
+    [ObservableProperty]
+    private int _totalHistoryCount;
+
+    private CancellationTokenSource? _feedbackCts;
+    private int _preferredSelectionIndex = -1;
+
+    public event EventHandler? HistoryClearedOrDisabled;
 
     public ClipboardViewModel(IClipboardService clipboardService, ClipboardHistory? history = null)
     {
@@ -108,15 +148,34 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
     public bool NeedsConsent => !IsEnabled;
 
-    public string PauseButtonLabel => IsPaused ? "Resume monitoring" : "Pause monitoring";
+    public bool HasSearchQuery => !string.IsNullOrEmpty(SearchQuery);
+
+    public bool HasHistoryEntries => TotalHistoryCount > 0;
+
+    public string PauseButtonLabel => IsPaused ? "Resume" : "Pause";
+
+    public string PauseMenuLabel => IsPaused ? "Resume monitoring" : "Pause monitoring";
+
+    public string EntryCountText => $"{TotalHistoryCount}/{ClipboardOptions.DefaultMaxEntries}";
 
     public string StatusBadgeText => !IsEnabled
-        ? "Disabled"
+        ? "Off"
         : IsPaused
             ? "Paused"
-            : "Active (memory only)";
+            : $"Memory only · {EntryCountText}";
 
-    partial void OnSearchQueryChanged(string value) => RefreshList();
+    partial void OnSearchQueryChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSearchQuery));
+        RefreshList();
+    }
+
+    partial void OnTotalHistoryCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasHistoryEntries));
+        OnPropertyChanged(nameof(EntryCountText));
+        OnPropertyChanged(nameof(StatusBadgeText));
+    }
 
     partial void OnSelectedEntryChanged(ClipboardEntryItem? value)
     {
@@ -135,13 +194,44 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
     partial void OnIsPausedChanged(bool value)
     {
         OnPropertyChanged(nameof(PauseButtonLabel));
+        OnPropertyChanged(nameof(PauseMenuLabel));
         OnPropertyChanged(nameof(StatusBadgeText));
+    }
+
+    public void RefreshRelativeTimes() => RefreshRelativeTimes(DateTimeOffset.UtcNow);
+
+    public void RefreshRelativeTimes(DateTimeOffset nowUtc)
+    {
+        if (Entries.Count == 0)
+        {
+            return;
+        }
+
+        var snapshot = _history.Search(SearchQuery);
+        if (snapshot.Count != Entries.Count)
+        {
+            RefreshList(nowUtc);
+            return;
+        }
+
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (Entries[i].Id != snapshot[i].Id)
+            {
+                RefreshList(nowUtc);
+                return;
+            }
+
+            Entries[i].RelativeTime = FormatRelativeTime(snapshot[i].CopiedAtUtc, nowUtc);
+        }
     }
 
     public void RefreshList() => RefreshList(DateTimeOffset.UtcNow);
 
     public void RefreshList(DateTimeOffset nowUtc)
     {
+        TotalHistoryCount = _history.Count;
+        var previousSelectedId = SelectedEntry?.Id;
         var matches = _history.Search(SearchQuery);
         if (matches.Count == 0)
         {
@@ -153,6 +243,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             HasEntries = false;
             IsEmptyAfterSearch = !string.IsNullOrWhiteSpace(SearchQuery);
             SelectedEntry = null;
+            _preferredSelectionIndex = -1;
             return;
         }
 
@@ -176,14 +267,41 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             }
         }
 
-        // Reconcile remaining and newly added entries in place.
+        // Reconcile remaining and newly added entries in place with Pinned/Recent section headers.
+        // Existing items keep their cached preview strings since Text is immutable per entry Id.
+        var sawPinnedHeader = false;
+        var sawRecentHeader = false;
+        var hasAnyPinned = false;
+        for (var m = 0; m < matches.Count; m++)
+        {
+            if (matches[m].IsPinned)
+            {
+                hasAnyPinned = true;
+                break;
+            }
+        }
+
         for (var i = 0; i < matches.Count; i++)
         {
             var e = matches[i];
             var relTime = FormatRelativeTime(e.CopiedAtUtc, nowUtc);
+            var sectionHeader = string.Empty;
+            if (e.IsPinned && !sawPinnedHeader)
+            {
+                sectionHeader = "Pinned";
+                sawPinnedHeader = true;
+            }
+            else if (!e.IsPinned && hasAnyPinned && !sawRecentHeader)
+            {
+                sectionHeader = "Recent";
+                sawRecentHeader = true;
+            }
+
             if (i < Entries.Count && Entries[i].Id == e.Id)
             {
-                Entries[i].Update(e.PreviewText, e.Text, relTime, e.IsPinned);
+                Entries[i].RelativeTime = relTime;
+                Entries[i].IsPinned = e.IsPinned;
+                Entries[i].SectionHeader = sectionHeader;
                 continue;
             }
 
@@ -199,7 +317,9 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
             if (existingIndex >= 0)
             {
-                Entries[existingIndex].Update(e.PreviewText, e.Text, relTime, e.IsPinned);
+                Entries[existingIndex].RelativeTime = relTime;
+                Entries[existingIndex].IsPinned = e.IsPinned;
+                Entries[existingIndex].SectionHeader = sectionHeader;
                 Entries.Move(existingIndex, i);
             }
             else
@@ -207,19 +327,39 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
                 Entries.Insert(i, new ClipboardEntryItem(
                     e.Id,
                     e.PreviewText,
+                    e.DisplayPreview,
+                    e.AccessibleSummary,
                     e.Text,
                     relTime,
-                    e.IsPinned));
+                    e.IsPinned,
+                    sectionHeader));
             }
         }
 
         HasEntries = Entries.Count > 0;
         IsEmptyAfterSearch = false;
 
-        if (SelectedEntry is null || !Entries.Any(e => e.Id == SelectedEntry.Id))
+        if (previousSelectedId is not null)
         {
-            SelectedEntry = Entries[0];
+            var preserved = Entries.FirstOrDefault(e => e.Id == previousSelectedId.Value);
+            if (preserved is not null)
+            {
+                SelectedEntry = preserved;
+                _preferredSelectionIndex = -1;
+                return;
+            }
         }
+
+        if (_preferredSelectionIndex >= 0 && Entries.Count > 0)
+        {
+            var clamped = Math.Clamp(_preferredSelectionIndex, 0, Entries.Count - 1);
+            SelectedEntry = Entries[clamped];
+            _preferredSelectionIndex = -1;
+            return;
+        }
+
+        _preferredSelectionIndex = -1;
+        SelectedEntry = Entries[0];
     }
 
     [RelayCommand]
@@ -277,6 +417,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         IsPaused = false;
         ShowFeedback("Disabled & erased");
         RefreshList();
+        HistoryClearedOrDisabled?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
@@ -304,11 +445,20 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
         if (_clipboardService.TrySetText(target.RawText))
         {
-            ShowFeedback("Copied");
+            ShowFeedback("Copied", isError: false, autoClearMs: 2200);
         }
         else
         {
-            ShowFeedback("Clipboard busy");
+            ShowFeedback("Clipboard busy", isError: true, autoClearMs: 3000);
+        }
+    }
+
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        if (!string.IsNullOrEmpty(SearchQuery))
+        {
+            SearchQuery = string.Empty;
         }
     }
 
@@ -334,6 +484,9 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             return;
         }
 
+        _preferredSelectionIndex = ReferenceEquals(target, SelectedEntry)
+            ? Entries.IndexOf(target)
+            : -1;
         _history.Remove(target.Id);
         RefreshList();
     }
@@ -361,6 +514,7 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         IsConfirmingClear = false;
         ShowFeedback("Cleared");
         RefreshList();
+        HistoryClearedOrDisabled?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
@@ -380,14 +534,47 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 
     public void ClearFeedback()
     {
+        _feedbackCts?.Cancel();
+        _feedbackCts?.Dispose();
+        _feedbackCts = null;
         FeedbackText = string.Empty;
         HasFeedback = false;
+        IsFeedbackError = false;
     }
 
-    public void ShowFeedback(string message)
+    public void ShowFeedback(string message, bool isError = false, int autoClearMs = 0)
     {
+        _feedbackCts?.Cancel();
+        _feedbackCts?.Dispose();
+        _feedbackCts = null;
+
         FeedbackText = message;
+        IsFeedbackError = isError;
         HasFeedback = !string.IsNullOrEmpty(message);
+
+        if (autoClearMs > 0 && HasFeedback && !_disposed && SynchronizationContext.Current is not null)
+        {
+            var cts = new CancellationTokenSource();
+            _feedbackCts = cts;
+            _ = AutoClearFeedbackAsync(autoClearMs, cts.Token);
+        }
+    }
+
+    private async Task AutoClearFeedbackAsync(int delayMs, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(delayMs, token);
+            if (!token.IsCancellationRequested && !_disposed)
+            {
+                FeedbackText = string.Empty;
+                HasFeedback = false;
+                IsFeedbackError = false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     public void Dispose()
@@ -397,8 +584,11 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _clipboardService.TextCaptured -= OnTextCaptured;
         _disposed = true;
+        _feedbackCts?.Cancel();
+        _feedbackCts?.Dispose();
+        _feedbackCts = null;
+        _clipboardService.TextCaptured -= OnTextCaptured;
     }
 
     private void OnTextCaptured(object? sender, ClipboardCapture e)

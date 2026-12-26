@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Moxi.Core.Clipboard;
@@ -15,37 +16,65 @@ public sealed record ClipboardEntry(
 
     public string PreviewText => BuildPreview(Text, 96);
 
-    private static string BuildPreview(string value, int maxLength)
+    public string DisplayPreview => BuildPreview(Text, 160);
+
+    public string AccessibleSummary => BuildPreview(Text, 48);
+
+    private static string BuildPreview(string value, int maxElements)
     {
         if (string.IsNullOrEmpty(value))
         {
             return string.Empty;
         }
 
-        // Collapse newlines and repeated whitespace for a clean single-line row preview
+        // Collapse newlines/whitespace and truncate on Unicode grapheme-cluster boundaries
         // without modifying the stored raw Text copied back to the clipboard.
-        var builder = new StringBuilder(Math.Min(value.Length, maxLength + 1));
+        var builder = new StringBuilder(Math.Min(value.Length, maxElements * 2));
+        var enumerator = StringInfo.GetTextElementEnumerator(value);
+        var elementCount = 0;
         var previousWasSpace = false;
+        var omittedMeaningfulContent = false;
 
-        for (var i = 0; i < value.Length && builder.Length < maxLength; i++)
+        while (enumerator.MoveNext())
         {
-            var ch = value[i];
-            if (char.IsWhiteSpace(ch))
+            var element = enumerator.GetTextElement();
+            if (IsWhitespaceElement(element))
             {
-                if (!previousWasSpace && builder.Length > 0)
+                if (!previousWasSpace && builder.Length > 0 && elementCount < maxElements)
                 {
                     builder.Append(' ');
+                    elementCount++;
                     previousWasSpace = true;
                 }
+
+                continue;
             }
-            else
+
+            if (elementCount >= maxElements)
             {
-                builder.Append(ch);
-                previousWasSpace = false;
+                omittedMeaningfulContent = true;
+                break;
             }
+
+            builder.Append(element);
+            elementCount++;
+            previousWasSpace = false;
         }
 
         var result = builder.ToString().TrimEnd();
-        return value.Length > maxLength && result.Length >= maxLength - 3 ? $"{result}…" : result;
+        return omittedMeaningfulContent ? $"{result}…" : result;
+    }
+
+    private static bool IsWhitespaceElement(string element)
+    {
+        for (var i = 0; i < element.Length; i++)
+        {
+            if (!char.IsWhiteSpace(element[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

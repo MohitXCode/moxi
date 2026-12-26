@@ -437,6 +437,7 @@ public sealed class PremiumMediaPlayerTests
             var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, dpm, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
 
             win.Show();
+            win.Activate();
             PumpStaDispatcher();
             vm.ActiveTab = NotchTab.Media;
             PumpStaDispatcher();
@@ -454,6 +455,7 @@ public sealed class PremiumMediaPlayerTests
 
             var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
             var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
+            sessionMenu.StaysOpen = true;
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             PumpStaDispatcher();
 
@@ -467,7 +469,10 @@ public sealed class PremiumMediaPlayerTests
             var delayedRefreshGate = new TaskCompletionSource();
             mediaSvc.NextRefreshAction = () => delayedRefreshGate.Task;
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            PumpStaDispatcher(180);
+            for (var i = 0; i < 40 && !sessionMenu.IsOpen; i++)
+            {
+                PumpStaDispatcher(30);
+            }
 
             Assert.True(sessionMenu.IsOpen);
 

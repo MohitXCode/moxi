@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Premium Privacy-First Clipboard Manager (Phase 12E.3)** (`ClipboardControl`, `ClipboardViewModel`, `ClipboardEntry`, `PRIVACY.md`, `ClipboardHistoryTests`, `ClipboardViewModelTests`):
+  - Redesigned `ClipboardControl` to Hybrid D (Moxi Craft) proportions with a compact status + overflow menu header (`Memory only · N/25`, `Paused` warning state, `⋯` menu), local search field with `Ctrl+F` focus and clear-search (`×`) button, `"Pinned"` and `"Recent"` section headers, up-to-2-line plain-text previews (`DisplayPreview`), contextual row actions revealed on hover/selection/keyboard-focus, slim custom scrollbar, and unclipped responsive footer (`Pause monitoring`, `Clear`, `Disable` with visual separation).
+  - Redesigned the first-use consent view with an original clipboard vector icon, concise memory-only/no-upload/clear-on-exit trust bullets, capacity and future-copy disclosures, theme-token error banner, and `Enable clipboard history` / `Not now` actions.
+  - Switched `EntriesList` to a virtualized, container-recycling `ListBox` (`VirtualizingPanel.VirtualizationMode="Recycling"`) and updated `ClipboardViewModel` with logical neighbor selection on deletion, selection preservation when clearing search, `AccessibleSummary` truncation for screen-reader privacy, and auto-clearing copy/error feedback.
+  - Clarified `PRIVACY.md` to remove the general clipboard contradiction alongside the documented opt-in clipboard history feature.
+  - Added unit and integration regression tests in `ClipboardHistoryTests` and `ClipboardViewModelTests` (**568 total passing tests**).
+
 - **Premium Native Windows Media Player (Phase 12E.2 / 12E.2.1 / 12E.2.2)** (`MediaAccentPolicy`, `MediaSessionSummary`, `SessionTitleCache`, `MediaViewModel`, `MediaPlayerControl`, `WindowsMediaSessionService`, `MainWindow`, `MediaAccentPolicyTests`, `SessionTitleCacheTests`, `PremiumMediaPlayerTests`):
   - Refined `MediaPlayerControl` with Hybrid D `68×68` rounded artwork (`12` DIP radius, `1px` border, crisp vector music placeholder), `15.5` DIP SemiBold track title, `12.5` DIP artist, `11` DIP source + playback status indicator, and a dedicated empty/unavailable state (`No active Windows media session`).
   - Upgraded `SeekTrackGrid` with hover/drag/keyboard-focus track thickness emphasis (`3` DIP -> `4.5` DIP), centered accent-ringed `SeekThumb`, and disabled visual state when `!CanSeek`.

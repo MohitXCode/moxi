@@ -253,4 +253,57 @@ public sealed class ClipboardHistoryTests
         Assert.All(history.GetAll(), static e => Assert.True(e.IsPinned));
         Assert.DoesNotContain(history.GetAll(), static e => e.Text == "p3");
     }
+
+    [Fact]
+    public void DisplayPreview_AndAccessibleSummary_TruncateSafelyWithoutMutatingRawText()
+    {
+        var longText = new string('a', 200);
+        var entry = new ClipboardEntry(Guid.NewGuid(), longText, BaseTime);
+
+        Assert.Equal(longText, entry.Text);
+        Assert.True(entry.PreviewText.Length <= 97);
+        Assert.True(entry.DisplayPreview.Length <= 161);
+        Assert.True(entry.AccessibleSummary.Length <= 49);
+        Assert.EndsWith("…", entry.AccessibleSummary, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("👍🏽")] // Emoji with skin-tone modifier
+    [InlineData("👨‍👩‍👧‍👦")] // ZWJ family sequence
+    [InlineData("e\u0301")] // Combining acute accent
+    [InlineData("नमस्ते")] // Hindi Devanagari cluster
+    [InlineData("مرحبا")] // Arabic
+    [InlineData("你好世界")] // Chinese
+    public void PreviewTruncation_NeverSplitsSurrogatePairsOrGraphemeClusters(string cluster)
+    {
+        // Repeat cluster so it exceeds the 48-element AccessibleSummary limit.
+        var raw = string.Concat(Enumerable.Repeat(cluster, 60));
+        var entry = new ClipboardEntry(Guid.NewGuid(), raw, BaseTime);
+
+        Assert.Equal(raw, entry.Text);
+        Assert.EndsWith("…", entry.AccessibleSummary, StringComparison.Ordinal);
+
+        // Every UTF-16 char in the truncated summary must be valid (no unpaired surrogates)
+        // and the truncated prefix must match whole grapheme clusters of the original text.
+        var withoutEllipsis = entry.AccessibleSummary[..^1];
+        Assert.StartsWith(withoutEllipsis, raw, StringComparison.Ordinal);
+        Assert.Equal(48, new System.Globalization.StringInfo(withoutEllipsis).LengthInTextElements);
+        for (var i = 0; i < withoutEllipsis.Length; i++)
+        {
+            if (char.IsHighSurrogate(withoutEllipsis[i]))
+            {
+                Assert.True(i + 1 < withoutEllipsis.Length && char.IsLowSurrogate(withoutEllipsis[i + 1]));
+            }
+        }
+    }
+
+    [Fact]
+    public void PreviewTruncation_AppendsEllipsisOnlyWhenMeaningfulContentOmitted()
+    {
+        var exactWithTrailingSpaces = new string('x', 48) + "   \r\n\t  ";
+        var entry = new ClipboardEntry(Guid.NewGuid(), exactWithTrailingSpaces, BaseTime);
+
+        Assert.Equal(new string('x', 48), entry.AccessibleSummary);
+        Assert.DoesNotContain("…", entry.AccessibleSummary, StringComparison.Ordinal);
+    }
 }
