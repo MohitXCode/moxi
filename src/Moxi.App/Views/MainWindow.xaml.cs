@@ -750,6 +750,7 @@ public partial class MainWindow : Window
         _themeService.Apply(settings);
         _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
         _viewModel.Media.SetNotchBackgroundHex(settings.Appearance.NotchBackgroundHex);
+        _viewModel.Timer.RefreshThemeBrushes();
         void ApplyNav()
         {
             var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
@@ -1638,6 +1639,7 @@ public partial class MainWindow : Window
     private void OnEffectiveThemeChanged(object? sender, bool _)
     {
         _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+        _viewModel.Timer.RefreshThemeBrushes();
         if (IsInitialized)
         {
             SyncMediaPresentation();

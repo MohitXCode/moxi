@@ -72,7 +72,7 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
 
         Assert.Single(notifications);
         Assert.Equal(FocusTimerState.Completed, vm.State);
-        Assert.Equal("Today: 1 session · 15 min", vm.StatsSummaryText);
+        Assert.Equal("1 focus session today", vm.StatsSummaryText);
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
 
         Assert.Single(notifications);
         Assert.Equal(FocusTimerState.Completed, vm.State);
-        Assert.Equal("Today: 1 session · 1 min", vm.StatsSummaryText);
+        Assert.Equal("1 focus session today", vm.StatsSummaryText);
     }
 
     [Fact]
@@ -181,7 +181,208 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
         await vm.SelectPresetAsync("45");
         Assert.True(vm.IsRunning);
         Assert.Equal("22:00", vm.TimeRemainingText);
-        Assert.Equal("Next focus: 45m", vm.FeedbackText);
+        Assert.Equal("Next focus · 45 min", vm.FeedbackText);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("abc")]
+    [InlineData("-5")]
+    [InlineData("0")]
+    [InlineData("181")]
+    [InlineData("99999999999999999999")]
+    [InlineData("25.5")]
+    [InlineData("25,5")]
+    public async Task TimerViewModel_InvalidCustomInputs_RejectsAndPreservesActiveSession(string invalid)
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore();
+        using var vm = new TimerViewModel(engine, store, clock);
+        await vm.InitializeAsync();
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        vm.RefreshVisualTick();
+
+        vm.CustomMinutesInput = invalid;
+        await vm.ApplyCustomDurationAsync();
+
+        Assert.True(vm.HasError);
+        Assert.True(vm.IsRunning);
+        Assert.Equal("23:00", vm.TimeRemainingText);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_PastedValidCustomInput_AppliesAndSetsCustomPresetState()
+    {
+        var engine = new FocusTimerEngine();
+        var store = new InMemoryTimerStore();
+        using var vm = new TimerViewModel(engine, store);
+        await vm.InitializeAsync();
+
+        vm.CustomMinutesInput = "  42  ";
+        await vm.ApplyCustomDurationAsync();
+
+        Assert.False(vm.HasError);
+        Assert.Equal("42:00", vm.TimeRemainingText);
+        Assert.Equal(0, vm.ActivePresetMinutes);
+        Assert.True(vm.IsCustomPreset);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_DelayedSaveFollowedByNewerState_PreservesNewerState()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new DelayedTimerStore();
+        using var vm = new TimerViewModel(engine, store, clock);
+        await vm.InitializeAsync();
+
+        var firstSaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.NextSaveGate = firstSaveGate;
+
+        var startTask = vm.StartOrPauseCommand.ExecuteAsync(null);
+        await store.FirstSaveStarted.Task;
+
+        // While first save (Running) is in-flight, pause the timer and queue a newer save.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var pauseTask = vm.StartOrPauseCommand.ExecuteAsync(null);
+
+        firstSaveGate.SetResult();
+        await Task.WhenAll(startTask, pauseTask);
+
+        Assert.NotNull(store.Saved);
+        Assert.Equal(FocusTimerState.Paused, store.Saved!.State);
+        Assert.Equal(TimeSpan.FromMinutes(24).Ticks, store.Saved.RemainingTicks);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_ResetDuringPendingWork_PreventsResurrection()
+    {
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+        var store = new InMemoryTimerStore();
+        var notifications = new List<FocusCompletionEvent>();
+        using var vm = new TimerViewModel(engine, store, clock, (ev, _) => notifications.Add(ev));
+        await vm.InitializeAsync();
+
+        await vm.StartOrPauseCommand.ExecuteAsync(null);
+        var result = await vm.ResetAllStateAsync(() => Task.FromResult<(bool, bool, IReadOnlyList<string>)>((true, true, [])));
+
+        Assert.True(result.Succeeded);
+        clock.AdvanceAndFireTimers(TimeSpan.FromMinutes(30));
+
+        Assert.Empty(notifications);
+        Assert.Equal(FocusTimerState.Idle, vm.State);
+        Assert.Equal(0, engine.Stats.TodaySessions);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_PreferencesCancelAndRestoreDefaults_BehavesCorrectly()
+    {
+        var engine = new FocusTimerEngine();
+        var store = new InMemoryTimerStore();
+        using var vm = new TimerViewModel(engine, store);
+        await vm.InitializeAsync();
+
+        vm.ToggleSettingsCommand.Execute(null);
+        Assert.True(vm.IsSettingsOpen);
+        vm.PrefFocusMinutes = "50";
+        vm.PrefAutoStartBreaks = true;
+
+        // Cancel discards uncommitted edits.
+        vm.ToggleSettingsCommand.Execute(null);
+        Assert.False(vm.IsSettingsOpen);
+        Assert.Equal(25, engine.Options.FocusMinutes);
+        Assert.False(engine.Options.AutoStartBreaks);
+
+        // Reopen shows persisted values.
+        vm.ToggleSettingsCommand.Execute(null);
+        Assert.Equal("25", vm.PrefFocusMinutes);
+        Assert.False(vm.PrefAutoStartBreaks);
+
+        // Restore defaults requires confirmation.
+        vm.RequestRestoreDefaultsCommand.Execute(null);
+        Assert.True(vm.IsConfirmingRestoreDefaults);
+        await vm.ConfirmRestoreDefaultsCommand.ExecuteAsync(null);
+        Assert.False(vm.IsConfirmingRestoreDefaults);
+        Assert.Equal("25", vm.PrefFocusMinutes);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_PrimaryActionCommandAndEffectiveAccentBrush_WorkForHomeAndCollapsed()
+    {
+        var engine = new FocusTimerEngine();
+        var store = new InMemoryTimerStore();
+        using var vm = new TimerViewModel(engine, store);
+        await vm.InitializeAsync();
+
+        Assert.NotNull(vm.EffectiveAccentBrush);
+        await vm.PrimaryActionCommand.ExecuteAsync(null);
+        Assert.True(vm.IsRunning);
+        Assert.Equal(vm.AccentBrush, vm.EffectiveAccentBrush);
+    }
+
+    [Fact]
+    public async Task TimerViewModel_DisposeDuringDelayedSave_DoesNotThrow()
+    {
+        var engine = new FocusTimerEngine();
+        var store = new DelayedTimerStore();
+        var vm = new TimerViewModel(engine, store);
+        await vm.InitializeAsync();
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.NextSaveGate = gate;
+
+        var saveTask = vm.StartOrPauseCommand.ExecuteAsync(null);
+        await store.FirstSaveStarted.Task;
+        vm.Dispose();
+        gate.SetResult();
+        await saveTask;
+    }
+
+    [Fact]
+    public void TimerControl_ProgressBoundaries_UnloadReload_AndDataContextReplacement_WorkSafely()
+    {
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+                var engine1 = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+                var engine2 = new FocusTimerEngine(clock, () => new DateOnly(2026, 12, 21));
+                using var vm1 = new TimerViewModel(engine1, new InMemoryTimerStore(), clock);
+                using var vm2 = new TimerViewModel(engine2, new InMemoryTimerStore(), clock);
+
+                var control = new Moxi.App.Controls.TimerControl { DataContext = vm1 };
+                control.UpdateProgressArc(double.NaN);
+                control.UpdateProgressArc(double.PositiveInfinity);
+                control.UpdateProgressArc(-0.5);
+                control.UpdateProgressArc(0.0);
+                control.UpdateProgressArc(0.5);
+                control.UpdateProgressArc(1.0);
+                control.UpdateProgressArc(1.5);
+
+                control.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
+                control.DataContext = vm2;
+                control.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.LoadedEvent));
+                vm2.StartOrPauseCommand.Execute(null);
+                clock.Advance(TimeSpan.FromMinutes(10));
+                vm2.RefreshVisualTick();
+                control.DataContext = null;
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(threadEx);
     }
 
     public void Dispose()
@@ -189,6 +390,36 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
         if (Directory.Exists(_tempDir))
         {
             Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    private sealed class DelayedTimerStore : IFocusTimerStore
+    {
+        private TaskCompletionSource? _nextSaveGate;
+
+        public TaskCompletionSource FirstSaveStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource? NextSaveGate
+        {
+            get => _nextSaveGate;
+            set => _nextSaveGate = value;
+        }
+
+        public FocusTimerSnapshot? Saved { get; private set; }
+
+        public Task<FocusTimerLoadResult> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FocusTimerLoadResult(Saved));
+
+        public async Task SaveAsync(FocusTimerSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            var gate = Interlocked.Exchange(ref _nextSaveGate, null);
+            if (gate is not null)
+            {
+                FirstSaveStarted.TrySetResult();
+                await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            Saved = snapshot;
         }
     }
 
