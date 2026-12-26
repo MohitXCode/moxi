@@ -12,14 +12,15 @@
     <Geometry x:Key="IconTrash">M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z</Geometry>
     <Geometry x:Key="IconNote">M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M8,12H16V14H8V12M8,16H13V18H8V16Z</Geometry>
     <Geometry x:Key="IconSearch">M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z</Geometry>
+    <Geometry x:Key="IconClose">M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z</Geometry>
 
     <Style x:Key="MoxiNotesPrimaryBtn" TargetType="Button">
       <Setter Property="Background" Value="{DynamicResource MoxiAccentBrush}" />
-      <Setter Property="Foreground" Value="#050505" />
+      <Setter Property="Foreground" Value="#07080A" />
       <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
       <Setter Property="FontSize" Value="11.5" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="Padding" Value="10,5" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Template">
@@ -31,6 +32,9 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -57,6 +61,9 @@
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -91,18 +98,19 @@
       </Grid.RowDefinitions>
 
       <!-- Search + New button -->
-      <DockPanel Grid.Row="0" Margin="0,2,0,6">
-        <Button DockPanel.Dock="Right"
+      <DockPanel Grid.Row="0" Margin="0,2,0,8">
+        <Button x:Name="NewNoteButton"
+                DockPanel.Dock="Right"
                 Style="{StaticResource MoxiNotesPrimaryBtn}"
                 Command="{Binding CreateNoteCommand}"
                 IsEnabled="{Binding CanCreateOrEdit}"
                 Click="OnActionClick"
                 Margin="6,0,0,0"
-                Padding="8,4"
+                Padding="9,5"
                 ToolTip="New note (Ctrl+N)"
-                AutomationProperties.Name="Create new note">
+                AutomationProperties.Name="New note">
           <StackPanel Orientation="Horizontal">
-            <Path Width="10" Height="10" Stretch="Uniform" Fill="#050505" Data="{StaticResource IconPlus}" Margin="0,0,4,0" VerticalAlignment="Center" />
+            <Path Width="10" Height="10" Stretch="Uniform" Fill="#07080A" Data="{StaticResource IconPlus}" Margin="0,0,4,0" VerticalAlignment="Center" />
             <TextBlock Text="New" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
@@ -116,6 +124,7 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Path Grid.Column="0"
                   Width="11" Height="11"
@@ -125,7 +134,7 @@
                   Margin="0,0,6,0"
                   VerticalAlignment="Center" />
             <TextBlock Grid.Column="1"
-                       Text="Search notes"
+                       Text="Search notes…"
                        FontFamily="{StaticResource MoxiFontFamily}"
                        FontSize="11.5"
                        Foreground="{DynamicResource MoxiMutedTextBrush}"
@@ -155,6 +164,26 @@
                      VerticalContentAlignment="Center"
                      GotKeyboardFocus="OnEditorGotFocus"
                      AutomationProperties.Name="Search notes" />
+            <Button x:Name="ClearSearchButton"
+                    Grid.Column="2"
+                    Command="{Binding ClearSearchCommand}"
+                    Click="OnActionClick"
+                    Width="18" Height="18"
+                    Margin="4,0,0,0"
+                    ToolTip="Clear search (Esc)"
+                    AutomationProperties.Name="Clear search">
+              <Button.Style>
+                <Style TargetType="Button" BasedOn="{StaticResource MoxiNotesIconBtn}">
+                  <Setter Property="Visibility" Value="Visible" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
+              <Path Width="9" Height="9" Stretch="Uniform" Fill="{DynamicResource MoxiMutedTextBrush}" Data="{StaticResource IconClose}" />
+            </Button>
           </Grid>
         </Border>
       </DockPanel>
@@ -195,8 +224,8 @@
         <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource MoxiSecondarySurfaceBrush}" HorizontalAlignment="Center" Margin="0,0,0,8">
           <Path Width="18" Height="18" Stretch="Uniform" Fill="{DynamicResource MoxiAccentBrush}" Data="{StaticResource IconNote}" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
-        <TextBlock Text="No notes yet" FontFamily="{StaticResource MoxiFontFamily}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" HorizontalAlignment="Center" />
-        <TextBlock Text="Stored locally &amp; encrypted on this device." Style="{StaticResource MoxiCaptionStyle}" TextAlignment="Center" Margin="0,3,0,10" />
+        <TextBlock Text="Capture a thought" FontFamily="{StaticResource MoxiFontFamily}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MoxiPrimaryTextBrush}" HorizontalAlignment="Center" />
+        <TextBlock Text="Keep quick notes within reach." Style="{StaticResource MoxiCaptionStyle}" TextAlignment="Center" Margin="0,3,0,10" />
         <Button Content="New note"
                 Style="{StaticResource MoxiNotesSecondaryBtn}"
                 Command="{Binding CreateNoteCommand}"
@@ -204,6 +233,12 @@
                 Click="OnActionClick"
                 HorizontalAlignment="Center"
                 AutomationProperties.Name="Create your first note" />
+        <TextBlock Text="Stored locally and encrypted on this device."
+                   Style="{StaticResource MoxiCaptionStyle}"
+                   Opacity="0.72"
+                   FontSize="10.5"
+                   TextAlignment="Center"
+                   Margin="0,8,0,0" />
       </StackPanel>
 
       <!-- No search results -->
@@ -212,11 +247,17 @@
                   HorizontalAlignment="Center"
                   Visibility="{Binding HasNoSearchResults, Converter={StaticResource BoolToVis}}">
         <TextBlock Text="No matching notes" FontFamily="{StaticResource MoxiFontFamily}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MoxiSecondaryTextBrush}" HorizontalAlignment="Center" />
-        <TextBlock Text="Try a different search term." Style="{StaticResource MoxiCaptionStyle}" Margin="0,3,0,0" HorizontalAlignment="Center" />
+        <TextBlock Text="Try a different search term." Style="{StaticResource MoxiCaptionStyle}" Margin="0,3,0,8" HorizontalAlignment="Center" />
+        <Button Content="Clear search"
+                Style="{StaticResource MoxiNotesSecondaryBtn}"
+                Command="{Binding ClearSearchCommand}"
+                Click="OnActionClick"
+                HorizontalAlignment="Center"
+                AutomationProperties.Name="Clear search filter" />
       </StackPanel>
 
       <!-- Notes list -->
-      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer x:Name="NotesListScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <ScrollViewer.Style>
           <Style TargetType="ScrollViewer">
             <Setter Property="Visibility" Value="Visible" />
@@ -236,69 +277,124 @@
         <ItemsControl x:Name="NotesListControl" ItemsSource="{Binding VisibleNotes}">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <Button Command="{Binding DataContext.OpenNoteCommand, ElementName=Root}"
-                      CommandParameter="{Binding}"
-                      Click="OnActionClick"
-                      HorizontalContentAlignment="Stretch"
-                      Cursor="Hand"
-                      Margin="0,0,0,4"
-                      AutomationProperties.Name="{Binding Title}">
-                <Button.Template>
-                  <ControlTemplate TargetType="Button">
-                    <Border x:Name="Card"
-                            CornerRadius="9"
-                            BorderThickness="1"
-                            Padding="10,7">
-                      <Border.Style>
-                        <Style TargetType="Border">
-                          <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
-                          <Setter Property="BorderBrush" Value="Transparent" />
-                          <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                              <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
-                              <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
-                            </DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </Border.Style>
-                      <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
-                          <Path Width="10" Height="10" Stretch="Uniform" Fill="{DynamicResource MoxiAccentBrush}" Data="{StaticResource IconPin}" Margin="0,2,5,0" VerticalAlignment="Center" Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
-                          <TextBlock Text="{Binding TimestampText}" Style="{StaticResource MoxiCaptionStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <StackPanel>
-                          <TextBlock Text="{Binding Title}"
-                                     FontFamily="{StaticResource MoxiFontFamily}"
-                                     FontSize="12"
-                                     FontWeight="SemiBold"
-                                     Foreground="{DynamicResource MoxiPrimaryTextBrush}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding Preview}"
-                                     Style="{StaticResource MoxiCaptionStyle}"
-                                     TextTrimming="CharacterEllipsis"
-                                     Margin="0,2,0,0"
-                                     Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}" />
-                        </StackPanel>
-                      </DockPanel>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="Card" Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
-                      </Trigger>
-                    </ControlTemplate.Triggers>
-                  </ControlTemplate>
-                </Button.Template>
-              </Button>
+              <StackPanel>
+                <TextBlock Text="{Binding SectionHeaderText}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="10.5"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource MoxiMutedTextBrush}"
+                           Margin="4,4,4,4"
+                           Visibility="{Binding ShowSectionHeader, Converter={StaticResource BoolToVis}}" />
+                <Grid Margin="0,0,0,4">
+                  <Button Command="{Binding DataContext.OpenNoteCommand, ElementName=Root}"
+                          CommandParameter="{Binding}"
+                          Click="OnActionClick"
+                          HorizontalContentAlignment="Stretch"
+                          Cursor="Hand"
+                          AutomationProperties.Name="{Binding Title}">
+                    <Button.Template>
+                      <ControlTemplate TargetType="Button">
+                        <Border x:Name="Card"
+                                CornerRadius="8"
+                                BorderThickness="1"
+                                Padding="10,7,30,7">
+                          <Border.Style>
+                            <Style TargetType="Border">
+                              <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
+                              <Setter Property="BorderBrush" Value="Transparent" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                  <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
+                                  <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Border.Style>
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding TimestampText}"
+                                       Style="{StaticResource MoxiCaptionStyle}"
+                                       VerticalAlignment="Top"
+                                       Margin="8,2,0,0" />
+                            <StackPanel>
+                              <TextBlock Text="{Binding Title}"
+                                         FontFamily="{StaticResource MoxiFontFamily}"
+                                         FontSize="12.5"
+                                         FontWeight="SemiBold"
+                                         Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                                         TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding Preview}"
+                                         Style="{StaticResource MoxiCaptionStyle}"
+                                         TextTrimming="CharacterEllipsis"
+                                         Margin="0,2,0,0"
+                                         Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                          </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                              <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                              <Condition Binding="{Binding IsSelected}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+                          </MultiDataTrigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Button.Template>
+                  </Button>
+                  <Button HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Margin="0,0,4,0"
+                          Command="{Binding DataContext.TogglePinItemCommand, ElementName=Root}"
+                          CommandParameter="{Binding}"
+                          Click="OnActionClick"
+                          ToolTip="Pin or unpin note"
+                          AutomationProperties.Name="{Binding Title, StringFormat='Pin or unpin {0}'}">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource MoxiNotesIconBtn}">
+                        <Setter Property="Opacity" Value="0.55" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
+                            <Setter Property="Opacity" Value="0.95" />
+                          </DataTrigger>
+                          <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Opacity" Value="1" />
+                          </Trigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <Path Width="10" Height="10" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconPin}" />
+                  </Button>
+                </Grid>
+              </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </ScrollViewer>
 
-      <!-- List footer -->
-      <Border Grid.Row="3" BorderBrush="{DynamicResource MoxiSubtleBorderBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0" Margin="0,6,0,0">
+      <!-- List feedback / undo delete footer (shown only when relevant) -->
+      <Border Grid.Row="3"
+              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="0,6,0,0"
+              Margin="0,6,0,0">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding HasFeedback}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+              </DataTrigger>
+              <DataTrigger Binding="{Binding CanUndoDelete}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
         <DockPanel LastChildFill="False">
-          <TextBlock DockPanel.Dock="Left" Text="{Binding FooterCountText}" Style="{StaticResource MoxiCaptionStyle}" VerticalAlignment="Center" />
-          <TextBlock DockPanel.Dock="Left" Text="{Binding FeedbackText}" Style="{StaticResource MoxiCaptionStyle}" Foreground="{DynamicResource MoxiAccentBrush}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
+          <TextBlock DockPanel.Dock="Left" Text="{Binding FeedbackText}" Style="{StaticResource MoxiCaptionStyle}" Foreground="{DynamicResource MoxiAccentBrush}" VerticalAlignment="Center" Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
           <Button DockPanel.Dock="Right"
                   Content="Undo delete"
                   Command="{Binding UndoDeleteCommand}"
@@ -319,70 +415,92 @@
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
 
-      <!-- Editor toolbar: Back | Save state | Pin -->
+      <!-- Editor toolbar: Back | Pin, Copy, Delete -->
       <DockPanel Grid.Row="0" Margin="0,0,0,6">
-        <Button DockPanel.Dock="Left"
+        <Button x:Name="BackButton"
+                DockPanel.Dock="Left"
                 Style="{StaticResource MoxiNotesSecondaryBtn}"
                 Command="{Binding BackToListCommand}"
                 Click="OnActionClick"
-                Padding="7,3"
+                Padding="8,4"
                 ToolTip="Back to notes (Esc)"
-                AutomationProperties.Name="Back to notes list">
+                AutomationProperties.Name="Back to notes">
           <StackPanel Orientation="Horizontal">
             <Path Width="11" Height="11" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconBack}" Margin="0,0,4,0" VerticalAlignment="Center" />
             <TextBlock Text="Back" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
 
-        <Button DockPanel.Dock="Right"
-                Command="{Binding TogglePinActiveNoteCommand}"
-                Click="OnActionClick"
-                ToolTip="Pin or unpin note"
-                AutomationProperties.Name="Pin or unpin note">
-          <Button.Style>
-            <Style TargetType="Button" BasedOn="{StaticResource MoxiNotesIconBtn}">
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding ActiveNotePinned}" Value="True">
-                  <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
-                  <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </Button.Style>
-          <Path Width="11" Height="11" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconPin}" />
-        </Button>
-
-        <TextBlock Text="{Binding SaveStatusText}"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontFamily="{StaticResource MoxiFontFamily}"
-                   FontSize="11">
-          <TextBlock.Style>
-            <Style TargetType="TextBlock">
-              <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding SaveState}" Value="Error">
-                  <Setter Property="Foreground" Value="#E08E8E" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding SaveState}" Value="Saving">
-                  <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </TextBlock.Style>
-        </TextBlock>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="PinActiveButton"
+                  Command="{Binding TogglePinActiveNoteCommand}"
+                  Click="OnActionClick"
+                  Margin="0,0,2,0"
+                  ToolTip="Pin or unpin note"
+                  AutomationProperties.Name="Pin or unpin note">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource MoxiNotesIconBtn}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding ActiveNotePinned}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+            <Path Width="11" Height="11" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconPin}" />
+          </Button>
+          <Button x:Name="CopyActiveButton"
+                  Style="{StaticResource MoxiNotesIconBtn}"
+                  Command="{Binding CopyActiveNoteCommand}"
+                  Click="OnActionClick"
+                  Margin="0,0,2,0"
+                  ToolTip="Copy note"
+                  AutomationProperties.Name="Copy note contents">
+            <Path Width="11" Height="11" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconCopy}" />
+          </Button>
+          <Button x:Name="DeleteActiveButton"
+                  Style="{StaticResource MoxiNotesIconBtn}"
+                  Command="{Binding RequestDeleteCommand}"
+                  Click="OnActionClick"
+                  ToolTip="Delete note"
+                  AutomationProperties.Name="Delete note">
+            <Path Width="12" Height="12" Stretch="Uniform" Fill="#E08E8E" Data="{StaticResource IconTrash}" />
+          </Button>
+        </StackPanel>
       </DockPanel>
 
-      <!-- Editor error banner -->
+      <!-- Editor error banner with Retry -->
       <Border Grid.Row="1"
               Background="#24E06C6C"
               BorderBrush="#66E06C6C"
               BorderThickness="1"
               CornerRadius="8"
-              Padding="8,4"
+              Padding="8,5"
               Margin="0,0,0,6"
               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-        <TextBlock Text="{Binding ErrorMessage}" FontFamily="{StaticResource MoxiFontFamily}" FontSize="11" Foreground="#F2A2A2" TextWrapping="Wrap" />
+        <DockPanel>
+          <Button x:Name="EditorRetryButton"
+                  DockPanel.Dock="Right"
+                  Content="Retry"
+                  Command="{Binding RetrySaveCommand}"
+                  Click="OnActionClick"
+                  Margin="8,0,0,0"
+                  Padding="8,2"
+                  AutomationProperties.Name="Retry saving note">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource MoxiNotesSecondaryBtn}">
+                <Setter Property="Visibility" Value="Visible" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsOverCharacterLimit}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+          <TextBlock Text="{Binding ErrorMessage}" FontFamily="{StaticResource MoxiFontFamily}" FontSize="11" Foreground="#F2A2A2" TextWrapping="Wrap" VerticalAlignment="Center" />
+        </DockPanel>
       </Border>
 
       <!-- Multiline editor surface -->
@@ -391,7 +509,7 @@
               BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
               BorderThickness="1"
               CornerRadius="10"
-              Padding="10,8">
+              Padding="11,9">
         <Grid>
           <TextBlock Text="Write your thoughts here…"
                      FontFamily="{StaticResource MoxiFontFamily}"
@@ -433,7 +551,7 @@
         </Grid>
       </Border>
 
-      <!-- Editor footer: Character count | Copy & Delete -->
+      <!-- Editor footer: Save status | Feedback | Character count / Delete confirm -->
       <Border Grid.Row="3" BorderBrush="{DynamicResource MoxiSubtleBorderBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0" Margin="0,6,0,0">
         <Grid>
           <DockPanel LastChildFill="False">
@@ -447,31 +565,39 @@
                 </Style.Triggers>
               </Style>
             </DockPanel.Style>
-            <TextBlock DockPanel.Dock="Left" Text="{Binding CharacterCountText}" Style="{StaticResource MoxiCaptionStyle}" VerticalAlignment="Center" />
-            <TextBlock DockPanel.Dock="Left" Text="{Binding FeedbackText}" Style="{StaticResource MoxiCaptionStyle}" Foreground="{DynamicResource MoxiAccentBrush}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
-            <Button DockPanel.Dock="Right"
-                    Style="{StaticResource MoxiNotesIconBtn}"
-                    Command="{Binding RequestDeleteCommand}"
-                    Click="OnActionClick"
-                    Margin="4,0,0,0"
-                    ToolTip="Delete note"
-                    AutomationProperties.Name="Delete note">
-              <Path Width="12" Height="12" Stretch="Uniform" Fill="#E08E8E" Data="{StaticResource IconTrash}" />
-            </Button>
-            <Button DockPanel.Dock="Right"
-                    Style="{StaticResource MoxiNotesIconBtn}"
-                    Command="{Binding CopyActiveNoteCommand}"
-                    Click="OnActionClick"
-                    ToolTip="Copy note"
-                    AutomationProperties.Name="Copy note contents">
-              <Path Width="11" Height="11" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource IconCopy}" />
-            </Button>
+            <TextBlock DockPanel.Dock="Left"
+                       Text="{Binding SaveStatusText}"
+                       VerticalAlignment="Center"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="11">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding SaveState}" Value="Error">
+                      <Setter Property="Foreground" Value="#E08E8E" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding SaveState}" Value="Saving">
+                      <Setter Property="Foreground" Value="{DynamicResource MoxiAccentBrush}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <TextBlock DockPanel.Dock="Left"
+                       Text="{Binding FeedbackText}"
+                       Style="{StaticResource MoxiCaptionStyle}"
+                       Foreground="{DynamicResource MoxiAccentBrush}"
+                       Margin="10,0,0,0"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
+            <TextBlock DockPanel.Dock="Right" Text="{Binding CharacterCountText}" Style="{StaticResource MoxiCaptionStyle}" VerticalAlignment="Center" />
           </DockPanel>
 
           <DockPanel LastChildFill="False" Visibility="{Binding IsConfirmingDelete, Converter={StaticResource BoolToVis}}">
             <TextBlock DockPanel.Dock="Left" Text="Delete this note?" Style="{StaticResource MoxiCaptionStyle}" Foreground="{DynamicResource MoxiPrimaryTextBrush}" VerticalAlignment="Center" />
-            <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelDeleteCommand}" Style="{StaticResource MoxiNotesSecondaryBtn}" Click="OnActionClick" />
-            <Button DockPanel.Dock="Right" Content="Delete" Command="{Binding ConfirmDeleteCommand}" Style="{StaticResource MoxiNotesPrimaryBtn}" Margin="0,0,6,0" Click="OnActionClick" />
+            <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelDeleteCommand}" Style="{StaticResource MoxiNotesSecondaryBtn}" Click="OnActionClick" AutomationProperties.Name="Cancel delete" />
+            <Button DockPanel.Dock="Right" Content="Delete" Command="{Binding ConfirmDeleteCommand}" Style="{StaticResource MoxiNotesPrimaryBtn}" Margin="0,0,6,0" Click="OnActionClick" AutomationProperties.Name="Confirm delete" />
           </DockPanel>
         </Grid>
       </Border>

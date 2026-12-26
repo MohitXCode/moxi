@@ -15,13 +15,23 @@ public sealed partial class NoteListItemViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
+    [ObservableProperty]
+    private Note _note;
+
+    [ObservableProperty]
+    private string _timestampText;
+
+    [ObservableProperty]
+    private bool _showSectionHeader;
+
+    [ObservableProperty]
+    private string _sectionHeaderText = string.Empty;
+
     public NoteListItemViewModel(Note note, DateTimeOffset nowUtc)
     {
-        Note = note;
-        TimestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
+        _note = note;
+        _timestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
     }
-
-    public Note Note { get; }
 
     public Guid Id => Note.Id;
 
@@ -33,7 +43,33 @@ public sealed partial class NoteListItemViewModel : ObservableObject
 
     public bool IsPinned => Note.IsPinned;
 
-    public string TimestampText { get; }
+    public void Update(Note note, DateTimeOffset nowUtc, bool showSectionHeader, string sectionHeaderText)
+    {
+        var prev = Note;
+        if (!ReferenceEquals(prev, note) && prev != note)
+        {
+            Note = note;
+            if (!string.Equals(prev.Title, note.Title, StringComparison.Ordinal))
+            {
+                OnPropertyChanged(nameof(Title));
+            }
+
+            if (!string.Equals(prev.Preview, note.Preview, StringComparison.Ordinal))
+            {
+                OnPropertyChanged(nameof(Preview));
+                OnPropertyChanged(nameof(HasPreview));
+            }
+
+            if (prev.IsPinned != note.IsPinned)
+            {
+                OnPropertyChanged(nameof(IsPinned));
+            }
+        }
+
+        TimestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
+        ShowSectionHeader = showSectionHeader;
+        SectionHeaderText = sectionHeaderText;
+    }
 }
 
 /// <summary>
@@ -211,7 +247,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
 
         Interlocked.Increment(ref _editRevision);
-        RefreshList();
+        if (!IsEditing)
+        {
+            RefreshList();
+        }
+
         ScheduleDebouncedSave();
     }
 
@@ -294,18 +334,78 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             ? VisibleNotes[SelectedIndex].Id
             : (Guid?)null;
 
-        VisibleNotes.Clear();
+        var hasPinnedInView = filtered.Any(static n => n.IsPinned);
+        var seenPinnedHeader = false;
+        var seenRecentHeader = false;
+
+        // Index existing items by Id so we reconcile VisibleNotes in place without rebuilding WPF containers.
+        var existingById = VisibleNotes.Count > 0
+            ? VisibleNotes.ToDictionary(static item => item.Id)
+            : null;
+
+        var targetIds = new HashSet<Guid>(filtered.Count);
+        for (var i = 0; i < filtered.Count; i++)
+        {
+            targetIds.Add(filtered[i].Id);
+        }
+
+        for (var i = VisibleNotes.Count - 1; i >= 0; i--)
+        {
+            if (!targetIds.Contains(VisibleNotes[i].Id))
+            {
+                VisibleNotes.RemoveAt(i);
+            }
+        }
+
         var restoredIndex = -1;
         for (var i = 0; i < filtered.Count; i++)
         {
-            var vm = new NoteListItemViewModel(filtered[i], nowUtc);
-            if (selectedId == vm.Id)
+            var note = filtered[i];
+            var showHeader = false;
+            var headerText = string.Empty;
+            if (hasPinnedInView)
             {
-                vm.IsSelected = true;
-                restoredIndex = i;
+                if (note.IsPinned && !seenPinnedHeader)
+                {
+                    showHeader = true;
+                    headerText = "Pinned";
+                    seenPinnedHeader = true;
+                }
+                else if (!note.IsPinned && !seenRecentHeader)
+                {
+                    showHeader = true;
+                    headerText = "Recent";
+                    seenRecentHeader = true;
+                }
             }
 
-            VisibleNotes.Add(vm);
+            NoteListItemViewModel vm;
+            if (existingById is not null && existingById.TryGetValue(note.Id, out var existing))
+            {
+                vm = existing;
+                vm.Update(note, nowUtc, showHeader, headerText);
+                var currentIndex = VisibleNotes.IndexOf(vm);
+                if (currentIndex != i)
+                {
+                    VisibleNotes.Move(currentIndex, i);
+                }
+            }
+            else
+            {
+                vm = new NoteListItemViewModel(note, nowUtc)
+                {
+                    ShowSectionHeader = showHeader,
+                    SectionHeaderText = headerText,
+                };
+                VisibleNotes.Insert(i, vm);
+            }
+
+            var isSel = selectedId == vm.Id;
+            vm.IsSelected = isSel;
+            if (isSel)
+            {
+                restoredIndex = i;
+            }
         }
 
         SelectedIndex = restoredIndex >= 0
@@ -395,13 +495,14 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         OpenNoteInternal(note);
         Interlocked.Increment(ref _editRevision);
         RefreshList();
+
         ScheduleDebouncedSave();
     }
 
     [RelayCommand]
     public async Task OpenNoteAsync(NoteListItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
         {
             return;
         }
@@ -424,6 +525,15 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task BackToListAsync()
     {
+        if (IsStorageBlocked && !HasUnsavedChanges)
+        {
+            IsConfirmingDelete = false;
+            IsEditing = false;
+            ActiveNoteId = null;
+            RefreshList();
+            return;
+        }
+
         if (!await FlushPendingSaveAsync())
         {
             return;
@@ -441,6 +551,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
         return await FlushPendingSaveAsync();
     }
+
+    [RelayCommand]
+    public Task<bool> RetrySaveAsync() => SaveNowAsync();
+
+    [RelayCommand]
+    private void ClearSearch() => SearchQuery = string.Empty;
 
     [RelayCommand]
     private async Task TogglePinActiveNoteAsync()
@@ -637,7 +753,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                         return;
                     }
 
-                    SetSaveState(NoteSaveState.Saving, "Saving…");
+                    // Keep NoteSaveState.Saving for callers while avoiding flashing "Saving…" on every keystroke.
+                    SetSaveState(NoteSaveState.Saving, "Unsaved changes");
                 });
                 var snapshot = _collection.GetAllSorted();
                 await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -780,7 +897,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        SetSaveState(NoteSaveState.Saving, "Saving…");
+        // Keep NoteSaveState.Saving for callers while avoiding flashing "Saving…" on every keystroke.
+        SetSaveState(NoteSaveState.Saving, "Unsaved changes");
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         _debounceCts = cts;
         var debounceToken = cts.Token;
