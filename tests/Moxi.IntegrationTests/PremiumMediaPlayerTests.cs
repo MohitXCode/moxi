@@ -460,7 +460,7 @@ public sealed class PremiumMediaPlayerTests
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
-            Assert.True(sessionMenu.IsOpen);
+            Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
             var headers1 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
             Assert.Contains(headers1, h => h is not null && h.Contains("Updated Chrome Title", StringComparison.Ordinal));
             sessionMenu.IsOpen = false;
@@ -472,7 +472,7 @@ public sealed class PremiumMediaPlayerTests
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
-            Assert.True(sessionMenu.IsOpen);
+            Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
 
             mediaSvc.SetSessions(
             [
@@ -558,7 +558,7 @@ public sealed class PremiumMediaPlayerTests
                 // Open first menu, then close and immediately reopen without pumping Closed first.
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
-                Assert.True(sessionMenu.IsOpen);
+                Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
 
                 var secondGate = new TaskCompletionSource();
                 mediaSvc.NextRefreshAction = () => secondGate.Task;
@@ -573,7 +573,7 @@ public sealed class PremiumMediaPlayerTests
                 secondGate.SetResult();
 
                 WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
-                Assert.True(sessionMenu.IsOpen);
+                Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
                 var headers = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
                 Assert.Contains(headers, h => h is not null && h.Contains("Reopened Video", StringComparison.Ordinal));
             }
@@ -586,7 +586,6 @@ public sealed class PremiumMediaPlayerTests
 
     private static void WaitUntil(Func<bool> condition, int timeoutMs)
     {
-        PumpStaDispatcher();
         if (condition())
         {
             return;
@@ -595,7 +594,15 @@ public sealed class PremiumMediaPlayerTests
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
         {
-            PumpStaDispatcher(15);
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var timer = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(15),
+                System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => frame.Continue = false,
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            timer.Stop();
         }
     }
 
