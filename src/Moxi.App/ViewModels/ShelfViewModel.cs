@@ -316,9 +316,7 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         ShowDropMoreHint = HasItems && Items.Count < _shelf.MaxItems && !IsConfirmingClear;
         CapacityText = $"{Items.Count}/{_shelf.MaxItems}";
         FooterCountText = Items.Count == 1 ? "1 item" : $"{Items.Count} items";
-        FooterSummaryText = Items.Count == 1
-            ? $"1 of {_shelf.MaxItems} item"
-            : $"{Items.Count} of {_shelf.MaxItems} items";
+        FooterSummaryText = $"{Items.Count} of {_shelf.MaxItems} items";
     }
 
     public void RefreshStatuses()

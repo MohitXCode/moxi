@@ -24,12 +24,14 @@ public sealed class ShelfViewModelTests : IDisposable
         Assert.True(vm.IsEmpty);
         Assert.False(vm.HasItems);
         Assert.Equal("0/2", vm.CapacityText);
+        Assert.Equal("0 of 2 items", vm.FooterSummaryText);
 
         vm.AddPaths([@"C:\Preview\one.pdf"]);
         Assert.False(vm.IsEmpty);
         Assert.True(vm.HasItems);
         Assert.Equal("1/2", vm.CapacityText);
         Assert.Equal("1 item", vm.FooterCountText);
+        Assert.Equal("1 of 2 items", vm.FooterSummaryText);
         Assert.Equal("Added 1 item", vm.FeedbackText);
 
         vm.AddPaths([@"C:\Preview\one.pdf"]);
@@ -38,6 +40,7 @@ public sealed class ShelfViewModelTests : IDisposable
         vm.AddPaths([@"C:\Preview\two.pdf", @"C:\Preview\three.pdf"]);
         Assert.Equal("2/2", vm.CapacityText);
         Assert.Equal("2 items", vm.FooterCountText);
+        Assert.Equal("2 of 2 items", vm.FooterSummaryText);
         Assert.Equal("Added 1 · Shelf full (2/2)", vm.FeedbackText);
     }
 
