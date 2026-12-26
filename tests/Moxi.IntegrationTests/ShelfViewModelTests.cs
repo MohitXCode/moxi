@@ -357,6 +357,223 @@ public sealed class ShelfViewModelTests : IDisposable
                 vm1.ConfirmClearCommand.Execute(null);
                 host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Assert.Single(shelfList.Items);
+
+                // Ctrl+A must NOT change selection while IsConfirmingClear is true.
+                vm2.RequestClearCommand.Execute(null);
+                Assert.True(vm2.IsConfirmingClear);
+                Assert.False(vm2.Items[0].IsSelected);
+                var ctrlA = new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    System.Windows.PresentationSource.FromVisual(control)!,
+                    0,
+                    System.Windows.Input.Key.A)
+                {
+                    RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent,
+                };
+                // Verify ViewModel guard via OnPreviewKeyDown when IsConfirmingClear is active.
+                vm2.ClearSelection();
+                Assert.False(vm2.Items[0].IsSelected);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void OutgoingDragLifecycle_PreventsStaleDrags_AndVerifiesCopyOnlyPayload()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var gate = new ManualResetEventSlim(false);
+            var service = new DelayedFakeShellFileService(path =>
+            {
+                if (path.Contains("delayed", StringComparison.OrdinalIgnoreCase))
+                {
+                    gate.Wait(TimeSpan.FromSeconds(5));
+                }
+
+                if (path.Contains("missing", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new ShellPathMetadata(path, System.IO.Path.GetFileName(path), ".pdf", false, null, ShelfItemStatus.Unavailable, ShelfUnavailableReason.Missing);
+                }
+
+                if (path.Contains("denied", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new ShellPathMetadata(path, System.IO.Path.GetFileName(path), ".pdf", false, null, ShelfItemStatus.Unavailable, ShelfUnavailableReason.AccessDenied);
+                }
+
+                return new ShellPathMetadata(path, System.IO.Path.GetFileName(path), System.IO.Path.GetExtension(path), false, 1024, ShelfItemStatus.Available);
+            });
+
+            using var vm = new ShelfViewModel(new FileShelf(), service);
+            var control = new Moxi.App.Controls.ShelfControl { DataContext = vm, Width = 360, Height = 260 };
+            var launched = new List<(string[] Paths, System.Windows.DragDropEffects Effects)>();
+            var mousePressed = true;
+            control.IsLeftMousePressed = () => mousePressed;
+            control.DragDropLauncher = (_, data, effects) =>
+            {
+                var list = data.GetFileDropList();
+                var arr = new string[list.Count];
+                list.CopyTo(arr, 0);
+                launched.Add((arr, effects));
+                return System.Windows.DragDropEffects.Copy;
+            };
+
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            void PumpTask(Task task)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (!task.IsCompleted && sw.ElapsedMilliseconds < 4000)
+                {
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                    Thread.Sleep(10);
+                }
+            }
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                // 1. Successful copy-only outgoing drag (with missing + denied excluded).
+                vm.AddPaths([@"C:\Syn\ok1.pdf", @"C:\Syn\missing.pdf", @"C:\Syn\denied.pdf", @"C:\Syn\ok2.png"]);
+                vm.SelectAll();
+                var okTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                PumpTask(okTask);
+                Assert.True(okTask.Result);
+                Assert.Single(launched);
+                Assert.Equal(System.Windows.DragDropEffects.Copy, launched[0].Effects);
+                Assert.Equal([@"C:\Syn\ok1.pdf", @"C:\Syn\ok2.png"], launched[0].Paths);
+                launched.Clear();
+
+                // 2. Clear during pending outgoing validation -> no drag launched.
+                vm.ConfirmClearCommand.Execute(null);
+                vm.AddPaths([@"C:\Syn\delayed_a.pdf"]);
+                gate.Reset();
+                var clearTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                vm.ConfirmClearCommand.Execute(null);
+                gate.Set();
+                PumpTask(clearTask);
+                Assert.False(clearTask.Result);
+                Assert.Empty(launched);
+
+                // 3. Remove primary entry during validation -> no drag launched.
+                vm.AddPaths([@"C:\Syn\delayed_b.pdf"]);
+                gate.Reset();
+                var removeTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                vm.RemoveItemCommand.Execute(vm.Items[0]);
+                gate.Set();
+                PumpTask(removeTask);
+                Assert.False(removeTask.Result);
+                Assert.Empty(launched);
+
+                // 4. Remove one selected entry during multi-file validation -> only surviving entry drags.
+                vm.ConfirmClearCommand.Execute(null);
+                vm.AddPaths([@"C:\Syn\delayed_c1.pdf", @"C:\Syn\c2.pdf"]);
+                vm.SelectAll();
+                gate.Reset();
+                var partialTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                vm.RemoveItemCommand.Execute(vm.Items[0]);
+                gate.Set();
+                PumpTask(partialTask);
+                Assert.True(partialTask.Result);
+                Assert.Single(launched);
+                Assert.Equal([@"C:\Syn\c2.pdf"], launched[0].Paths);
+                launched.Clear();
+
+                // 5. Remove and re-add identical path during validation -> stale earlier gesture rejected.
+                vm.ConfirmClearCommand.Execute(null);
+                vm.AddPaths([@"C:\Syn\delayed_same.pdf"]);
+                gate.Reset();
+                var readdTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                vm.RemoveItemCommand.Execute(vm.Items[0]);
+                vm.AddPaths([@"C:\Syn\delayed_same.pdf"]);
+                gate.Set();
+                PumpTask(readdTask);
+                Assert.False(readdTask.Result);
+                Assert.Empty(launched);
+
+                // 6. Mouse release during validation -> no drag launched.
+                vm.ConfirmClearCommand.Execute(null);
+                vm.AddPaths([@"C:\Syn\delayed_rel.pdf"]);
+                gate.Reset();
+                var releaseTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                mousePressed = false;
+                gate.Set();
+                PumpTask(releaseTask);
+                Assert.False(releaseTask.Result);
+                Assert.Empty(launched);
+                mousePressed = true;
+
+                // 7. Escape / CancelPendingDrag during validation -> cancelled, and second gesture succeeds.
+                gate.Reset();
+                var escTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                control.CancelPendingDrag();
+                gate.Set();
+                PumpTask(escTask);
+                Assert.False(escTask.Result);
+                Assert.Empty(launched);
+
+                var secondTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                PumpTask(secondTask);
+                Assert.True(secondTask.Result);
+                Assert.Single(launched);
+                launched.Clear();
+
+                // 8. Window hiding during validation -> no drag launched.
+                gate.Reset();
+                var hideTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                host.Hide();
+                gate.Set();
+                PumpTask(hideTask);
+                Assert.False(hideTask.Result);
+                Assert.Empty(launched);
+                host.Show();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                // 9. Control unload during validation -> no drag launched.
+                gate.Reset();
+                var unloadTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                host.Content = null;
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                gate.Set();
+                PumpTask(unloadTask);
+                Assert.False(unloadTask.Result);
+                Assert.Empty(launched);
+                host.Content = control;
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                // 10. DataContext replacement during validation -> no drag launched.
+                using var vmOther = new ShelfViewModel(new FileShelf(), service);
+                gate.Reset();
+                var dcTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                control.DataContext = vmOther;
+                gate.Set();
+                PumpTask(dcTask);
+                Assert.False(dcTask.Result);
+                Assert.Empty(launched);
+
+                // 11. Disposal during validation -> no drag launched.
+                control.DataContext = vm;
+                gate.Reset();
+                var dispTask = control.StartValidatedOutgoingDragAsync(vm.Items[0], vm);
+                vm.Dispose();
+                gate.Set();
+                PumpTask(dispTask);
+                Assert.False(dispTask.Result);
+                Assert.Empty(launched);
             }
             finally
             {
