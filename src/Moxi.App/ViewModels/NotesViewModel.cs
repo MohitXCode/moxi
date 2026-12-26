@@ -15,13 +15,23 @@ public sealed partial class NoteListItemViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
+    [ObservableProperty]
+    private Note _note;
+
+    [ObservableProperty]
+    private string _timestampText;
+
+    [ObservableProperty]
+    private bool _showSectionHeader;
+
+    [ObservableProperty]
+    private string _sectionHeaderText = string.Empty;
+
     public NoteListItemViewModel(Note note, DateTimeOffset nowUtc)
     {
-        Note = note;
-        TimestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
+        _note = note;
+        _timestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
     }
-
-    public Note Note { get; }
 
     public Guid Id => Note.Id;
 
@@ -33,7 +43,33 @@ public sealed partial class NoteListItemViewModel : ObservableObject
 
     public bool IsPinned => Note.IsPinned;
 
-    public string TimestampText { get; }
+    public void Update(Note note, DateTimeOffset nowUtc, bool showSectionHeader, string sectionHeaderText)
+    {
+        var prev = Note;
+        if (!ReferenceEquals(prev, note) && prev != note)
+        {
+            Note = note;
+            if (!string.Equals(prev.Title, note.Title, StringComparison.Ordinal))
+            {
+                OnPropertyChanged(nameof(Title));
+            }
+
+            if (!string.Equals(prev.Preview, note.Preview, StringComparison.Ordinal))
+            {
+                OnPropertyChanged(nameof(Preview));
+                OnPropertyChanged(nameof(HasPreview));
+            }
+
+            if (prev.IsPinned != note.IsPinned)
+            {
+                OnPropertyChanged(nameof(IsPinned));
+            }
+        }
+
+        TimestampText = NoteTimestampFormatter.FormatRelative(note.UpdatedAtUtc, nowUtc);
+        ShowSectionHeader = showSectionHeader;
+        SectionHeaderText = sectionHeaderText;
+    }
 }
 
 /// <summary>
@@ -59,6 +95,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     private Note? _lastDeletedNote;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditActiveNote))]
     private bool _isEditing;
 
     [ObservableProperty]
@@ -78,10 +115,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    [NotifyPropertyChangedFor(nameof(CanEditActiveNote))]
     private bool _isStorageBlocked;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    [NotifyPropertyChangedFor(nameof(CanEditActiveNote))]
     private bool _isLoading;
 
     [ObservableProperty]
@@ -91,6 +130,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     private string _searchQuery = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditActiveNote))]
     private Guid? _activeNoteId;
 
     [ObservableProperty]
@@ -128,9 +168,14 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCreateOrEdit))]
+    [NotifyPropertyChangedFor(nameof(CanEditActiveNote))]
     private bool _isDeleting;
 
     private int _deleteInProgress;
+    private long _lifecycleGeneration;
+    private long _saveOperationId;
+    private long _activeSaveOperationId;
+    private const int SavingPresentationDelayMs = 120;
 
     public NotesViewModel(
         NoteBook collection,
@@ -154,6 +199,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
 
     public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked && !IsDeleting;
+
+    public bool CanEditActiveNote => CanCreateOrEdit && IsEditing && ActiveNoteId is not null;
 
     /// <summary>
     /// Host-provided clipboard write callback returning <c>true</c> only when the copy actually succeeded.
@@ -211,7 +258,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
 
         Interlocked.Increment(ref _editRevision);
-        RefreshList();
+        if (!IsEditing)
+        {
+            RefreshList();
+        }
+
         ScheduleDebouncedSave();
     }
 
@@ -294,18 +345,78 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             ? VisibleNotes[SelectedIndex].Id
             : (Guid?)null;
 
-        VisibleNotes.Clear();
+        var hasPinnedInView = filtered.Any(static n => n.IsPinned);
+        var seenPinnedHeader = false;
+        var seenRecentHeader = false;
+
+        // Index existing items by Id so we reconcile VisibleNotes in place without rebuilding WPF containers.
+        var existingById = VisibleNotes.Count > 0
+            ? VisibleNotes.ToDictionary(static item => item.Id)
+            : null;
+
+        var targetIds = new HashSet<Guid>(filtered.Count);
+        for (var i = 0; i < filtered.Count; i++)
+        {
+            targetIds.Add(filtered[i].Id);
+        }
+
+        for (var i = VisibleNotes.Count - 1; i >= 0; i--)
+        {
+            if (!targetIds.Contains(VisibleNotes[i].Id))
+            {
+                VisibleNotes.RemoveAt(i);
+            }
+        }
+
         var restoredIndex = -1;
         for (var i = 0; i < filtered.Count; i++)
         {
-            var vm = new NoteListItemViewModel(filtered[i], nowUtc);
-            if (selectedId == vm.Id)
+            var note = filtered[i];
+            var showHeader = false;
+            var headerText = string.Empty;
+            if (hasPinnedInView)
             {
-                vm.IsSelected = true;
-                restoredIndex = i;
+                if (note.IsPinned && !seenPinnedHeader)
+                {
+                    showHeader = true;
+                    headerText = "Pinned";
+                    seenPinnedHeader = true;
+                }
+                else if (!note.IsPinned && !seenRecentHeader)
+                {
+                    showHeader = true;
+                    headerText = "Recent";
+                    seenRecentHeader = true;
+                }
             }
 
-            VisibleNotes.Add(vm);
+            NoteListItemViewModel vm;
+            if (existingById is not null && existingById.TryGetValue(note.Id, out var existing))
+            {
+                vm = existing;
+                vm.Update(note, nowUtc, showHeader, headerText);
+                var currentIndex = VisibleNotes.IndexOf(vm);
+                if (currentIndex != i)
+                {
+                    VisibleNotes.Move(currentIndex, i);
+                }
+            }
+            else
+            {
+                vm = new NoteListItemViewModel(note, nowUtc)
+                {
+                    ShowSectionHeader = showHeader,
+                    SectionHeaderText = headerText,
+                };
+                VisibleNotes.Insert(i, vm);
+            }
+
+            var isSel = selectedId == vm.Id;
+            vm.IsSelected = isSel;
+            if (isSel)
+            {
+                restoredIndex = i;
+            }
         }
 
         SelectedIndex = restoredIndex >= 0
@@ -355,10 +466,17 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool IsOperationSuperseded(long lifecycleGen) =>
+        _disposed
+        || IsLoading
+        || IsStorageBlocked
+        || Volatile.Read(ref _deleteInProgress) != 0
+        || lifecycleGen != Volatile.Read(ref _lifecycleGeneration);
+
     [RelayCommand]
     public async Task CreateNoteAsync()
     {
-        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0)
+        if (IsLoading || Volatile.Read(ref _deleteInProgress) != 0 || _disposed)
         {
             return;
         }
@@ -376,7 +494,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (!await FlushPendingSaveAsync())
+        var gen = Volatile.Read(ref _lifecycleGeneration);
+        if (!await FlushPendingSaveAsync() || IsOperationSuperseded(gen) || IsOverCharacterLimit)
         {
             // Keep the current note open and error visible rather than hiding an unresolved save failure.
             return;
@@ -395,18 +514,20 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         OpenNoteInternal(note);
         Interlocked.Increment(ref _editRevision);
         RefreshList();
+
         ScheduleDebouncedSave();
     }
 
     [RelayCommand]
     public async Task OpenNoteAsync(NoteListItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || IsLoading || Volatile.Read(ref _deleteInProgress) != 0 || _disposed)
         {
             return;
         }
 
-        if (!await FlushPendingSaveAsync())
+        var gen = Volatile.Read(ref _lifecycleGeneration);
+        if (!await FlushPendingSaveAsync() || IsOperationSuperseded(gen) || IsOverCharacterLimit)
         {
             return;
         }
@@ -424,7 +545,23 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task BackToListAsync()
     {
-        if (!await FlushPendingSaveAsync())
+        if (_disposed || Volatile.Read(ref _deleteInProgress) != 0)
+        {
+            return;
+        }
+
+        if (IsStorageBlocked && !HasUnsavedChanges)
+        {
+            IsConfirmingDelete = false;
+            IsEditing = false;
+            ActiveNoteId = null;
+            ActiveNotePinned = false;
+            RefreshList();
+            return;
+        }
+
+        var gen = Volatile.Read(ref _lifecycleGeneration);
+        if (!await FlushPendingSaveAsync() || _disposed || Volatile.Read(ref _deleteInProgress) != 0 || gen != Volatile.Read(ref _lifecycleGeneration))
         {
             return;
         }
@@ -432,6 +569,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         IsConfirmingDelete = false;
         IsEditing = false;
         ActiveNoteId = null;
+        ActiveNotePinned = false;
         RefreshList();
     }
 
@@ -443,9 +581,15 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    public Task<bool> RetrySaveAsync() => SaveNowAsync();
+
+    [RelayCommand]
+    private void ClearSearch() => SearchQuery = string.Empty;
+
+    [RelayCommand]
     private async Task TogglePinActiveNoteAsync()
     {
-        if (ActiveNoteId is not Guid id || IsStorageBlocked)
+        if (ActiveNoteId is not Guid id || IsStorageBlocked || IsLoading || Volatile.Read(ref _deleteInProgress) != 0 || _disposed)
         {
             return;
         }
@@ -465,7 +609,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task TogglePinItemAsync(NoteListItemViewModel? item)
     {
-        if (item is null || IsStorageBlocked)
+        if (item is null || IsStorageBlocked || IsLoading || Volatile.Read(ref _deleteInProgress) != 0 || _disposed)
         {
             return;
         }
@@ -521,6 +665,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var gen = Volatile.Read(ref _lifecycleGeneration);
         CancelDebounce();
         _lastDeletedNote = _collection.GetById(id);
         _collection.Delete(id);
@@ -528,6 +673,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         RefreshList();
 
         var saved = await FlushPendingSaveAsync();
+        if (_disposed || Volatile.Read(ref _deleteInProgress) != 0 || gen != Volatile.Read(ref _lifecycleGeneration))
+        {
+            IsConfirmingDelete = false;
+            return;
+        }
+
         if (!saved)
         {
             if (_lastDeletedNote is not null)
@@ -545,6 +696,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         IsConfirmingDelete = false;
         IsEditing = false;
         ActiveNoteId = null;
+        ActiveNotePinned = false;
         _suppressContentCallback = true;
         EditorText = string.Empty;
         _suppressContentCallback = false;
@@ -554,23 +706,24 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task UndoDeleteAsync()
     {
-        if (_lastDeletedNote is null || IsStorageBlocked)
+        if (_lastDeletedNote is null || IsStorageBlocked || IsLoading || Volatile.Read(ref _deleteInProgress) != 0 || _disposed)
         {
             return;
         }
 
+        var gen = Volatile.Read(ref _lifecycleGeneration);
         var note = _lastDeletedNote;
         _collection.Restore(note);
         Interlocked.Increment(ref _editRevision);
         RefreshList();
 
-        if (await FlushPendingSaveAsync())
+        if (await FlushPendingSaveAsync() && gen == Volatile.Read(ref _lifecycleGeneration) && Volatile.Read(ref _deleteInProgress) == 0)
         {
             _lastDeletedNote = null;
             CanUndoDelete = false;
             ShowFeedback("Note restored");
         }
-        else
+        else if (gen == Volatile.Read(ref _lifecycleGeneration) && Volatile.Read(ref _deleteInProgress) == 0)
         {
             _collection.Delete(note.Id);
             RefreshList();
@@ -614,10 +767,11 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return true;
         }
 
+        var gen = Volatile.Read(ref _lifecycleGeneration);
         await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            while (!_disposed && !IsStorageBlocked)
+            while (!_disposed && !IsStorageBlocked && Volatile.Read(ref _deleteInProgress) == 0 && gen == Volatile.Read(ref _lifecycleGeneration))
             {
                 if (IsOverCharacterLimit)
                 {
@@ -630,17 +784,65 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                     return !IsOverCharacterLimit;
                 }
 
-                PostToUi(() =>
-                {
-                    if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
-                    {
-                        return;
-                    }
+                var saveOpId = Interlocked.Increment(ref _saveOperationId);
+                Volatile.Write(ref _activeSaveOperationId, saveOpId);
 
-                    SetSaveState(NoteSaveState.Saving, "Saving…");
-                });
+                using var savingIndicatorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+                var indicatorToken = savingIndicatorCts.Token;
+                _ = Task.Delay(SavingPresentationDelayMs, indicatorToken).ContinueWith(
+                    t =>
+                    {
+                        if (t.IsCanceled
+                            || indicatorToken.IsCancellationRequested
+                            || Volatile.Read(ref _activeSaveOperationId) != saveOpId
+                            || _disposed
+                            || IsStorageBlocked
+                            || IsOverCharacterLimit
+                            || Volatile.Read(ref _deleteInProgress) != 0
+                            || gen != Volatile.Read(ref _lifecycleGeneration))
+                        {
+                            return;
+                        }
+
+                        PostToUi(() =>
+                        {
+                            if (indicatorToken.IsCancellationRequested
+                                || Volatile.Read(ref _activeSaveOperationId) != saveOpId
+                                || _disposed
+                                || IsStorageBlocked
+                                || IsOverCharacterLimit
+                                || Volatile.Read(ref _deleteInProgress) != 0
+                                || gen != Volatile.Read(ref _lifecycleGeneration)
+                                || Volatile.Read(ref _editRevision) != targetRevision
+                                || Volatile.Read(ref _savedRevision) >= targetRevision
+                                || SaveState == NoteSaveState.Error)
+                            {
+                                return;
+                            }
+
+                            SetSaveState(NoteSaveState.Saving, "Saving…");
+                        });
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.NotOnFaulted,
+                    TaskScheduler.Default);
+
                 var snapshot = _collection.GetAllSorted();
-                await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _activeSaveOperationId, 0, saveOpId);
+                    savingIndicatorCts.Cancel();
+                }
+
+                if (_disposed || Volatile.Read(ref _deleteInProgress) != 0 || gen != Volatile.Read(ref _lifecycleGeneration))
+                {
+                    return false;
+                }
+
                 Volatile.Write(ref _savedRevision, targetRevision);
 
                 if (IsOverCharacterLimit)
@@ -654,7 +856,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                     PostToUi(() =>
                     {
                         // Recheck freshness on the UI thread in case a newer edit or limit error arrived while queued.
-                        if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision)
+                        if (_disposed
+                            || IsOverCharacterLimit
+                            || Volatile.Read(ref _deleteInProgress) != 0
+                            || Volatile.Read(ref _editRevision) != targetRevision
+                            || Volatile.Read(ref _savedRevision) < targetRevision
+                            || gen != Volatile.Read(ref _lifecycleGeneration))
                         {
                             return;
                         }
@@ -674,11 +881,23 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            PostToUi(() =>
+            if (gen == Volatile.Read(ref _lifecycleGeneration) && Volatile.Read(ref _deleteInProgress) == 0 && !_disposed)
             {
-                SetError("Could not save notes locally.");
-                SetSaveState(NoteSaveState.Error, "Save failed");
-            });
+                PostToUi(() =>
+                {
+                    if (_disposed
+                        || gen != Volatile.Read(ref _lifecycleGeneration)
+                        || Volatile.Read(ref _deleteInProgress) != 0
+                        || (!IsDirty && !IsStorageBlocked))
+                    {
+                        return;
+                    }
+
+                    SetError("Could not save notes locally.");
+                    SetSaveState(NoteSaveState.Error, "Save failed");
+                });
+            }
+
             return false;
         }
         finally
@@ -751,6 +970,48 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         action();
     }
 
+    private Task PostToUiAsync(Action action)
+    {
+        if (_uiContext is not null)
+        {
+            if (SynchronizationContext.Current == _uiContext)
+            {
+                action();
+                return Task.CompletedTask;
+            }
+
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _uiContext.Post(_ =>
+            {
+                try
+                {
+                    action();
+                    tcs.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }, null);
+            return tcs.Task;
+        }
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+        {
+            if (dispatcher.CheckAccess())
+            {
+                action();
+                return Task.CompletedTask;
+            }
+
+            return dispatcher.InvokeAsync(action).Task;
+        }
+
+        action();
+        return Task.CompletedTask;
+    }
+
     private void OpenNoteInternal(Note note)
     {
         _suppressContentCallback = true;
@@ -780,7 +1041,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        SetSaveState(NoteSaveState.Saving, "Saving…");
+        // Keep NoteSaveState.Saving for callers while avoiding flashing "Saving…" on every keystroke.
+        SetSaveState(NoteSaveState.Saving, "Unsaved changes");
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         _debounceCts = cts;
         var debounceToken = cts.Token;
@@ -850,6 +1112,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
 
         var acquired = false;
+        var deleteSucceeded = false;
         try
         {
             await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -869,7 +1132,6 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 // If the primary store could not be deleted, preserve all in-memory notes and drafts.
                 if (!result.PrimaryDeleted)
                 {
-                    PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
                     return DataManagementResult.Fail(
                         "Could not delete Quick Notes storage. Your notes and drafts were preserved in memory.",
                         partial: false,
@@ -883,11 +1145,13 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
             _collection.LoadFrom([]);
             _lastDeletedNote = null;
+            Interlocked.Increment(ref _lifecycleGeneration);
 
             var rev = Interlocked.Increment(ref _editRevision);
             Volatile.Write(ref _savedRevision, rev);
+            deleteSucceeded = true;
 
-            PostToUi(() =>
+            await PostToUiAsync(() =>
             {
                 if (_disposed)
                 {
@@ -895,17 +1159,23 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 }
 
                 CanUndoDelete = false;
+                IsConfirmingDelete = false;
+                IsEditing = false;
                 ActiveNoteId = null;
+                ActiveNotePinned = false;
+                SelectedIndex = -1;
                 _suppressContentCallback = true;
                 EditorText = string.Empty;
                 _suppressContentCallback = false;
+                UpdateCharacterCount(string.Empty);
                 IsOverCharacterLimit = false;
                 IsStorageBlocked = false;
                 SearchQuery = string.Empty;
                 ClearError();
+                ClearFeedback();
                 SetSaveState(NoteSaveState.Idle, string.Empty);
                 RefreshList();
-            });
+            }).ConfigureAwait(false);
 
             if (!allOk)
             {
@@ -919,12 +1189,10 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Cancelled("Quick Notes deletion was cancelled. Your notes were preserved.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly. Your notes were preserved.");
         }
         finally
@@ -935,7 +1203,33 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             }
 
             Interlocked.Exchange(ref _deleteInProgress, 0);
-            PostToUi(() => IsDeleting = false);
+            await PostToUiAsync(() =>
+            {
+                IsDeleting = false;
+                if (deleteSucceeded || _disposed)
+                {
+                    return;
+                }
+
+                // Restore save state and resume pending autosave only after deletion coordination has completed.
+                if (IsStorageBlocked || IsOverCharacterLimit || previousSaveState == NoteSaveState.Error)
+                {
+                    SetSaveState(previousSaveState, previousSaveStatusText);
+                }
+                else if (IsDirty)
+                {
+                    ScheduleDebouncedSave();
+                }
+                else if (previousSaveState == NoteSaveState.Saving)
+                {
+                    var hasContent = HasNotes || IsEditing;
+                    SetSaveState(hasContent ? NoteSaveState.Saved : NoteSaveState.Idle, hasContent ? "Saved" : string.Empty);
+                }
+                else
+                {
+                    SetSaveState(previousSaveState, previousSaveStatusText);
+                }
+            }).ConfigureAwait(false);
         }
     }
 
