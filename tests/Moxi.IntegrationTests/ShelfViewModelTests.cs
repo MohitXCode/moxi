@@ -314,6 +314,7 @@ public sealed class ShelfViewModelTests : IDisposable
                 Width = 380,
                 Height = 280,
                 ShowInTaskbar = false,
+                ShowActivated = false,
                 WindowStyle = System.Windows.WindowStyle.None,
                 Resources = CreateAppResources(),
                 Content = control,
@@ -323,7 +324,13 @@ public sealed class ShelfViewModelTests : IDisposable
             {
                 host.Show();
                 host.UpdateLayout();
-                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var loadSw = System.Diagnostics.Stopwatch.StartNew();
+                while ((!control.IsLoaded || !control.IsVisible) && loadSw.ElapsedMilliseconds < 2000)
+                {
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                    Thread.Sleep(10);
+                }
+                Assert.True(control.IsLoaded && control.IsVisible);
 
                 for (var cycle = 0; cycle < 2; cycle++)
                 {
@@ -429,6 +436,7 @@ public sealed class ShelfViewModelTests : IDisposable
                 Width = 380,
                 Height = 280,
                 ShowInTaskbar = false,
+                ShowActivated = false,
                 WindowStyle = System.Windows.WindowStyle.None,
                 Resources = CreateAppResources(),
                 Content = control,
@@ -448,7 +456,13 @@ public sealed class ShelfViewModelTests : IDisposable
             {
                 host.Show();
                 host.UpdateLayout();
-                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var loadSw = System.Diagnostics.Stopwatch.StartNew();
+                while ((!control.IsLoaded || !control.IsVisible) && loadSw.ElapsedMilliseconds < 2000)
+                {
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                    Thread.Sleep(10);
+                }
+                Assert.True(control.IsLoaded && control.IsVisible);
 
                 // 1. Successful copy-only outgoing drag (with missing + denied excluded).
                 vm.AddPaths([@"C:\Syn\ok1.pdf", @"C:\Syn\missing.pdf", @"C:\Syn\denied.pdf", @"C:\Syn\ok2.png"]);
