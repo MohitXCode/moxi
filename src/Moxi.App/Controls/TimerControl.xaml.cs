@@ -104,9 +104,54 @@ public partial class TimerControl : UserControl
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(TimerViewModel.ProgressFraction) && _boundVm is not null)
+        if (_boundVm is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(TimerViewModel.ProgressFraction))
         {
             UpdateProgressArc(_boundVm.ProgressFraction);
+        }
+        else if (e.PropertyName == nameof(TimerViewModel.IsSettingsOpen) && IsLoaded)
+        {
+            var wasFocused = IsKeyboardFocusWithin;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!IsLoaded || _boundVm is null)
+                {
+                    return;
+                }
+
+                if (_boundVm.IsSettingsOpen && wasFocused)
+                {
+                    PrefFocusBox.Focus();
+                }
+                else if (!_boundVm.IsSettingsOpen && (wasFocused || Keyboard.FocusedElement is null))
+                {
+                    SettingsButton.Focus();
+                }
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        }
+        else if (e.PropertyName == nameof(TimerViewModel.IsCustomDialogOpen) && IsLoaded)
+        {
+            var wasFocused = IsKeyboardFocusWithin;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!IsLoaded || _boundVm is null)
+                {
+                    return;
+                }
+
+                if (_boundVm.IsCustomDialogOpen && wasFocused)
+                {
+                    CustomMinutesBox.Focus();
+                }
+                else if (!_boundVm.IsCustomDialogOpen && wasFocused)
+                {
+                    CustomPresetButton.Focus();
+                }
+            }, System.Windows.Threading.DispatcherPriority.Input);
         }
     }
 
@@ -116,28 +161,34 @@ public partial class TimerControl : UserControl
             ? 0.0
             : Math.Clamp(fraction, 0.0, 1.0);
 
-        if (Math.Abs(clamped - _lastRenderedFraction) < 0.0005)
+        if (clamped == _lastRenderedFraction)
         {
             return;
         }
 
         _lastRenderedFraction = clamped;
 
-        if (clamped <= 0.0005)
+        if (clamped <= 0.0)
         {
             ProgressArc.Visibility = Visibility.Collapsed;
+            if (!ReferenceEquals(ProgressArc.Data, _arcGeometry))
+            {
+                ProgressArc.Data = _arcGeometry;
+            }
             return;
         }
 
         ProgressArc.Visibility = Visibility.Visible;
 
-        if (clamped >= 0.9995)
+        if (clamped >= 1.0)
         {
             ProgressArc.Data = FullCircleGeometry;
             return;
         }
 
-        var angleRad = (clamped * 2.0 * Math.PI) - (Math.PI / 2.0);
+        // Prevent ArcSegment StartPoint == EndPoint degeneracy when fraction is infinitesimally below 1.0.
+        var angleFraction = Math.Min(clamped, 0.999999);
+        var angleRad = (angleFraction * 2.0 * Math.PI) - (Math.PI / 2.0);
         _arcSegment.Point = new Point(
             RingCenter + (RingRadius * Math.Cos(angleRad)),
             RingCenter + (RingRadius * Math.Sin(angleRad)));
