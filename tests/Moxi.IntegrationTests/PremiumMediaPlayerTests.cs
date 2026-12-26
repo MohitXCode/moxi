@@ -636,6 +636,8 @@ public sealed class PremiumMediaPlayerTests
                 sessionMenu.StaysOpen = true;
                 WaitUntil(() => win.IsLoaded && switcherBtn.IsVisible, timeoutMs: 5000);
                 Assert.True(switcherBtn.IsVisible);
+                switcherBtn.Focus();
+                PumpStaDispatcher();
 
                 // 1. Closing menu while >120ms refresh is still pending cancels that refresh's token.
                 var firstGate = new TaskCompletionSource();
