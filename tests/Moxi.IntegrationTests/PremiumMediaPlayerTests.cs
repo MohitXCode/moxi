@@ -12,6 +12,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class PremiumMediaPlayerTests
 {
     [Fact]

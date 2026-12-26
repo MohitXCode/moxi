@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class ClipboardViewModelTests
 {
     private sealed class FakeClipboardService : IClipboardService
