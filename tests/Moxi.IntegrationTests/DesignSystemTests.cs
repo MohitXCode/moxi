@@ -10,6 +10,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class DesignSystemTests
 {
     private static readonly string[] ThemeFiles =

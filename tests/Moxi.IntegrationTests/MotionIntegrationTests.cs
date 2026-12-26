@@ -19,6 +19,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class MotionIntegrationTests
 {
     [Fact]

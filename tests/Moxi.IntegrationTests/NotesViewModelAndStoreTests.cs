@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class NotesViewModelAndStoreTests : IDisposable
 {
     private readonly string _tempDir;

@@ -16,6 +16,7 @@ public partial class ShelfControl : UserControl
     private CancellationTokenSource? _pendingDragCts;
     private ShelfViewModel? _subscribedVm;
     private Window? _subscribedWindow;
+    private IDisposable? _windowDeactivatedSubscription;
     private ScrollViewer? _cachedScrollViewer;
     private long _dragGestureGeneration;
     private bool _isDraggingOut;
@@ -26,6 +27,9 @@ public partial class ShelfControl : UserControl
 
     internal Func<bool> IsLeftMousePressed { get; set; } =
         static () => Mouse.LeftButton == MouseButtonState.Pressed;
+
+    internal Func<Window, EventHandler, IDisposable> SubscribeWindowDeactivated { get; set; } =
+        static (window, handler) => new WindowDeactivatedSubscription(window, handler);
 
     public ShelfControl()
     {
@@ -89,16 +93,37 @@ public partial class ShelfControl : UserControl
         _subscribedWindow = window;
         if (_subscribedWindow is not null)
         {
-            _subscribedWindow.Deactivated += OnHostWindowDeactivated;
+            _windowDeactivatedSubscription = SubscribeWindowDeactivated(_subscribedWindow, OnHostWindowDeactivated);
         }
     }
 
     private void DetachWindow()
     {
-        if (_subscribedWindow is not null)
+        _windowDeactivatedSubscription?.Dispose();
+        _windowDeactivatedSubscription = null;
+        _subscribedWindow = null;
+    }
+
+    private sealed class WindowDeactivatedSubscription : IDisposable
+    {
+        private Window? _window;
+        private EventHandler? _handler;
+
+        public WindowDeactivatedSubscription(Window window, EventHandler handler)
         {
-            _subscribedWindow.Deactivated -= OnHostWindowDeactivated;
-            _subscribedWindow = null;
+            _window = window;
+            _handler = handler;
+            window.Deactivated += handler;
+        }
+
+        public void Dispose()
+        {
+            if (_window is not null && _handler is not null)
+            {
+                _window.Deactivated -= _handler;
+                _window = null;
+                _handler = null;
+            }
         }
     }
 

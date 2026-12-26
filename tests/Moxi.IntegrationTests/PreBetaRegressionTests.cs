@@ -16,6 +16,7 @@ using Xunit;
 
 namespace Moxi.IntegrationTests;
 
+[Collection(WpfStaTestSuite.Name)]
 public sealed class PreBetaRegressionTests
 {
     [Fact]
