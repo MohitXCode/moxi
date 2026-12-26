@@ -5,33 +5,39 @@
              AllowDrop="True"
              PreviewKeyDown="OnPreviewKeyDown">
   <UserControl.Resources>
-    <Geometry x:Key="IconFolder">M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z</Geometry>
-    <Geometry x:Key="IconFile">M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20Z</Geometry>
+    <!-- Original vector File Shelf tray illustration -->
+    <Geometry x:Key="IconShelfTray">M4,4H13L15,6H20A2,2 0 0,1 22,8V11H20V8H14.17L12.17,6H4V18H20V14H22V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,9L16,13H13V17H11V13H8L12,9Z</Geometry>
     <Geometry x:Key="IconReveal">M14,3V5H17.59L7.76,14.83L9.17,16.24L19,6.41V10H21V3M19,19H5V5H12V3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V12H19V19Z</Geometry>
     <Geometry x:Key="IconClose">M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z</Geometry>
     <Geometry x:Key="IconPlus">M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z</Geometry>
 
     <Style x:Key="MoxiShelfPrimaryBtn" TargetType="Button">
       <Setter Property="Background" Value="{DynamicResource MoxiAccentBrush}" />
-      <Setter Property="Foreground" Value="#050505" />
+      <Setter Property="Foreground" Value="{DynamicResource MoxiBackgroundBrush}" />
       <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
       <Setter Property="FontSize" Value="11.5" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Padding" Value="12,5" />
       <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd"
                     Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="8"
                     Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
+                <Setter TargetName="Bd" Property="Opacity" Value="0.9" />
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiPrimaryTextBrush}" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -47,12 +53,15 @@
       <Setter Property="FontWeight" Value="Medium" />
       <Setter Property="Padding" Value="10,5" />
       <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd"
                     Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="8"
                     Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -62,6 +71,10 @@
                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
               </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MoxiFocusRingBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -69,14 +82,55 @@
     </Style>
 
     <Style x:Key="MoxiShelfRowAction" TargetType="Button" BasedOn="{StaticResource MoxiIconButtonStyle}">
-      <Setter Property="Width" Value="24" />
-      <Setter Property="Height" Value="24" />
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+    </Style>
+
+    <Style x:Key="MoxiShelfListBoxItemStyle" TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0,0,0,4" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="RowBorder"
+                    CornerRadius="9"
+                    Padding="8,6"
+                    Cursor="Hand"
+                    Background="{DynamicResource MoxiElevatedSurfaceBrush}"
+                    BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                    BorderThickness="1">
+              <ContentPresenter />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+              </Trigger>
+              <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
+                <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+              </DataTrigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource MoxiFocusRingBrush}" />
+              </Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource MoxiFocusRingBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
   </UserControl.Resources>
 
   <Border CornerRadius="12"
           BorderThickness="1"
-          Padding="2"
+          Padding="4"
           MouseLeftButtonUp="OnControlMouseLeftButtonUp">
     <Border.Style>
       <Style TargetType="Border">
@@ -85,34 +139,102 @@
         <Style.Triggers>
           <DataTrigger Binding="{Binding IsDropTargetActive}" Value="True">
             <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
-            <Setter Property="Background" Value="#148B9CFF" />
+            <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
           </DataTrigger>
+          <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+              <Condition Binding="{Binding IsDropTargetActive}" Value="True" />
+              <Condition Binding="{Binding IsDropTargetRejected}" Value="True" />
+            </MultiDataTrigger.Conditions>
+            <Setter Property="BorderBrush" Value="{DynamicResource MoxiErrorBrush}" />
+            <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
+          </MultiDataTrigger>
         </Style.Triggers>
       </Style>
     </Border.Style>
 
     <Grid>
       <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
         <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
 
+      <!-- Active incoming drop banner -->
+      <Border Grid.Row="0"
+              CornerRadius="8"
+              Padding="8,5"
+              Margin="0,0,0,6"
+              BorderThickness="1"
+              Visibility="{Binding IsDropTargetActive, Converter={StaticResource BooleanToVisibilityConverter}}">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsDropTargetRejected}" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource MoxiErrorBrush}" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+          <Path Width="13"
+                Height="13"
+                Stretch="Uniform"
+                Data="{StaticResource IconShelfTray}"
+                VerticalAlignment="Center"
+                Margin="0,0,6,0">
+            <Path.Style>
+              <Style TargetType="Path">
+                <Setter Property="Fill" Value="{DynamicResource MoxiAccentBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsDropTargetRejected}" Value="True">
+                    <Setter Property="Fill" Value="{DynamicResource MoxiErrorBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Path.Style>
+          </Path>
+          <TextBlock Text="{Binding DropTargetText}"
+                     FontFamily="{StaticResource MoxiFontFamily}"
+                     FontSize="11.5"
+                     FontWeight="SemiBold"
+                     VerticalAlignment="Center">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsDropTargetRejected}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource MoxiErrorBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </StackPanel>
+      </Border>
+
       <!-- Empty drop zone -->
-      <StackPanel Grid.Row="0"
+      <StackPanel Grid.Row="1"
                   VerticalAlignment="Center"
                   HorizontalAlignment="Center"
+                  Margin="8,4"
                   Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}">
-        <Border Width="42"
-                Height="42"
+        <Border Width="44"
+                Height="44"
                 CornerRadius="12"
                 Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+                BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                BorderThickness="1"
                 HorizontalAlignment="Center"
                 Margin="0,0,0,10">
           <Path Width="20"
                 Height="20"
                 Stretch="Uniform"
                 Fill="{DynamicResource MoxiAccentBrush}"
-                Data="{StaticResource IconFolder}"
+                Data="{StaticResource IconShelfTray}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center" />
         </Border>
@@ -122,137 +244,119 @@
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                    HorizontalAlignment="Center" />
-        <TextBlock Text="Keep files handy while you work.&#x0a;Originals remain untouched."
+        <TextBlock Text="Keep files within reach while you work. Originals stay in place."
                    Style="{StaticResource MoxiCaptionStyle}"
                    TextAlignment="Center"
                    TextWrapping="Wrap"
+                   MaxWidth="260"
                    HorizontalAlignment="Center"
                    Margin="0,4,0,12" />
-        <Button Content="Add files…"
+        <Button x:Name="EmptyAddFilesButton"
+                Content="Add files…"
                 Style="{StaticResource MoxiShelfSecondaryBtn}"
                 HorizontalAlignment="Center"
                 Click="OnAddFilesClick"
                 AutomationProperties.Name="Add files to shelf" />
       </StackPanel>
 
-      <!-- Populated file reference list -->
-      <ScrollViewer Grid.Row="0"
-                    VerticalScrollBarVisibility="Auto"
-                    HorizontalScrollBarVisibility="Disabled"
-                    Margin="0,2,0,0"
-                    Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}">
-        <ScrollViewer.Resources>
+      <!-- Populated virtualized file reference list -->
+      <ListBox x:Name="ShelfList"
+               Grid.Row="1"
+               MaxHeight="152"
+               ItemsSource="{Binding Items}"
+               SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+               SelectionMode="Extended"
+               Background="Transparent"
+               BorderThickness="0"
+               Padding="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ScrollViewer.VerticalScrollBarVisibility="Auto"
+               ScrollViewer.CanContentScroll="True"
+               VirtualizingPanel.IsVirtualizing="True"
+               VirtualizingPanel.VirtualizationMode="Recycling"
+               ItemContainerStyle="{StaticResource MoxiShelfListBoxItemStyle}"
+               Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}">
+        <ListBox.Resources>
           <Style TargetType="ScrollBar" BasedOn="{StaticResource MoxiSlimScrollBarStyle}" />
-        </ScrollViewer.Resources>
-        <ItemsControl ItemsSource="{Binding Items}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <Border CornerRadius="9"
-                      Padding="8,6"
-                      Margin="0,0,0,4"
-                      Cursor="Hand"
-                      PreviewMouseLeftButtonDown="OnItemMouseDown"
-                      PreviewMouseMove="OnItemMouseMove"
-                      MouseLeftButtonUp="OnItemMouseUp">
-                <Border.Style>
-                  <Style TargetType="Border">
-                    <Setter Property="Background" Value="{DynamicResource MoxiElevatedSurfaceBrush}" />
-                    <Setter Property="BorderBrush" Value="Transparent" />
-                    <Setter Property="BorderThickness" Value="1" />
-                    <Style.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
-                      </Trigger>
-                      <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
-                        <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Border.Style>
-                <DockPanel>
-                  <!-- Right side: size/status + Reveal + Remove -->
-                  <StackPanel DockPanel.Dock="Right"
-                              Orientation="Horizontal"
-                              VerticalAlignment="Center"
-                              Margin="8,0,0,0">
-                    <TextBlock Text="{Binding SecondaryText}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,6,0">
-                      <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource MoxiCaptionStyle}">
-                          <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
-                              <Setter Property="Foreground" Value="#E08E8E" />
-                            </DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </TextBlock.Style>
-                    </TextBlock>
-                    <Button Style="{StaticResource MoxiShelfRowAction}"
-                            Command="{Binding DataContext.RevealItemCommand, ElementName=Root}"
-                            CommandParameter="{Binding}"
-                            IsEnabled="{Binding IsAvailable}"
-                            Click="OnActionClick"
-                            ToolTip="Reveal in Explorer"
-                            AutomationProperties.Name="Reveal in Explorer">
-                      <Path Width="11"
-                            Height="11"
-                            Stretch="Uniform"
-                            Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                            Data="{StaticResource IconReveal}" />
-                    </Button>
-                    <Button Style="{StaticResource MoxiShelfRowAction}"
-                            Command="{Binding DataContext.RemoveItemCommand, ElementName=Root}"
-                            CommandParameter="{Binding}"
-                            Click="OnActionClick"
-                            ToolTip="Remove reference"
-                            AutomationProperties.Name="Remove reference from shelf">
-                      <Path Width="10"
-                            Height="10"
-                            Stretch="Uniform"
-                            Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                            Data="{StaticResource IconClose}" />
-                    </Button>
-                  </StackPanel>
+        </ListBox.Resources>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel PreviewMouseLeftButtonDown="OnItemMouseDown"
+                       PreviewMouseMove="OnItemMouseMove"
+                       MouseLeftButtonUp="OnItemMouseUp">
+              <!-- Right side: Reveal + Remove -->
+              <StackPanel DockPanel.Dock="Right"
+                          Orientation="Horizontal"
+                          VerticalAlignment="Center"
+                          Margin="8,0,0,0">
+                <Button Style="{StaticResource MoxiShelfRowAction}"
+                        Command="{Binding DataContext.RevealItemCommand, ElementName=Root}"
+                        CommandParameter="{Binding}"
+                        IsEnabled="{Binding IsAvailable}"
+                        Click="OnActionClick"
+                        ToolTip="Reveal in Explorer"
+                        AutomationProperties.Name="Reveal in Explorer">
+                  <Button.Resources>
+                    <Style TargetType="Path">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                          <Setter Property="Opacity" Value="0.35" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Resources>
+                  <Path Width="11"
+                        Height="11"
+                        Stretch="Uniform"
+                        Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        Data="{StaticResource IconReveal}" />
+                </Button>
+                <Button Style="{StaticResource MoxiShelfRowAction}"
+                        Command="{Binding DataContext.RemoveItemCommand, ElementName=Root}"
+                        CommandParameter="{Binding}"
+                        Click="OnActionClick"
+                        ToolTip="Remove from shelf"
+                        AutomationProperties.Name="Remove from shelf">
+                  <Path Width="10"
+                        Height="10"
+                        Stretch="Uniform"
+                        Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        Data="{StaticResource IconClose}" />
+                </Button>
+              </StackPanel>
 
-                  <!-- File/folder icon -->
-                  <Grid DockPanel.Dock="Left"
-                        Width="18"
-                        Height="18"
-                        Margin="0,0,9,0"
-                        VerticalAlignment="Center">
-                    <Image Source="{Binding Icon}"
-                           Width="16"
-                           Height="16"
-                           Visibility="{Binding HasIcon, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                    <Path Width="14"
-                          Height="14"
-                          Stretch="Uniform"
-                          Fill="{DynamicResource MoxiSecondaryTextBrush}"
-                          HorizontalAlignment="Center"
-                          VerticalAlignment="Center">
-                      <Path.Style>
-                        <Style TargetType="Path">
-                          <Setter Property="Data" Value="{StaticResource IconFile}" />
-                          <Setter Property="Visibility" Value="Collapsed" />
-                          <Style.Triggers>
-                            <DataTrigger Binding="{Binding HasIcon}" Value="False">
-                              <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsDirectory}" Value="True">
-                              <Setter Property="Data" Value="{StaticResource IconFolder}" />
-                            </DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </Path.Style>
-                    </Path>
-                  </Grid>
+              <!-- File-type badge -->
+              <Border DockPanel.Dock="Left"
+                      MinWidth="34"
+                      Height="26"
+                      CornerRadius="7"
+                      Padding="5,0"
+                      Margin="0,0,9,0"
+                      VerticalAlignment="Center"
+                      Background="{DynamicResource MoxiSecondarySurfaceBrush}"
+                      BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                      BorderThickness="1">
+                <TextBlock Text="{Binding BadgeText}"
+                           FontFamily="{StaticResource MoxiFontFamily}"
+                           FontSize="9.5"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource MoxiAccentBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+              </Border>
 
-                  <!-- Truncated filename -->
-                  <TextBlock Text="{Binding FileName}"
+              <!-- Extension-preserving filename + secondary metadata -->
+              <StackPanel VerticalAlignment="Center">
+                <Grid HorizontalAlignment="Left">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding StemText}"
                              FontFamily="{StaticResource MoxiFontFamily}"
                              FontSize="12"
+                             FontWeight="Medium"
                              TextTrimming="CharacterEllipsis"
                              VerticalAlignment="Center">
                     <TextBlock.Style>
@@ -266,16 +370,55 @@
                       </Style>
                     </TextBlock.Style>
                   </TextBlock>
-                </DockPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </ScrollViewer>
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding ExtensionText}"
+                             FontFamily="{StaticResource MoxiFontFamily}"
+                             FontSize="12"
+                             FontWeight="Medium"
+                             VerticalAlignment="Center">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Grid>
+                <TextBlock Text="{Binding SecondaryText}"
+                           TextTrimming="CharacterEllipsis">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource MoxiCaptionStyle}">
+                      <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                          <Setter Property="Foreground" Value="{DynamicResource MoxiErrorBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </StackPanel>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- Subtle drop-more hint -->
+      <TextBlock Grid.Row="2"
+                 Text="Drop files here to add more"
+                 Style="{StaticResource MoxiCaptionStyle}"
+                 Foreground="{DynamicResource MoxiMutedTextBrush}"
+                 HorizontalAlignment="Center"
+                 Margin="0,4,0,0"
+                 Visibility="{Binding ShowDropMoreHint, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
       <!-- Footer -->
-      <Border Grid.Row="1"
-              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+      <Border Grid.Row="3"
+              BorderBrush="{DynamicResource MoxiDividerBrush}"
               BorderThickness="0,1,0,0"
               Padding="0,8,0,0"
               Margin="0,6,0,0">
@@ -294,28 +437,40 @@
             <TextBlock DockPanel.Dock="Left"
                        Text="{Binding FooterCountText}"
                        Style="{StaticResource MoxiCaptionStyle}"
+                       Foreground="{DynamicResource MoxiSecondaryTextBrush}"
                        VerticalAlignment="Center" />
+            <TextBlock DockPanel.Dock="Left"
+                       Text="{Binding CapacityText}"
+                       Style="{StaticResource MoxiCaptionStyle}"
+                       Foreground="{DynamicResource MoxiMutedTextBrush}"
+                       VerticalAlignment="Center"
+                       Margin="6,0,0,0"
+                       Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}" />
             <TextBlock DockPanel.Dock="Left"
                        Text="{Binding FeedbackText}"
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiAccentBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       MaxWidth="150"
                        VerticalAlignment="Center"
-                       Margin="10,0,0,0"
+                       Margin="8,0,0,0"
                        Visibility="{Binding HasFeedback, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <Button DockPanel.Dock="Right"
-                    Content="Clear all"
+            <Button x:Name="ClearShelfButton"
+                    DockPanel.Dock="Right"
+                    Content="Clear shelf"
                     Command="{Binding RequestClearCommand}"
                     Style="{StaticResource MoxiShelfSecondaryBtn}"
                     Click="OnActionClick"
                     Margin="6,0,0,0"
                     Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}"
-                    AutomationProperties.Name="Clear file shelf" />
-            <Button DockPanel.Dock="Right"
+                    AutomationProperties.Name="Clear shelf" />
+            <Button x:Name="AddFilesButton"
+                    DockPanel.Dock="Right"
                     Style="{StaticResource MoxiShelfRowAction}"
                     Click="OnAddFilesClick"
                     ToolTip="Add files…"
                     Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}"
-                    AutomationProperties.Name="Add files">
+                    AutomationProperties.Name="Add files to shelf">
               <Path Width="12"
                     Height="12"
                     Stretch="Uniform"
@@ -331,17 +486,21 @@
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiPrimaryTextBrush}"
                        VerticalAlignment="Center" />
-            <Button DockPanel.Dock="Right"
+            <Button x:Name="CancelClearButton"
+                    DockPanel.Dock="Right"
                     Content="Cancel"
                     Command="{Binding CancelClearCommand}"
                     Style="{StaticResource MoxiShelfSecondaryBtn}"
-                    Click="OnActionClick" />
-            <Button DockPanel.Dock="Right"
+                    Click="OnActionClick"
+                    AutomationProperties.Name="Cancel clear shelf" />
+            <Button x:Name="ConfirmClearButton"
+                    DockPanel.Dock="Right"
                     Content="Confirm"
                     Command="{Binding ConfirmClearCommand}"
                     Style="{StaticResource MoxiShelfPrimaryBtn}"
                     Margin="0,0,6,0"
-                    Click="OnActionClick" />
+                    Click="OnActionClick"
+                    AutomationProperties.Name="Confirm clear shelf" />
           </DockPanel>
         </Grid>
       </Border>

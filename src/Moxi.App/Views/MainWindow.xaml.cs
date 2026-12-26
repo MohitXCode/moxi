@@ -474,17 +474,33 @@ public partial class MainWindow : Window
         _mouseLeaveTimer.Stop();
         _hoverIntentTimer.Stop();
 
+        var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+        var existing = _viewModel.Shelf.GetNormalizedPathSet();
+        var (canAccept, message) = FileDragPolicy.ClassifyDropPreview(
+            paths,
+            _viewModel.Shelf.Count,
+            _viewModel.Shelf.MaxItems,
+            existing);
+
         if (_dragSession.Begin(_viewModel.ActiveTab, _viewModel.StateMachine.IsExpandedOrExpanding))
         {
             _viewModel.ActiveTab = NotchTab.Shelf;
+            _viewModel.Shelf.DropTargetText = message;
+            _viewModel.Shelf.IsDropTargetRejected = !canAccept;
             _viewModel.Shelf.IsDropTargetActive = true;
             if (_dragSession.ExpandedByDrag)
             {
                 _viewModel.StateMachine.RequestExpand();
             }
         }
+        else
+        {
+            _viewModel.Shelf.DropTargetText = message;
+            _viewModel.Shelf.IsDropTargetRejected = !canAccept;
+            _viewModel.Shelf.IsDropTargetActive = true;
+        }
 
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = canAccept ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
@@ -498,7 +514,7 @@ public partial class MainWindow : Window
         }
 
         _dragLeaveTimer.Stop();
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = _viewModel.Shelf.IsDropTargetRejected ? DragDropEffects.None : DragDropEffects.Copy;
         e.Handled = true;
     }
 
@@ -562,6 +578,7 @@ public partial class MainWindow : Window
 
         _dragSession.CompleteDrop();
         _viewModel.Shelf.IsDropTargetActive = false;
+        _viewModel.Shelf.IsDropTargetRejected = false;
         _viewModel.ActiveTab = NotchTab.Shelf;
 
         await _viewModel.Shelf.AddPathsAsync(paths);
@@ -578,6 +595,7 @@ public partial class MainWindow : Window
     {
         _dragLeaveTimer.Stop();
         _viewModel.Shelf.IsDropTargetActive = false;
+        _viewModel.Shelf.IsDropTargetRejected = false;
 
         if (!restoreTab)
         {

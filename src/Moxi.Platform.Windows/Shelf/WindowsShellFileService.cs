@@ -48,7 +48,10 @@ public sealed class WindowsShellFileService : IShellFileService
                 SizeBytes: null,
                 Status: driveStatus == DriveClassification.Network
                     ? ShelfItemStatus.UnsupportedLocation
-                    : ShelfItemStatus.Unavailable);
+                    : ShelfItemStatus.Unavailable,
+                UnavailableReason: driveStatus == DriveClassification.Network
+                    ? ShelfUnavailableReason.UnsupportedLocation
+                    : ShelfUnavailableReason.Missing);
         }
 
         try
@@ -61,7 +64,8 @@ public sealed class WindowsShellFileService : IShellFileService
                     Path.GetExtension(normalized),
                     IsDirectory: false,
                     SizeBytes: null,
-                    Status: ShelfItemStatus.Unavailable);
+                    Status: ShelfItemStatus.Unavailable,
+                    UnavailableReason: ShelfUnavailableReason.Missing);
             }
 
             var attrs = File.GetAttributes(normalized);
@@ -84,7 +88,7 @@ public sealed class WindowsShellFileService : IShellFileService
                 sizeBytes,
                 ShelfItemStatus.Available);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (UnauthorizedAccessException)
         {
             return new ShellPathMetadata(
                 normalized,
@@ -92,7 +96,19 @@ public sealed class WindowsShellFileService : IShellFileService
                 Path.GetExtension(normalized),
                 IsDirectory: false,
                 SizeBytes: null,
-                Status: ShelfItemStatus.Unavailable);
+                Status: ShelfItemStatus.Unavailable,
+                UnavailableReason: ShelfUnavailableReason.AccessDenied);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException)
+        {
+            return new ShellPathMetadata(
+                normalized,
+                GetDisplayName(normalized),
+                Path.GetExtension(normalized),
+                IsDirectory: false,
+                SizeBytes: null,
+                Status: ShelfItemStatus.Unavailable,
+                UnavailableReason: ShelfUnavailableReason.Missing);
         }
     }
 
