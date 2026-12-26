@@ -173,6 +173,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     private int _deleteInProgress;
     private long _lifecycleGeneration;
+    private long _saveOperationId;
+    private long _activeSaveOperationId;
     private const int SavingPresentationDelayMs = 120;
 
     public NotesViewModel(
@@ -782,19 +784,38 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                     return !IsOverCharacterLimit;
                 }
 
+                var saveOpId = Interlocked.Increment(ref _saveOperationId);
+                Volatile.Write(ref _activeSaveOperationId, saveOpId);
+
                 using var savingIndicatorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
                 var indicatorToken = savingIndicatorCts.Token;
                 _ = Task.Delay(SavingPresentationDelayMs, indicatorToken).ContinueWith(
                     t =>
                     {
-                        if (t.IsCanceled || _disposed || IsOverCharacterLimit || Volatile.Read(ref _deleteInProgress) != 0 || gen != Volatile.Read(ref _lifecycleGeneration))
+                        if (t.IsCanceled
+                            || indicatorToken.IsCancellationRequested
+                            || Volatile.Read(ref _activeSaveOperationId) != saveOpId
+                            || _disposed
+                            || IsStorageBlocked
+                            || IsOverCharacterLimit
+                            || Volatile.Read(ref _deleteInProgress) != 0
+                            || gen != Volatile.Read(ref _lifecycleGeneration))
                         {
                             return;
                         }
 
                         PostToUi(() =>
                         {
-                            if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision || SaveState == NoteSaveState.Error || gen != Volatile.Read(ref _lifecycleGeneration))
+                            if (indicatorToken.IsCancellationRequested
+                                || Volatile.Read(ref _activeSaveOperationId) != saveOpId
+                                || _disposed
+                                || IsStorageBlocked
+                                || IsOverCharacterLimit
+                                || Volatile.Read(ref _deleteInProgress) != 0
+                                || gen != Volatile.Read(ref _lifecycleGeneration)
+                                || Volatile.Read(ref _editRevision) != targetRevision
+                                || Volatile.Read(ref _savedRevision) >= targetRevision
+                                || SaveState == NoteSaveState.Error)
                             {
                                 return;
                             }
@@ -813,6 +834,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 }
                 finally
                 {
+                    Interlocked.CompareExchange(ref _activeSaveOperationId, 0, saveOpId);
                     savingIndicatorCts.Cancel();
                 }
 
@@ -834,7 +856,12 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                     PostToUi(() =>
                     {
                         // Recheck freshness on the UI thread in case a newer edit or limit error arrived while queued.
-                        if (_disposed || IsOverCharacterLimit || Volatile.Read(ref _editRevision) != targetRevision || gen != Volatile.Read(ref _lifecycleGeneration))
+                        if (_disposed
+                            || IsOverCharacterLimit
+                            || Volatile.Read(ref _deleteInProgress) != 0
+                            || Volatile.Read(ref _editRevision) != targetRevision
+                            || Volatile.Read(ref _savedRevision) < targetRevision
+                            || gen != Volatile.Read(ref _lifecycleGeneration))
                         {
                             return;
                         }
@@ -858,7 +885,10 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             {
                 PostToUi(() =>
                 {
-                    if (_disposed || gen != Volatile.Read(ref _lifecycleGeneration) || Volatile.Read(ref _deleteInProgress) != 0)
+                    if (_disposed
+                        || gen != Volatile.Read(ref _lifecycleGeneration)
+                        || Volatile.Read(ref _deleteInProgress) != 0
+                        || (!IsDirty && !IsStorageBlocked))
                     {
                         return;
                     }
@@ -1082,6 +1112,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         CancelDebounce();
 
         var acquired = false;
+        var deleteSucceeded = false;
         try
         {
             await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1101,7 +1132,6 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
                 // If the primary store could not be deleted, preserve all in-memory notes and drafts.
                 if (!result.PrimaryDeleted)
                 {
-                    PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
                     return DataManagementResult.Fail(
                         "Could not delete Quick Notes storage. Your notes and drafts were preserved in memory.",
                         partial: false,
@@ -1119,6 +1149,7 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
             var rev = Interlocked.Increment(ref _editRevision);
             Volatile.Write(ref _savedRevision, rev);
+            deleteSucceeded = true;
 
             await PostToUiAsync(() =>
             {
@@ -1158,12 +1189,10 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Cancelled("Quick Notes deletion was cancelled. Your notes were preserved.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            PostToUi(() => SetSaveState(previousSaveState, previousSaveStatusText));
             return DataManagementResult.Fail("Could not delete Quick Notes storage cleanly. Your notes were preserved.");
         }
         finally
@@ -1174,7 +1203,33 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
             }
 
             Interlocked.Exchange(ref _deleteInProgress, 0);
-            await PostToUiAsync(() => IsDeleting = false).ConfigureAwait(false);
+            await PostToUiAsync(() =>
+            {
+                IsDeleting = false;
+                if (deleteSucceeded || _disposed)
+                {
+                    return;
+                }
+
+                // Restore save state and resume pending autosave only after deletion coordination has completed.
+                if (IsStorageBlocked || IsOverCharacterLimit || previousSaveState == NoteSaveState.Error)
+                {
+                    SetSaveState(previousSaveState, previousSaveStatusText);
+                }
+                else if (IsDirty)
+                {
+                    ScheduleDebouncedSave();
+                }
+                else if (previousSaveState == NoteSaveState.Saving)
+                {
+                    var hasContent = HasNotes || IsEditing;
+                    SetSaveState(hasContent ? NoteSaveState.Saved : NoteSaveState.Idle, hasContent ? "Saved" : string.Empty);
+                }
+                else
+                {
+                    SetSaveState(previousSaveState, previousSaveStatusText);
+                }
+            }).ConfigureAwait(false);
         }
     }
 
