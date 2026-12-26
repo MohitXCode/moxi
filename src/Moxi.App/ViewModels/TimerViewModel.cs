@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.IO;
+using System.Windows;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -33,6 +35,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly Action<FocusCompletionEvent, FocusTimerOptions>? _onPhaseCompleted;
     private readonly SynchronizationContext? _uiContext;
+    private readonly System.Windows.Threading.Dispatcher? _uiDispatcher;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
 
     private ITimer? _completionTimer;
@@ -128,9 +131,29 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isResetting;
 
+    private string _validationErrorMessage = string.Empty;
+    private string _storageWarningMessage = string.Empty;
+    private string _persistenceErrorMessage = string.Empty;
+    private long _persistenceErrorRevision;
+    private bool _hasPendingFocusDurationFeedback;
+    private long _lastRemainingTotalSeconds = -1;
+    private int _lastProgressPercent = -1;
+    private int _lastStatsTodaySessions = -1;
+
     private int _resetInProgress;
     private int _resetGeneration;
     private bool _isLoaded;
+    private int _lastCycleTotal = -1;
+    private int _lastCycleCompleted = -1;
+
+    [ObservableProperty]
+    private int _activePresetMinutes = FocusTimerOptions.DefaultFocusMinutes;
+
+    [ObservableProperty]
+    private bool _isCustomPreset;
+
+    [ObservableProperty]
+    private string _progressPercentText = "0%";
 
     [ObservableProperty]
     private bool _hasError;
@@ -150,6 +173,9 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private Brush _accentBrush = FocusBrush;
 
+    [ObservableProperty]
+    private Brush _accentTextBrush = FocusBrush;
+
     public TimerViewModel(
         FocusTimerEngine engine,
         IFocusTimerStore store,
@@ -161,6 +187,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _onPhaseCompleted = onPhaseCompleted;
         _uiContext = SynchronizationContext.Current;
+        var appDispatcher = Application.Current?.Dispatcher;
+        if (appDispatcher is not null && appDispatcher.CheckAccess())
+        {
+            _uiDispatcher = appDispatcher;
+        }
 
         RebuildCycleDots();
         SyncFromEngine();
@@ -169,6 +200,14 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     public System.Collections.ObjectModel.ObservableCollection<CycleDotViewModel> CycleDots { get; } = [];
 
     public int FocusMinutes => _engine.Options.FocusMinutes;
+
+    public bool IsStorageBlocked => _isStorageBlocked;
+
+    public IAsyncRelayCommand PrimaryActionCommand => StartOrPauseCommand;
+
+    public Brush EffectiveAccentBrush => AccentBrush;
+
+    partial void OnAccentBrushChanged(Brush value) => OnPropertyChanged(nameof(EffectiveAccentBrush));
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -185,7 +224,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             if (loaded.WasCorrupted)
             {
                 _isStorageBlocked = true;
-                SetError(loaded.ErrorMessage ?? "Timer storage corrupted. Backup preserved.");
+                var baseMsg = string.IsNullOrWhiteSpace(loaded.ErrorMessage)
+                    ? "Timer storage is corrupted. Backup kept."
+                    : loaded.ErrorMessage;
+                _storageWarningMessage = $"{baseMsg} Reset in Settings → Data to recover.";
+                RefreshErrorState();
                 SyncFromEngine();
                 return;
             }
@@ -196,6 +239,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
                 SyncFromEngine();
                 if (recoveredCompletion is not null)
                 {
+                    Interlocked.Increment(ref _stateRevision);
                     HandleCompletion(recoveredCompletion);
                     await PersistStateAsync(cancellationToken).ConfigureAwait(true);
                 }
@@ -226,6 +270,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         SyncFromEngine();
         if (completed is not null)
         {
+            Interlocked.Increment(ref _stateRevision);
             HandleCompletion(completed);
             _ = PersistStateAsync();
         }
@@ -273,6 +318,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             ScheduleCompletionCallback();
         }
 
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
@@ -288,6 +334,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         HasCompletionBanner = false;
         CancelCompletionCallback();
         _engine.Reset();
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
@@ -303,6 +350,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         HasCompletionBanner = false;
         CancelCompletionCallback();
         _engine.SkipPhase();
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
@@ -310,20 +358,42 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task SelectPresetAsync(object? parameter)
     {
-        if (parameter is not null && int.TryParse(parameter.ToString(), out var minutes))
+        if (Volatile.Read(ref _resetInProgress) != 0)
         {
-            var appliedNow = _engine.SelectPresetMinutes(minutes);
-            CustomMinutesInput = _engine.Options.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return;
+        }
+
+        if (parameter is not null && int.TryParse(parameter.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes))
+        {
+            var clamped = Math.Clamp(minutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes);
+            if (clamped == _engine.Options.FocusMinutes &&
+                _engine.Phase == FocusPhase.Focus &&
+                _engine.State == FocusTimerState.Idle &&
+                _engine.Duration == TimeSpan.FromMinutes(clamped))
+            {
+                IsCustomDialogOpen = false;
+                ClearError();
+                return;
+            }
+
+            var appliedNow = _engine.SelectPresetMinutes(clamped);
+            var focusStr = _engine.Options.FocusMinutes.ToString(CultureInfo.InvariantCulture);
+            if (!string.Equals(CustomMinutesInput, focusStr, StringComparison.Ordinal))
+            {
+                CustomMinutesInput = focusStr;
+            }
+
             IsCustomDialogOpen = false;
+            ClearError();
             if (appliedNow)
             {
                 HasCompletionBanner = false;
                 CancelCompletionCallback();
-                ClearFeedback();
+                _hasPendingFocusDurationFeedback = false;
             }
             else
             {
-                ShowFeedback($"Next focus: {_engine.Options.FocusMinutes}m");
+                _hasPendingFocusDurationFeedback = true;
             }
 
             Interlocked.Increment(ref _stateRevision);
@@ -335,14 +405,21 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleCustomDialog()
     {
-        CustomMinutesInput = _engine.Options.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        CustomMinutesInput = _engine.Options.FocusMinutes.ToString(CultureInfo.InvariantCulture);
+        ClearError();
         IsCustomDialogOpen = !IsCustomDialogOpen;
     }
 
     [RelayCommand]
     public async Task ApplyCustomDurationAsync()
     {
-        if (!int.TryParse(CustomMinutesInput.Trim(), out var minutes) ||
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
+        var raw = CustomMinutesInput?.Trim() ?? string.Empty;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) ||
             minutes < FocusTimerOptions.MinDurationMinutes ||
             minutes > FocusTimerOptions.MaxDurationMinutes)
         {
@@ -357,11 +434,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         {
             HasCompletionBanner = false;
             CancelCompletionCallback();
-            ClearFeedback();
+            _hasPendingFocusDurationFeedback = false;
         }
         else
         {
-            ShowFeedback($"Next focus: {_engine.Options.FocusMinutes}m");
+            _hasPendingFocusDurationFeedback = true;
         }
 
         Interlocked.Increment(ref _stateRevision);
@@ -372,8 +449,14 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ToggleSoundAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         var opts = _engine.Options;
         _engine.UpdateOptions(opts with { SoundEnabled = !opts.SoundEnabled });
+        Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
     }
@@ -387,6 +470,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmResetStatsAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         _engine.ResetStats();
         IsConfirmingResetStats = false;
         Interlocked.Increment(ref _stateRevision);
@@ -400,16 +488,21 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         if (!IsSettingsOpen)
         {
             var opts = _engine.Options;
-            PrefFocusMinutes = opts.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            PrefShortBreakMinutes = opts.ShortBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            PrefLongBreakMinutes = opts.LongBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            PrefSessionsBeforeLongBreak = opts.SessionsBeforeLongBreak.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            PrefFocusMinutes = opts.FocusMinutes.ToString(CultureInfo.InvariantCulture);
+            PrefShortBreakMinutes = opts.ShortBreakMinutes.ToString(CultureInfo.InvariantCulture);
+            PrefLongBreakMinutes = opts.LongBreakMinutes.ToString(CultureInfo.InvariantCulture);
+            PrefSessionsBeforeLongBreak = opts.SessionsBeforeLongBreak.ToString(CultureInfo.InvariantCulture);
             PrefAutoStartBreaks = opts.AutoStartBreaks;
             PrefAutoStartFocus = opts.AutoStartFocus;
             PrefNotificationsEnabled = opts.NotificationsEnabled;
             PrefSoundEnabled = opts.SoundEnabled;
             IsConfirmingRestoreDefaults = false;
             IsCustomDialogOpen = false;
+            ClearError();
+        }
+        else
+        {
+            IsConfirmingRestoreDefaults = false;
             ClearError();
         }
 
@@ -419,6 +512,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task ApplyPreferencesAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
         if (!TryParseRange(PrefFocusMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var focus) ||
             !TryParseRange(PrefShortBreakMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var shortBreak) ||
             !TryParseRange(PrefLongBreakMinutes, FocusTimerOptions.MinDurationMinutes, FocusTimerOptions.MaxDurationMinutes, out var longBreak) ||
@@ -441,9 +539,17 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             SoundEnabled = PrefSoundEnabled,
         };
 
+        var prevFocusMinutes = _engine.Options.FocusMinutes;
         // Engine updates options without interrupting an active running session.
         _engine.UpdateOptions(updated);
+        if (_engine.Options.FocusMinutes != prevFocusMinutes &&
+            (_engine.State is FocusTimerState.Running or FocusTimerState.Paused || _engine.Phase != FocusPhase.Focus))
+        {
+            _hasPendingFocusDurationFeedback = true;
+        }
+
         IsSettingsOpen = false;
+        IsConfirmingRestoreDefaults = false;
         Interlocked.Increment(ref _stateRevision);
         SyncFromEngine();
         await PersistStateAsync();
@@ -458,8 +564,20 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfirmRestoreDefaultsAsync()
     {
+        if (Volatile.Read(ref _resetInProgress) != 0)
+        {
+            return;
+        }
+
+        var prevFocusMinutes = _engine.Options.FocusMinutes;
         var defaults = new FocusTimerOptions();
         _engine.UpdateOptions(defaults);
+        if (_engine.Options.FocusMinutes != prevFocusMinutes &&
+            (_engine.State is FocusTimerState.Running or FocusTimerState.Paused || _engine.Phase != FocusPhase.Focus))
+        {
+            _hasPendingFocusDurationFeedback = true;
+        }
+
         PrefFocusMinutes = defaults.FocusMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         PrefShortBreakMinutes = defaults.ShortBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         PrefLongBreakMinutes = defaults.LongBreakMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -476,30 +594,89 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     }
 
     private static bool TryParseRange(string raw, int min, int max, out int value) =>
-        int.TryParse(raw?.Trim(), out value) && value >= min && value <= max;
+        int.TryParse(raw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
 
     public void SyncFromEngine()
     {
         var remaining = _engine.GetRemaining();
-        var formatted = FocusTimerEngine.FormatTime(remaining);
         var stats = _engine.Stats;
+        var focusMins = _engine.Options.FocusMinutes;
 
         Phase = _engine.Phase;
         State = _engine.State;
-        TimeRemainingText = formatted;
-        CollapsedTimeText = formatted;
+
+        var totalSeconds = remaining <= TimeSpan.Zero ? 0L : (long)Math.Ceiling(remaining.TotalSeconds);
+        if (totalSeconds != _lastRemainingTotalSeconds)
+        {
+            _lastRemainingTotalSeconds = totalSeconds;
+            var formatted = FocusTimerEngine.FormatTime(remaining);
+            TimeRemainingText = formatted;
+            CollapsedTimeText = formatted;
+        }
+
         ProgressFraction = _engine.GetProgress();
+        var percentInt = State == FocusTimerState.Completed
+            ? 100
+            : (int)Math.Floor(Math.Clamp(ProgressFraction, 0.0, 1.0) * 100);
+        if (percentInt != _lastProgressPercent)
+        {
+            _lastProgressPercent = percentInt;
+            ProgressPercentText = $"{percentInt}%";
+        }
+
         IsRunning = State == FocusTimerState.Running;
         IsPaused = State == FocusTimerState.Paused;
         IsActiveForCollapsed = State is FocusTimerState.Running or FocusTimerState.Paused;
         SoundEnabled = _engine.Options.SoundEnabled;
         NotificationsEnabled = _engine.Options.NotificationsEnabled;
 
-        PhaseLabel = Phase switch
+        var isPreset = focusMins is 15 or 25 or 45 or 60;
+        ActivePresetMinutes = isPreset ? focusMins : 0;
+        IsCustomPreset = !isPreset;
+
+        // Derive deferred preset feedback from authoritative engine state.
+        if (Phase == FocusPhase.Focus && State is FocusTimerState.Running or FocusTimerState.Paused)
         {
-            FocusPhase.ShortBreak => "Short break",
-            FocusPhase.LongBreak => "Long break",
-            _ => State == FocusTimerState.Paused ? "Focus paused" : "Focus session",
+            if (_engine.Duration != _engine.Options.GetDuration(FocusPhase.Focus))
+            {
+                _hasPendingFocusDurationFeedback = true;
+                SetFeedbackText($"Next focus · {focusMins} min");
+            }
+            else
+            {
+                _hasPendingFocusDurationFeedback = false;
+                SetFeedbackText(string.Empty);
+            }
+        }
+        else if (Phase == FocusPhase.Focus && State == FocusTimerState.Idle)
+        {
+            _hasPendingFocusDurationFeedback = false;
+            SetFeedbackText(string.Empty);
+        }
+        else if (_hasPendingFocusDurationFeedback)
+        {
+            SetFeedbackText($"Next focus · {focusMins} min");
+        }
+        else
+        {
+            SetFeedbackText(string.Empty);
+        }
+
+        PhaseLabel = State switch
+        {
+            FocusTimerState.Paused => Phase switch
+            {
+                FocusPhase.ShortBreak => "Short break · Paused",
+                FocusPhase.LongBreak => "Long break · Paused",
+                _ => "Paused",
+            },
+            FocusTimerState.Completed => "Complete",
+            _ => Phase switch
+            {
+                FocusPhase.ShortBreak => "Short break",
+                FocusPhase.LongBreak => "Long break",
+                _ => "Focus",
+            },
         };
 
         PrimaryActionLabel = State switch
@@ -510,24 +687,83 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             _ => "Start",
         };
 
-        AccentBrush = State switch
+        AccentBrush = ResolveAccentBrush(Phase, State);
+        AccentTextBrush = ResolveAccentTextBrush(Phase, State);
+
+        if (stats.TodaySessions != _lastStatsTodaySessions)
+        {
+            _lastStatsTodaySessions = stats.TodaySessions;
+            var sessionWord = stats.TodaySessions == 1 ? "session" : "sessions";
+            StatsSummaryText = $"{stats.TodaySessions} focus {sessionWord} today";
+        }
+
+        RebuildCycleDots();
+    }
+
+    public void RefreshThemeBrushes()
+    {
+        AccentBrush = ResolveAccentBrush(Phase, State);
+        AccentTextBrush = ResolveAccentTextBrush(Phase, State);
+    }
+
+    private static Brush ResolveAccentTextBrush(FocusPhase phase, FocusTimerState state)
+    {
+        if (Application.Current is { } app)
+        {
+            var key = state switch
+            {
+                FocusTimerState.Paused => "MoxiMutedTextBrush",
+                FocusTimerState.Completed => "MoxiSuccessBrush",
+                _ => phase switch
+                {
+                    FocusPhase.ShortBreak => "MoxiSuccessBrush",
+                    FocusPhase.LongBreak => "MoxiAccentTextBrush",
+                    _ => "MoxiAccentTextBrush",
+                },
+            };
+
+            if (app.TryFindResource(key) is Brush resourceBrush)
+            {
+                return resourceBrush;
+            }
+        }
+
+        return ResolveAccentBrush(phase, state);
+    }
+
+    private static Brush ResolveAccentBrush(FocusPhase phase, FocusTimerState state)
+    {
+        if (Application.Current is { } app)
+        {
+            var key = state switch
+            {
+                FocusTimerState.Paused => "MoxiMutedTextBrush",
+                FocusTimerState.Completed => "MoxiSuccessBrush",
+                _ => phase switch
+                {
+                    FocusPhase.ShortBreak => "MoxiSuccessBrush",
+                    FocusPhase.LongBreak => "MoxiInfoBrush",
+                    _ => "MoxiAccentBrush",
+                },
+            };
+
+            if (app.TryFindResource(key) is Brush resourceBrush)
+            {
+                return resourceBrush;
+            }
+        }
+
+        return state switch
         {
             FocusTimerState.Paused => PausedBrush,
             FocusTimerState.Completed => CompletedBrush,
-            _ => Phase switch
+            _ => phase switch
             {
                 FocusPhase.ShortBreak => ShortBreakBrush,
                 FocusPhase.LongBreak => LongBreakBrush,
                 _ => FocusBrush,
             },
         };
-
-        var sessionWord = stats.TodaySessions == 1 ? "session" : "sessions";
-        StatsSummaryText = HasFeedback
-            ? $"Today: {stats.TodaySessions} · {stats.TodayMinutes}m"
-            : $"Today: {stats.TodaySessions} {sessionWord} · {stats.TodayMinutes} min";
-
-        RebuildCycleDots();
     }
 
     public async Task PersistStateAsync(CancellationToken cancellationToken = default)
@@ -559,7 +795,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
         _isShuttingDown = true;
         CancelCompletionCallback();
-        return await PersistCoreAsync(cancellationToken).ConfigureAwait(false);
+        return await PersistCoreAsync(cancellationToken, force: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -579,19 +815,30 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task<bool> PersistCoreAsync(CancellationToken cancellationToken)
+    private async Task<bool> PersistCoreAsync(CancellationToken cancellationToken, bool force = false)
     {
         var acquired = false;
+        long targetRevision = 0;
         try
         {
             await _saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
 
-            var targetRevision = Volatile.Read(ref _stateRevision);
+            if (_disposed || _isStorageBlocked || Volatile.Read(ref _resetInProgress) != 0)
+            {
+                return false;
+            }
+
+            targetRevision = Volatile.Read(ref _stateRevision);
+            if (!force && targetRevision > 0 && targetRevision == Volatile.Read(ref _savedRevision))
+            {
+                return true;
+            }
+
             var snapshot = _engine.CreateSnapshot();
             await _store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _savedRevision, targetRevision);
-            PostToUi(ClearError);
+            PostToUi(() => ClearPersistenceErrorIfCurrent(targetRevision));
             return true;
         }
         catch (OperationCanceledException)
@@ -600,7 +847,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            PostToUi(() => SetError("Could not save timer state locally."));
+            PostToUi(() => SetPersistenceError("Could not save timer state locally.", targetRevision));
             return false;
         }
         finally
@@ -616,6 +863,14 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     {
         var total = Math.Clamp(_engine.Options.SessionsBeforeLongBreak, 1, 12);
         var completed = _engine.Stats.CompletedInCycle;
+        if (_lastCycleTotal == total && _lastCycleCompleted == completed)
+        {
+            return;
+        }
+
+        _lastCycleTotal = total;
+        _lastCycleCompleted = completed;
+
         if (CycleDots.Count != total)
         {
             CycleDots.Clear();
@@ -667,6 +922,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             SyncFromEngine();
             if (completed is not null)
             {
+                Interlocked.Increment(ref _stateRevision);
                 HandleCompletion(completed);
                 _ = PersistStateAsync();
             }
@@ -789,6 +1045,11 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
             _lastNotifiedSessionId = null;
             _isStorageBlocked = false;
+            _storageWarningMessage = string.Empty;
+            _persistenceErrorMessage = string.Empty;
+            _persistenceErrorRevision = 0;
+            _validationErrorMessage = string.Empty;
+            _hasPendingFocusDurationFeedback = false;
             _engine.Reset();
             _engine.ResetStats();
 
@@ -804,7 +1065,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
                 HasCompletionBanner = false;
                 CompletionBannerText = string.Empty;
-                ClearError();
+                RefreshErrorState();
                 ClearFeedback();
                 SyncFromEngine();
             });
@@ -869,32 +1130,94 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
 
     public void SetError(string message)
     {
-        ErrorMessage = message;
-        HasError = !string.IsNullOrEmpty(message);
+        _validationErrorMessage = message ?? string.Empty;
+        RefreshErrorState();
     }
 
     public void ClearError()
     {
-        ErrorMessage = string.Empty;
-        HasError = false;
+        _validationErrorMessage = string.Empty;
+        RefreshErrorState();
+    }
+
+    private void SetPersistenceError(string message, long revision)
+    {
+        if (Volatile.Read(ref _savedRevision) > revision)
+        {
+            return;
+        }
+
+        _persistenceErrorMessage = message;
+        _persistenceErrorRevision = revision;
+        RefreshErrorState();
+    }
+
+    private void ClearPersistenceErrorIfCurrent(long savedRevision)
+    {
+        if (savedRevision >= _persistenceErrorRevision)
+        {
+            _persistenceErrorMessage = string.Empty;
+            _persistenceErrorRevision = 0;
+            RefreshErrorState();
+        }
+    }
+
+    private void RefreshErrorState()
+    {
+        var effective = !string.IsNullOrEmpty(_validationErrorMessage)
+            ? _validationErrorMessage
+            : _isStorageBlocked && !string.IsNullOrEmpty(_storageWarningMessage)
+                ? _storageWarningMessage
+                : _persistenceErrorMessage;
+
+        ErrorMessage = effective;
+        HasError = !string.IsNullOrEmpty(effective);
     }
 
     public void ShowFeedback(string message)
     {
-        FeedbackText = message;
-        HasFeedback = !string.IsNullOrEmpty(message);
+        _hasPendingFocusDurationFeedback = !string.IsNullOrEmpty(message);
+        SetFeedbackText(message);
         SyncFromEngine();
     }
 
     public void ClearFeedback()
     {
-        FeedbackText = string.Empty;
-        HasFeedback = false;
+        _hasPendingFocusDurationFeedback = false;
+        SetFeedbackText(string.Empty);
         SyncFromEngine();
+    }
+
+    private void SetFeedbackText(string message)
+    {
+        if (!string.Equals(FeedbackText, message, StringComparison.Ordinal))
+        {
+            FeedbackText = message;
+        }
+
+        var has = !string.IsNullOrEmpty(message);
+        if (HasFeedback != has)
+        {
+            HasFeedback = has;
+        }
     }
 
     private void PostToUi(Action action)
     {
+        if (_uiDispatcher is not null && !_uiDispatcher.HasShutdownStarted && !_uiDispatcher.HasShutdownFinished)
+        {
+            if (_uiDispatcher.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                _uiDispatcher.BeginInvoke(action);
+            }
+
+            return;
+        }
+
         if (_uiContext is not null)
         {
             if (SynchronizationContext.Current == _uiContext)
@@ -904,21 +1227,6 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
             else
             {
                 _uiContext.Post(_ => action(), null);
-            }
-
-            return;
-        }
-
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
-        {
-            if (dispatcher.CheckAccess())
-            {
-                action();
-            }
-            else
-            {
-                dispatcher.BeginInvoke(action);
             }
 
             return;
