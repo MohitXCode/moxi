@@ -652,6 +652,46 @@ public sealed class TimerViewModelAndStoreTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData("#F2F4F8", "#E11D48")]
+    [InlineData("#F2F4F8", "#FAFAFA")]
+    [InlineData("#F2F4F8", "#0A0A0A")]
+    [InlineData("#F2F4F8", "#FACC15")]
+    [InlineData("#F2F4F8", "#2563EB")]
+    [InlineData("#F2F4F8", "#EC4899")]
+    [InlineData("#F2F4F8", "#22C55E")]
+    [InlineData("#07080A", "#FAFAFA")]
+    [InlineData("#07080A", "#0A0A0A")]
+    [InlineData("#07080A", "#FACC15")]
+    [InlineData("#07080A", "#2563EB")]
+    [InlineData("#07080A", "#E11D48")]
+    [InlineData("#07080A", "#EC4899")]
+    [InlineData("#07080A", "#22C55E")]
+    public void ThemeService_ApplyNotchBrushes_EnsuresNormalTextAccentContrastAcrossCustomAccents(string bgHex, string accentHex)
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var res = new System.Windows.ResourceDictionary();
+            var appearance = new Moxi.Core.Configuration.AppearanceSettings
+            {
+                NotchBackgroundHex = bgHex,
+                AccentColorHex = accentHex,
+            };
+            Moxi.App.Services.ThemeService.ApplyNotchBrushes(res, appearance, 255);
+
+            var bg = ((System.Windows.Media.SolidColorBrush)res["MoxiBackgroundBrush"]).Color;
+            var accent = ((System.Windows.Media.SolidColorBrush)res["MoxiAccentBrush"]).Color;
+            var accentText = ((System.Windows.Media.SolidColorBrush)res["MoxiAccentTextBrush"]).Color;
+
+            Assert.True(
+                Moxi.Core.Configuration.ColorContrast.GetContrastRatio((accent.R, accent.G, accent.B), (bg.R, bg.G, bg.B)) >= Moxi.Core.Configuration.ColorContrast.LargeTextOrUiAaRatio,
+                $"MoxiAccentBrush contrast < 3.0 for {accentHex} on {bgHex}");
+            Assert.True(
+                Moxi.Core.Configuration.ColorContrast.GetContrastRatio((accentText.R, accentText.G, accentText.B), (bg.R, bg.G, bg.B)) >= Moxi.Core.Configuration.ColorContrast.NormalTextAaRatio,
+                $"MoxiAccentTextBrush contrast < 4.5 for {accentHex} on {bgHex}");
+        });
+    }
+
     [Fact]
     public async Task TimerViewModel_StalePersistenceCallbacks_DoNotClearNewerErrorOrOverwriteNewerSuccess()
     {
