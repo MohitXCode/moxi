@@ -626,12 +626,205 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task DeleteAllNotesAsync_WhileEditorOpenAndConfirmingDelete_ExitsEditorClearsActiveNoteAndAllowsNewNote()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Sensitive draft\nBefore delete-all";
+        await vm.TogglePinActiveNoteCommand.ExecuteAsync(null);
+        vm.SearchQuery = "Sensitive";
+        vm.RequestDeleteCommand.Execute(null);
+        Assert.True(vm.IsEditing);
+        Assert.True(vm.IsConfirmingDelete);
+        Assert.NotNull(vm.ActiveNoteId);
+        Assert.True(vm.CanEditActiveNote);
+
+        var result = await vm.DeleteAllNotesAsync();
+        Assert.True(result.Succeeded);
+        Assert.False(vm.IsEditing);
+        Assert.False(vm.IsConfirmingDelete);
+        Assert.Null(vm.ActiveNoteId);
+        Assert.False(vm.ActiveNotePinned);
+        Assert.Equal(-1, vm.SelectedIndex);
+        Assert.False(vm.CanEditActiveNote);
+        Assert.True(vm.CanCreateOrEdit);
+        Assert.Equal(string.Empty, vm.EditorText);
+        Assert.Equal(string.Empty, vm.SearchQuery);
+        Assert.False(vm.CanUndoDelete);
+        Assert.Equal(NoteSaveState.Idle, vm.SaveState);
+        Assert.True(vm.IsEmpty);
+        Assert.Empty(store.SavedNotes);
+
+        // Creating a fresh note after delete-all works cleanly.
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.True(vm.IsEditing);
+        Assert.NotNull(vm.ActiveNoteId);
+        Assert.True(vm.CanEditActiveNote);
+    }
+
+    [Fact]
+    public async Task DeleteAllNotesAsync_DuringPendingSave_PreventsStaleSaveResurrection()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var store = new BlockingNoteStore(entered, release);
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "In-flight note";
+
+        var saveTask = vm.SaveNowAsync();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+
+        var deleteTask = vm.DeleteAllNotesAsync(() => Task.FromResult((true, true, (IReadOnlyList<string>)[])));
+        release.Set();
+
+        await saveTask;
+        var deleteResult = await deleteTask;
+        Assert.True(deleteResult.Succeeded);
+        Assert.False(vm.IsEditing);
+        Assert.Null(vm.ActiveNoteId);
+        Assert.True(vm.IsEmpty);
+        Assert.False(vm.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task DeleteAllNotesAsync_WhenPrimaryStoreFails_PreservesNotesDraftAndEditorState()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Preserved draft";
+        var noteId = vm.ActiveNoteId;
+
+        var result = await vm.DeleteAllNotesAsync(() => Task.FromResult((false, false, (IReadOnlyList<string>)["notes.dat"])));
+        Assert.False(result.Succeeded);
+        Assert.True(vm.IsEditing);
+        Assert.Equal(noteId, vm.ActiveNoteId);
+        Assert.Equal("Preserved draft", vm.EditorText);
+        Assert.Single(vm.GetNotesSnapshot());
+    }
+
+    [Fact]
+    public async Task NotesViewModel_SaveStatus_FastSaveSkipsSavingFlash_SlowSaveShowsSaving()
+    {
+        var fastStore = new InMemoryNoteStore();
+        using var fastVm = new NotesViewModel(new NoteBook(), fastStore, autosaveDebounceMs: 5000);
+        await fastVm.InitializeAsync();
+        await fastVm.CreateNoteCommand.ExecuteAsync(null);
+
+        var observedStatuses = new List<string>();
+        fastVm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(NotesViewModel.SaveStatusText))
+            {
+                observedStatuses.Add(fastVm.SaveStatusText);
+            }
+        };
+
+        fastVm.EditorText = "Fast save edit";
+        Assert.True(await fastVm.SaveNowAsync());
+        Assert.DoesNotContain("Saving…", observedStatuses);
+        Assert.Equal("Saved", fastVm.SaveStatusText);
+
+        var slowGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStore = new DelayedSaveNoteStore(() => slowGate.Task);
+        using var slowVm = new NotesViewModel(new NoteBook(), slowStore, autosaveDebounceMs: 5000);
+        await slowVm.InitializeAsync();
+        await slowVm.CreateNoteCommand.ExecuteAsync(null);
+        slowVm.EditorText = "Slow save edit";
+        var slowSave = slowVm.SaveNowAsync();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (slowVm.SaveStatusText != "Saving…" && sw.ElapsedMilliseconds < 2000)
+        {
+            await Task.Delay(15);
+        }
+
+        Assert.Equal("Saving…", slowVm.SaveStatusText);
+        slowGate.SetResult();
+        Assert.True(await slowSave);
+        Assert.Equal("Saved", slowVm.SaveStatusText);
+    }
+
+    [Fact]
+    public void NotesControl_SearchUndoIsolation_AndVirtualizedContainerCount()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var store = new InMemoryNoteStore();
+            var seed = Enumerable.Range(0, 100)
+                .Select(i => new Note(Guid.NewGuid(), $"Note {i:000}\nBody {i}", i < 2, DateTimeOffset.UtcNow.AddMinutes(-i), DateTimeOffset.UtcNow.AddMinutes(-i)))
+                .ToArray();
+            store.SaveAsync(seed).GetAwaiter().GetResult();
+
+            using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+            vm.InitializeAsync().GetAwaiter().GetResult();
+
+            var control = new Moxi.App.Controls.NotesControl { DataContext = vm, Width = 380, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 400,
+                Height = 280,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+
+                // Virtualized ListBox must realize far fewer than 100 containers.
+                var listBox = (System.Windows.Controls.ListBox)control.FindName("NotesListControl");
+                var realized = 0;
+                for (var i = 0; i < listBox.Items.Count; i++)
+                {
+                    if (listBox.ItemContainerGenerator.ContainerFromIndex(i) is not null)
+                    {
+                        realized++;
+                    }
+                }
+                Assert.InRange(realized, 1, 25);
+
+                // SearchBox undo isolation across DeleteAllNotesAsync.
+                var searchBox = (System.Windows.Controls.TextBox)control.FindName("SearchBox");
+                searchBox.Focus();
+                searchBox.BeginChange();
+                searchBox.SelectedText = "secret-query";
+                searchBox.EndChange();
+                Assert.True(searchBox.CanUndo);
+
+                vm.DeleteAllNotesAsync().GetAwaiter().GetResult();
+                control.UpdateLayout();
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
         {
             Directory.Delete(_tempDir, recursive: true);
         }
+    }
+
+    private sealed class DelayedSaveNoteStore(Func<Task> saveFunc) : INoteStore
+    {
+        public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new NoteLoadResult([]));
+        public Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default) => saveFunc();
     }
 
     private sealed class CustomLoadNoteStore(Func<Task<NoteLoadResult>> loadFunc) : INoteStore
