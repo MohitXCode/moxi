@@ -45,6 +45,66 @@ public static class FileDragPolicy
 
         return false;
     }
+
+    /// <summary>
+    /// Classifies an incoming drag payload syntactically (zero disk I/O) to provide immediate
+    /// drop-target feedback on DragEnter.
+    /// </summary>
+    public static (bool CanAccept, string Message) ClassifyDropPreview(
+        IReadOnlyList<string>? paths,
+        int currentCount,
+        int maxItems,
+        IReadOnlySet<string> existingPaths)
+    {
+        ArgumentNullException.ThrowIfNull(existingPaths);
+
+        if (currentCount >= maxItems)
+        {
+            return (false, $"Shelf full ({currentCount}/{maxItems})");
+        }
+
+        if (paths is null || paths.Count == 0)
+        {
+            return (true, "Drop to add");
+        }
+
+        var eligible = 0;
+        var duplicates = 0;
+        var unsupported = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var raw = paths[i];
+            if (string.IsNullOrWhiteSpace(raw) || FileShelf.IsUncOrDevicePath(raw))
+            {
+                unsupported++;
+                continue;
+            }
+
+            var trimmed = raw.Trim();
+            if (existingPaths.Contains(trimmed) || !seen.Add(trimmed))
+            {
+                duplicates++;
+                continue;
+            }
+
+            eligible++;
+        }
+
+        if (eligible > 0)
+        {
+            var addable = Math.Min(eligible, Math.Max(0, maxItems - currentCount));
+            return (true, addable == 1 ? "Add 1 file" : $"Add {addable} files");
+        }
+
+        if (duplicates > 0 && unsupported == 0)
+        {
+            return (false, "Already on shelf");
+        }
+
+        return (false, "Unsupported location");
+    }
 }
 
 /// <summary>

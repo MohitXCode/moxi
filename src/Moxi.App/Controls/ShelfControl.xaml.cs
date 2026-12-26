@@ -1,6 +1,8 @@
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Microsoft.Win32;
 using Moxi.App.ViewModels;
@@ -12,16 +14,193 @@ public partial class ShelfControl : UserControl
     private Point _dragStartPoint;
     private ShelfItemViewModel? _dragCandidate;
     private CancellationTokenSource? _pendingDragCts;
+    private ShelfViewModel? _subscribedVm;
+    private Window? _subscribedWindow;
+    private ScrollViewer? _cachedScrollViewer;
+    private long _dragGestureGeneration;
     private bool _isDraggingOut;
     private bool _isValidatingDrag;
+
+    internal Func<DependencyObject, DataObject, DragDropEffects, DragDropEffects> DragDropLauncher { get; set; } =
+        DragDrop.DoDragDrop;
+
+    internal Func<bool> IsLeftMousePressed { get; set; } =
+        static () => Mouse.LeftButton == MouseButtonState.Pressed;
 
     public ShelfControl()
     {
         InitializeComponent();
-        Unloaded += (_, _) => CancelPendingDrag();
+        DataContextChanged += OnDataContextChanged;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        IsVisibleChanged += OnControlIsVisibleChanged;
+
+        ConfirmClearButton.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => CancelClearButton.Focus());
+            }
+        };
     }
 
     public bool IsDraggingOut => _isDraggingOut || _isValidatingDrag;
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachWindow(Window.GetWindow(this));
+        AttachVm(DataContext as ShelfViewModel);
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        CancelPendingDrag();
+        DetachVm();
+        if (IsLoaded)
+        {
+            AttachVm(e.NewValue as ShelfViewModel);
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _cachedScrollViewer = null;
+        CancelPendingDrag();
+        DetachWindow();
+        DetachVm();
+    }
+
+    private void OnControlIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false)
+        {
+            CancelPendingDrag();
+        }
+    }
+
+    private void AttachWindow(Window? window)
+    {
+        if (ReferenceEquals(_subscribedWindow, window))
+        {
+            return;
+        }
+
+        DetachWindow();
+        _subscribedWindow = window;
+        if (_subscribedWindow is not null)
+        {
+            _subscribedWindow.Deactivated += OnHostWindowDeactivated;
+        }
+    }
+
+    private void DetachWindow()
+    {
+        if (_subscribedWindow is not null)
+        {
+            _subscribedWindow.Deactivated -= OnHostWindowDeactivated;
+            _subscribedWindow = null;
+        }
+    }
+
+    private void OnHostWindowDeactivated(object? sender, EventArgs e) => CancelPendingDrag();
+
+    private void AttachVm(ShelfViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_subscribedVm, vm))
+        {
+            return;
+        }
+
+        DetachVm();
+        _subscribedVm = vm;
+        vm.PropertyChanged += OnViewModelPropertyChanged;
+        vm.ShelfClearedOrEmptied += OnShelfClearedOrEmptied;
+    }
+
+    private void DetachVm()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm.ShelfClearedOrEmptied -= OnShelfClearedOrEmptied;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShelfViewModel.SelectedItem)
+            && _subscribedVm?.SelectedItem is { } selected
+            && ShelfList.IsVisible)
+        {
+            ScrollSelectedItemIntoView(selected);
+        }
+        else if (e.PropertyName == nameof(ShelfViewModel.IsConfirmingClear)
+            && _subscribedVm is { IsConfirmingClear: false, HasItems: true }
+            && IsKeyboardFocusWithin)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ClearShelfButton.Focus());
+        }
+    }
+
+    private void OnShelfClearedOrEmptied(object? sender, EventArgs e)
+    {
+        if (IsLoaded && EmptyAddFilesButton.IsVisible)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => EmptyAddFilesButton.Focus());
+        }
+    }
+
+    private void ScrollSelectedItemIntoView(ShelfItemViewModel selected)
+    {
+        if (ShelfList.ItemContainerGenerator.ContainerFromItem(selected) is FrameworkElement container)
+        {
+            container.BringIntoView();
+            return;
+        }
+
+        _cachedScrollViewer ??= FindScrollViewer(ShelfList);
+        if (_cachedScrollViewer is { ScrollableHeight: > 0, ViewportHeight: > 0 })
+        {
+            ShelfList.ScrollIntoView(selected);
+            return;
+        }
+
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (_subscribedVm?.SelectedItem is { } current && ShelfList.IsVisible)
+            {
+                if (ShelfList.ItemContainerGenerator.ContainerFromItem(current) is FrameworkElement loadedContainer)
+                {
+                    loadedContainer.BringIntoView();
+                }
+                else
+                {
+                    ShelfList.ScrollIntoView(current);
+                }
+            }
+        });
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv)
+            {
+                return sv;
+            }
+
+            var nested = FindScrollViewer(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
 
     private void OnActionClick(object sender, RoutedEventArgs e)
     {
@@ -56,11 +235,18 @@ public partial class ShelfControl : UserControl
 
     private void OnItemMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (e.OriginalSource is DependencyObject source && FindAncestor<ButtonBase>(source) is not null)
+        {
+            return;
+        }
+
         if (sender is not FrameworkElement { DataContext: ShelfItemViewModel item } || DataContext is not ShelfViewModel vm)
         {
             return;
         }
 
+        // Invalidate any earlier pending validation before starting a new gesture.
+        CancelPendingDrag();
         _dragStartPoint = e.GetPosition(this);
         _dragCandidate = item;
 
@@ -76,11 +262,17 @@ public partial class ShelfControl : UserControl
         {
             vm.SelectSingle(item);
         }
+
+        if (sender is DependencyObject dep)
+        {
+            FindAncestor<ListBoxItem>(dep)?.Focus();
+        }
+        e.Handled = true;
     }
 
     private async void OnItemMouseMove(object sender, MouseEventArgs e)
     {
-        if (_dragCandidate is null || _isValidatingDrag || _isDraggingOut || e.LeftButton != MouseButtonState.Pressed || DataContext is not ShelfViewModel vm)
+        if (_dragCandidate is null || _isValidatingDrag || _isDraggingOut || !IsLeftMousePressed() || DataContext is not ShelfViewModel vm)
         {
             return;
         }
@@ -94,13 +286,19 @@ public partial class ShelfControl : UserControl
 
         var candidate = _dragCandidate;
         _dragCandidate = null;
-        var candidatePaths = vm.GetCandidateDragPaths(candidate);
-        if (candidatePaths.Length == 0)
+        await StartValidatedOutgoingDragAsync(candidate, vm);
+    }
+
+    internal async Task<bool> StartValidatedOutgoingDragAsync(ShelfItemViewModel candidate, ShelfViewModel vm)
+    {
+        var request = vm.CreateDragRequest(candidate);
+        if (request.Candidates.Length == 0)
         {
-            return;
+            return false;
         }
 
         CancelPendingDrag();
+        var gestureGeneration = Volatile.Read(ref _dragGestureGeneration);
         using var cts = new CancellationTokenSource();
         _pendingDragCts = cts;
         _isValidatingDrag = true;
@@ -108,11 +306,11 @@ public partial class ShelfControl : UserControl
         string[] paths;
         try
         {
-            paths = await vm.ValidateDragPathsAsync(candidatePaths, cts.Token);
+            paths = await vm.ValidateDragPathsAsync(request, cts.Token);
         }
         catch (OperationCanceledException)
         {
-            return;
+            return false;
         }
         finally
         {
@@ -123,10 +321,21 @@ public partial class ShelfControl : UserControl
             }
         }
 
-        // Never start a late drag if the gesture was cancelled or the button was released during validation.
-        if (cts.IsCancellationRequested || Mouse.LeftButton != MouseButtonState.Pressed || !IsLoaded || paths.Length == 0)
+        // Re-verify ownership, lifecycle, pointer state, and in-memory entry eligibility before DoDragDrop.
+        if (cts.IsCancellationRequested
+            || gestureGeneration != Volatile.Read(ref _dragGestureGeneration)
+            || !ReferenceEquals(DataContext, vm)
+            || !IsLeftMousePressed()
+            || !IsLoaded
+            || !IsVisible)
         {
-            return;
+            return false;
+        }
+
+        paths = vm.FilterStillEligiblePaths(request, paths);
+        if (paths.Length == 0)
+        {
+            return false;
         }
 
         var data = new DataObject();
@@ -138,7 +347,8 @@ public partial class ShelfControl : UserControl
         try
         {
             // Exclusively Copy effect — never Move or Link.
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
+            DragDropLauncher(this, data, DragDropEffects.Copy);
+            return true;
         }
         finally
         {
@@ -152,8 +362,9 @@ public partial class ShelfControl : UserControl
         e.Handled = true;
     }
 
-    private void CancelPendingDrag()
+    internal void CancelPendingDrag()
     {
+        Interlocked.Increment(ref _dragGestureGeneration);
         _dragCandidate = null;
         var cts = Interlocked.Exchange(ref _pendingDragCts, null);
         if (cts is not null)
@@ -169,15 +380,47 @@ public partial class ShelfControl : UserControl
             return;
         }
 
-        if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        var extendRange = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var hasCtrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+
+        if (e.Key == Key.A && hasCtrl && !vm.IsConfirmingClear && vm.HasItems)
         {
             vm.SelectAll();
             e.Handled = true;
         }
-        else if (e.Key == Key.Delete)
+        else if (e.Key == Key.Down && !vm.IsConfirmingClear && vm.HasItems)
+        {
+            vm.MoveSelection(1, extendRange);
+            FocusSelectedListBoxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && !vm.IsConfirmingClear && vm.HasItems)
+        {
+            vm.MoveSelection(-1, extendRange);
+            FocusSelectedListBoxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Home && !vm.IsConfirmingClear && vm.HasItems)
+        {
+            vm.MoveSelectionToBoundary(toEnd: false, extendRange);
+            FocusSelectedListBoxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.End && !vm.IsConfirmingClear && vm.HasItems)
+        {
+            vm.MoveSelectionToBoundary(toEnd: true, extendRange);
+            FocusSelectedListBoxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete && !vm.IsConfirmingClear)
         {
             // Deletes Shelf references only — NEVER deletes original files.
             vm.RemoveSelectedCommand.Execute(null);
+            if (vm.HasItems)
+            {
+                FocusSelectedListBoxItem();
+            }
+
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -198,5 +441,34 @@ public partial class ShelfControl : UserControl
                 e.Handled = true;
             }
         }
+    }
+
+    private void FocusSelectedListBoxItem()
+    {
+        if (_subscribedVm?.SelectedItem is not { } selected)
+        {
+            return;
+        }
+
+        if (ShelfList.ItemContainerGenerator.ContainerFromItem(selected) is ListBoxItem container)
+        {
+            container.Focus();
+        }
+    }
+
+    private static T? FindAncestor<T>(DependencyObject current) where T : DependencyObject
+    {
+        var node = current;
+        while (node is not null)
+        {
+            if (node is T match)
+            {
+                return match;
+            }
+
+            node = System.Windows.Media.VisualTreeHelper.GetParent(node);
+        }
+
+        return null;
     }
 }

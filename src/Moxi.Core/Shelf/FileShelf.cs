@@ -18,6 +18,25 @@ public sealed class FileShelf
 
     public int MaxItems => _options.MaxItems;
 
+    public long ClearGeneration
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _clearGeneration;
+            }
+        }
+    }
+
+    public HashSet<Guid> GetActiveItemIds()
+    {
+        lock (_gate)
+        {
+            return _items.Select(static i => i.Id).ToHashSet();
+        }
+    }
+
     public int Count
     {
         get
@@ -86,7 +105,8 @@ public sealed class FileShelf
                     meta.IsDirectory,
                     meta.SizeBytes,
                     meta.Status,
-                    addedAtUtc));
+                    addedAtUtc,
+                    meta.UnavailableReason));
                 added++;
             }
         }
@@ -300,7 +320,8 @@ public sealed class FileShelf
                     meta.IsDirectory,
                     meta.SizeBytes,
                     meta.Status,
-                    addedAtUtc));
+                    addedAtUtc,
+                    meta.UnavailableReason));
                 added++;
             }
         }
@@ -392,7 +413,12 @@ public sealed class FileShelf
                 var current = _items[index];
                 if (meta is null)
                 {
-                    _items[index] = current with { Status = ShelfItemStatus.Unavailable, SizeBytes = null };
+                    _items[index] = current with
+                    {
+                        Status = ShelfItemStatus.Unavailable,
+                        SizeBytes = null,
+                        UnavailableReason = ShelfUnavailableReason.Missing,
+                    };
                 }
                 else
                 {
@@ -401,6 +427,7 @@ public sealed class FileShelf
                         Status = meta.Status,
                         SizeBytes = meta.SizeBytes,
                         IsDirectory = meta.IsDirectory,
+                        UnavailableReason = meta.UnavailableReason,
                     };
                 }
             }

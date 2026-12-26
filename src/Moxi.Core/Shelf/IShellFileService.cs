@@ -9,7 +9,8 @@ public sealed record ShellPathMetadata(
     string Extension,
     bool IsDirectory,
     long? SizeBytes,
-    ShelfItemStatus Status);
+    ShelfItemStatus Status,
+    ShelfUnavailableReason UnavailableReason = ShelfUnavailableReason.None);
 
 /// <summary>
 /// Platform-agnostic shell metadata and Explorer reveal abstraction.

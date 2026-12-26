@@ -14,10 +14,20 @@ public sealed partial class ShelfItemViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    public ShelfItemViewModel(ShelfItem item, ImageSource? icon)
+    public ShelfItemViewModel(ShelfItem item, ImageSource? icon, string parentFolderHint = "")
     {
         Item = item;
         Icon = icon;
+        ParentFolderHint = parentFolderHint;
+
+        var (category, badge, typeLabel) = ShelfFilePresentation.Classify(item.Extension, item.IsDirectory);
+        Category = category;
+        BadgeText = badge;
+        TypeLabel = typeLabel;
+
+        var (stem, ext) = ShelfFilePresentation.SplitDisplayName(item.FileName, item.Extension, item.IsDirectory);
+        StemText = stem;
+        ExtensionText = ext;
     }
 
     public ShelfItem Item { get; }
@@ -28,22 +38,54 @@ public sealed partial class ShelfItemViewModel : ObservableObject
 
     public string FileName => Item.FileName;
 
+    public string StemText { get; }
+
+    public string ExtensionText { get; }
+
+    public ShelfFileCategory Category { get; }
+
+    public string BadgeText { get; }
+
+    public string TypeLabel { get; }
+
+    public string ParentFolderHint { get; }
+
     public bool IsDirectory => Item.IsDirectory;
 
     public bool IsAvailable => Item.IsAvailable;
 
     public bool IsUnavailable => !Item.IsAvailable;
 
+    public bool IsAccessDenied => Item.Status == ShelfItemStatus.Unavailable && Item.UnavailableReason == ShelfUnavailableReason.AccessDenied;
+
     public ImageSource? Icon { get; }
 
     public bool HasIcon => Icon is not null;
 
-    public string SecondaryText => Item.Status switch
+    public string SecondaryText
     {
-        ShelfItemStatus.Unavailable => "Unavailable",
-        ShelfItemStatus.UnsupportedLocation => "Unsupported",
-        _ => Item.FormattedSize,
-    };
+        get
+        {
+            var baseText = Item.Status switch
+            {
+                ShelfItemStatus.Unavailable => IsAccessDenied
+                    ? "Access denied"
+                    : Item.IsDirectory ? "Folder missing" : "File missing",
+                ShelfItemStatus.UnsupportedLocation => "Unsupported",
+                _ => Item.IsDirectory
+                    ? "Folder"
+                    : string.IsNullOrEmpty(Item.FormattedSize)
+                        ? TypeLabel
+                        : $"{TypeLabel} · {Item.FormattedSize}",
+            };
+
+            return string.IsNullOrEmpty(ParentFolderHint)
+                ? baseText
+                : $"{baseText} · {ParentFolderHint}";
+        }
+    }
+
+    public string AccessibleName => $"{FileName}, {SecondaryText}";
 }
 
 /// <summary>
@@ -69,13 +111,33 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
     private bool _isDropTargetActive;
 
     [ObservableProperty]
+    private bool _isDropTargetRejected;
+
+    [ObservableProperty]
+    private string _dropTargetText = "Drop files to add";
+
+    [ObservableProperty]
     private bool _isConfirmingClear;
+
+    [ObservableProperty]
+    private bool _showDropMoreHint;
+
+    [ObservableProperty]
+    private ShelfItemViewModel? _selectedItem;
+
+    partial void OnIsConfirmingClearChanged(bool value)
+    {
+        ShowDropMoreHint = HasItems && Count < MaxItems && !value;
+    }
 
     [ObservableProperty]
     private string _capacityText = "0/12";
 
     [ObservableProperty]
     private string _footerCountText = "0 items";
+
+    [ObservableProperty]
+    private string _footerSummaryText = "0 of 12 items";
 
     [ObservableProperty]
     private string _feedbackText = string.Empty;
@@ -197,27 +259,64 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void Refresh()
+    public event EventHandler? ShelfClearedOrEmptied;
+
+    public void Refresh(Guid? preferredSelectionId = null)
     {
-        var selectedIds = Items.Where(static i => i.IsSelected).Select(static i => i.Id).ToHashSet();
+        HashSet<Guid>? selectedIds = null;
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Items[i].IsSelected)
+            {
+                selectedIds ??= [];
+                selectedIds.Add(Items[i].Id);
+            }
+        }
+
+        var activeId = preferredSelectionId ?? SelectedItem?.Id;
         var current = _shelf.GetAll();
 
+        Dictionary<string, int>? nameCounts = null;
+        if (current.Count > 1)
+        {
+            nameCounts = new Dictionary<string, int>(current.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < current.Count; i++)
+            {
+                var name = current[i].FileName;
+                nameCounts[name] = nameCounts.TryGetValue(name, out var c) ? c + 1 : 1;
+            }
+        }
+
         Items.Clear();
+        ShelfItemViewModel? nextSelected = null;
         for (var i = 0; i < current.Count; i++)
         {
             var item = current[i];
             var icon = _iconLookup(item.Extension, item.IsDirectory);
-            var vm = new ShelfItemViewModel(item, icon)
+            var folderHint = nameCounts is not null && nameCounts.TryGetValue(item.FileName, out var count) && count > 1
+                ? ShelfFilePresentation.GetParentFolderLabel(item.FullPath)
+                : string.Empty;
+
+            var isSel = (selectedIds is not null && selectedIds.Contains(item.Id))
+                || (preferredSelectionId.HasValue && item.Id == preferredSelectionId.Value);
+            var vm = new ShelfItemViewModel(item, icon, folderHint)
             {
-                IsSelected = selectedIds.Contains(item.Id),
+                IsSelected = isSel,
             };
             Items.Add(vm);
+            if (activeId.HasValue && item.Id == activeId.Value)
+            {
+                nextSelected = vm;
+            }
         }
 
+        SelectedItem = nextSelected;
         HasItems = Items.Count > 0;
         IsEmpty = !HasItems;
+        ShowDropMoreHint = HasItems && Items.Count < _shelf.MaxItems && !IsConfirmingClear;
         CapacityText = $"{Items.Count}/{_shelf.MaxItems}";
         FooterCountText = Items.Count == 1 ? "1 item" : $"{Items.Count} items";
+        FooterSummaryText = $"{Items.Count} of {_shelf.MaxItems} items";
     }
 
     public void RefreshStatuses()
@@ -286,12 +385,14 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         }
 
         _selectionAnchorIndex = Items.IndexOf(item);
+        SelectedItem = _selectionAnchorIndex >= 0 ? item : null;
     }
 
     public void ToggleSelect(ShelfItemViewModel item)
     {
         item.IsSelected = !item.IsSelected;
         _selectionAnchorIndex = Items.IndexOf(item);
+        SelectedItem = _selectionAnchorIndex >= 0 ? item : null;
     }
 
     public void SelectRange(ShelfItemViewModel target)
@@ -313,6 +414,8 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         {
             Items[i].IsSelected = i >= start && i <= end;
         }
+
+        SelectedItem = target;
     }
 
     public void SelectAll()
@@ -320,6 +423,12 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         for (var i = 0; i < Items.Count; i++)
         {
             Items[i].IsSelected = true;
+        }
+
+        if (Items.Count > 0 && SelectedItem is null)
+        {
+            SelectedItem = Items[0];
+            _selectionAnchorIndex = 0;
         }
     }
 
@@ -331,6 +440,109 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         }
 
         _selectionAnchorIndex = -1;
+        SelectedItem = null;
+    }
+
+    public void MoveSelection(int delta, bool extendRange = false)
+    {
+        if (Items.Count == 0)
+        {
+            return;
+        }
+
+        var currentIndex = SelectedItem is not null ? Items.IndexOf(SelectedItem) : -1;
+        if (currentIndex < 0)
+        {
+            currentIndex = Items.ToList().FindIndex(static i => i.IsSelected);
+        }
+
+        var nextIndex = currentIndex < 0
+            ? (delta >= 0 ? 0 : Items.Count - 1)
+            : Math.Clamp(currentIndex + delta, 0, Items.Count - 1);
+
+        var target = Items[nextIndex];
+        if (extendRange)
+        {
+            SelectRange(target);
+        }
+        else
+        {
+            SelectSingle(target);
+        }
+    }
+
+    public void MoveSelectionToBoundary(bool toEnd, bool extendRange = false)
+    {
+        if (Items.Count == 0)
+        {
+            return;
+        }
+
+        var target = toEnd ? Items[^1] : Items[0];
+        if (extendRange)
+        {
+            SelectRange(target);
+        }
+        else
+        {
+            SelectSingle(target);
+        }
+    }
+
+    public readonly record struct ShelfDragCandidate(Guid Id, string FullPath);
+
+    public sealed record ShelfDragRequest(long ClearGeneration, ShelfDragCandidate[] Candidates);
+
+    /// <summary>
+    /// Captures candidate entry identities and shelf clear-generation strictly from in-memory state.
+    /// </summary>
+    public ShelfDragRequest CreateDragRequest(ShelfItemViewModel primary)
+    {
+        var candidates = primary.IsSelected
+            ? Items.Where(static i => i.IsSelected && i.IsAvailable)
+                .Select(static i => new ShelfDragCandidate(i.Id, i.FullPath))
+                .ToArray()
+            : primary.IsAvailable
+                ? [new ShelfDragCandidate(primary.Id, primary.FullPath)]
+                : [];
+        return new ShelfDragRequest(_shelf.ClearGeneration, candidates);
+    }
+
+    /// <summary>
+    /// Re-verifies in-memory (zero disk I/O) that candidate IDs still belong to the same shelf generation.
+    /// </summary>
+    public string[] FilterStillEligiblePaths(ShelfDragRequest request, IReadOnlyList<string> validatedPaths)
+    {
+        if (_disposed || request.ClearGeneration != _shelf.ClearGeneration || validatedPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var activeIds = _shelf.GetActiveItemIds();
+        var allowedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < request.Candidates.Length; i++)
+        {
+            if (activeIds.Contains(request.Candidates[i].Id))
+            {
+                allowedPaths.Add(request.Candidates[i].FullPath);
+            }
+        }
+
+        if (allowedPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<string>(validatedPaths.Count);
+        for (var i = 0; i < validatedPaths.Count; i++)
+        {
+            if (allowedPaths.Contains(validatedPaths[i]))
+            {
+                result.Add(validatedPaths[i]);
+            }
+        }
+
+        return [.. result];
     }
 
     /// <summary>
@@ -342,6 +554,47 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
             ? Items.Where(static i => i.IsSelected && i.IsAvailable).Select(static i => i.FullPath).ToArray()
             : primary.IsAvailable ? [primary.FullPath] : [];
         return candidates;
+    }
+
+    /// <summary>
+    /// Asynchronously validates candidate paths off the UI thread with generation and entry-ID ownership checks.
+    /// </summary>
+    public async Task<string[]> ValidateDragPathsAsync(
+        ShelfDragRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Candidates.Length == 0 || _disposed || request.ClearGeneration != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        var clearToken = Volatile.Read(ref _clearCts).Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clearToken);
+        var token = linked.Token;
+
+        var candidatePaths = new string[request.Candidates.Length];
+        for (var i = 0; i < request.Candidates.Length; i++)
+        {
+            candidatePaths[i] = request.Candidates[i].FullPath;
+        }
+
+        var (valid, statusChanged) = await InspectCandidatePathsCoreAsync(candidatePaths, token);
+        if (token.IsCancellationRequested || _disposed || request.ClearGeneration != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        var stillOwned = FilterStillEligiblePaths(request, valid);
+        if (statusChanged && request.ClearGeneration == _shelf.ClearGeneration && !token.IsCancellationRequested && !_disposed)
+        {
+            await RefreshStatusesAsync(token);
+            if (stillOwned.Length == 0 && !token.IsCancellationRequested && request.ClearGeneration == _shelf.ClearGeneration)
+            {
+                ShowFeedback("File unavailable");
+            }
+        }
+
+        return stillOwned;
     }
 
     /// <summary>
@@ -357,7 +610,34 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
             return [];
         }
 
-        var (valid, statusChanged) = await Task.Run(() =>
+        var startClearGen = _shelf.ClearGeneration;
+        var clearToken = Volatile.Read(ref _clearCts).Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clearToken);
+        var token = linked.Token;
+
+        var (valid, statusChanged) = await InspectCandidatePathsCoreAsync(candidatePaths, token);
+
+        if (token.IsCancellationRequested || _disposed || startClearGen != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        if (statusChanged)
+        {
+            await RefreshStatusesAsync(token);
+            if (valid.Length == 0 && !token.IsCancellationRequested && startClearGen == _shelf.ClearGeneration)
+            {
+                ShowFeedback("File unavailable");
+            }
+        }
+
+        return valid;
+    }
+
+    private Task<(string[] Valid, bool StatusChanged)> InspectCandidatePathsCoreAsync(
+        IReadOnlyList<string> candidatePaths,
+        CancellationToken cancellationToken) =>
+        Task.Run(() =>
         {
             var results = new List<string>(candidatePaths.Count);
             var changed = false;
@@ -378,23 +658,6 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
 
             return (results.ToArray(), changed);
         }, cancellationToken);
-
-        if (cancellationToken.IsCancellationRequested || _disposed)
-        {
-            return [];
-        }
-
-        if (statusChanged)
-        {
-            await RefreshStatusesAsync(cancellationToken);
-            if (valid.Length == 0)
-            {
-                ShowFeedback("File unavailable");
-            }
-        }
-
-        return valid;
-    }
 
     public string[] GetDragPaths(ShelfItemViewModel primary)
     {
@@ -444,24 +707,84 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         }
 
         CancelPendingRefresh();
+        var removedIndex = Items.IndexOf(item);
+        var wasSelected = item.IsSelected || ReferenceEquals(SelectedItem, item);
+        Guid? nextId = null;
+        if (wasSelected && Items.Count > 1 && removedIndex >= 0)
+        {
+            var neighborIndex = removedIndex + 1 < Items.Count ? removedIndex + 1 : removedIndex - 1;
+            nextId = Items[neighborIndex].Id;
+        }
+
         _shelf.Remove(item.Id);
-        Refresh();
+        ShowFeedback("Removed from shelf");
+        Refresh(nextId);
+        if (nextId.HasValue && Items.Count > 0)
+        {
+            _selectionAnchorIndex = Items.IndexOf(SelectedItem!);
+        }
+        else if (Items.Count == 0)
+        {
+            _selectionAnchorIndex = -1;
+            ShelfClearedOrEmptied?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     [RelayCommand]
     private void RemoveSelected()
     {
-        var ids = Items.Where(static i => i.IsSelected).Select(static i => i.Id).ToArray();
-        if (ids.Length == 0)
+        var selectedIndices = new List<int>();
+        var ids = new List<Guid>();
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Items[i].IsSelected)
+            {
+                selectedIndices.Add(i);
+                ids.Add(Items[i].Id);
+            }
+        }
+
+        if (ids.Count == 0)
         {
             return;
+        }
+
+        Guid? nextId = null;
+        var selectedSet = ids.ToHashSet();
+        var anchor = selectedIndices[0];
+        for (var i = anchor; i < Items.Count; i++)
+        {
+            if (!selectedSet.Contains(Items[i].Id))
+            {
+                nextId = Items[i].Id;
+                break;
+            }
+        }
+        if (!nextId.HasValue)
+        {
+            for (var i = anchor - 1; i >= 0; i--)
+            {
+                if (!selectedSet.Contains(Items[i].Id))
+                {
+                    nextId = Items[i].Id;
+                    break;
+                }
+            }
         }
 
         CancelPendingRefresh();
         _shelf.RemoveMany(ids);
         _selectionAnchorIndex = -1;
-        ShowFeedback(ids.Length == 1 ? "Removed 1 reference" : $"Removed {ids.Length} references");
-        Refresh();
+        ShowFeedback(ids.Count == 1 ? "Removed 1 reference" : $"Removed {ids.Count} references");
+        Refresh(nextId);
+        if (nextId.HasValue && SelectedItem is not null)
+        {
+            _selectionAnchorIndex = Items.IndexOf(SelectedItem);
+        }
+        else if (Items.Count == 0)
+        {
+            ShelfClearedOrEmptied?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     [RelayCommand]
@@ -499,8 +822,10 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         _shelf.Clear();
         IsConfirmingClear = false;
         _selectionAnchorIndex = -1;
+        SelectedItem = null;
         ShowFeedback("Shelf cleared");
         Refresh();
+        ShelfClearedOrEmptied?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]

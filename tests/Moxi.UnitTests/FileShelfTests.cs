@@ -331,6 +331,50 @@ public sealed class FileShelfTests
         }
     }
 
+    [Fact]
+    public void ShelfFilePresentation_ClassifiesRepresentativeTypes_AndPreservesExtensionsOnTruncation()
+    {
+        Assert.Equal((ShelfFileCategory.Pdf, "PDF", "PDF document"), ShelfFilePresentation.Classify(".pdf", false));
+        Assert.Equal((ShelfFileCategory.Image, "IMG", "PNG image"), ShelfFilePresentation.Classify(".png", false));
+        Assert.Equal((ShelfFileCategory.Archive, "ZIP", "ZIP archive"), ShelfFilePresentation.Classify(".zip", false));
+        Assert.Equal((ShelfFileCategory.Archive, "ARC", "7Z archive"), ShelfFilePresentation.Classify(".7z", false));
+        Assert.Equal((ShelfFileCategory.Document, "DOC", "Document"), ShelfFilePresentation.Classify(".docx", false));
+        Assert.Equal((ShelfFileCategory.Spreadsheet, "XLS", "Spreadsheet"), ShelfFilePresentation.Classify(".xlsx", false));
+        Assert.Equal((ShelfFileCategory.Presentation, "PPT", "Presentation"), ShelfFilePresentation.Classify(".pptx", false));
+        Assert.Equal((ShelfFileCategory.Text, "TXT", "Text document"), ShelfFilePresentation.Classify(".txt", false));
+        Assert.Equal((ShelfFileCategory.Code, "CODE", "CS source"), ShelfFilePresentation.Classify(".cs", false));
+        Assert.Equal((ShelfFileCategory.Audio, "AUD", "Audio file"), ShelfFilePresentation.Classify(".mp3", false));
+        Assert.Equal((ShelfFileCategory.Video, "VID", "Video file"), ShelfFilePresentation.Classify(".mp4", false));
+        Assert.Equal((ShelfFileCategory.Folder, "DIR", "Folder"), ShelfFilePresentation.Classify("", true));
+        Assert.Equal((ShelfFileCategory.Unknown, "FILE", "File"), ShelfFilePresentation.Classify("", false));
+
+        var (stem, ext) = ShelfFilePresentation.SplitDisplayName("archive.v2.final.pdf", ".pdf", false);
+        Assert.Equal("archive.v2.final", stem);
+        Assert.Equal(".pdf", ext);
+
+        // Unicode/emoji grapheme-safe truncation preserves extension and never splits surrogate pairs.
+        var unicodeName = "日本語_📄_résumé_architecture_review_final.pdf";
+        var truncated = ShelfFilePresentation.TruncatePreservingExtension(unicodeName, ".pdf", false, 18);
+        Assert.EndsWith("….pdf", truncated, StringComparison.Ordinal);
+        Assert.StartsWith("日本語_📄_", truncated, StringComparison.Ordinal);
+
+        Assert.Equal("Work", ShelfFilePresentation.GetParentFolderLabel(@"C:\Users\Synthetic\Work\notes.txt"));
+        Assert.Equal(string.Empty, ShelfFilePresentation.GetParentFolderLabel("notes.txt"));
+    }
+
+    [Fact]
+    public void FileDragPolicy_ClassifyDropPreview_HandlesAllDropStatesWithoutDiskIo()
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Docs\existing.pdf" };
+
+        Assert.Equal((false, "Shelf full (12/12)"), FileDragPolicy.ClassifyDropPreview([@"C:\Docs\a.pdf"], 12, 12, existing));
+        Assert.Equal((true, "Drop to add"), FileDragPolicy.ClassifyDropPreview(null, 0, 12, existing));
+        Assert.Equal((true, "Add 1 file"), FileDragPolicy.ClassifyDropPreview([@"C:\Docs\a.pdf"], 0, 12, existing));
+        Assert.Equal((true, "Add 2 files"), FileDragPolicy.ClassifyDropPreview([@"C:\Docs\a.pdf", @"C:\Docs\b.png", @"C:\Docs\c.zip"], 10, 12, existing));
+        Assert.Equal((false, "Already on shelf"), FileDragPolicy.ClassifyDropPreview([@"C:\Docs\existing.pdf"], 1, 12, existing));
+        Assert.Equal((false, "Unsupported location"), FileDragPolicy.ClassifyDropPreview([@"\\server\share\x.pdf"], 1, 12, existing));
+    }
+
     private sealed class SlowFakeShellFileService(Func<string, ShellPathMetadata?> inspect) : IShellFileService
     {
         public ShellPathMetadata? InspectPath(string path) => inspect(path);

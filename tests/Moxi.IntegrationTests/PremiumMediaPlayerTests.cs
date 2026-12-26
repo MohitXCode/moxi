@@ -438,8 +438,9 @@ public sealed class PremiumMediaPlayerTests
 
             win.Show();
             win.Activate();
-            PumpStaDispatcher();
+            sm.RequestExpand();
             vm.ActiveTab = NotchTab.Media;
+            win.SettleMotionImmediately();
             PumpStaDispatcher();
 
             // Fast refresh updates inactive title before menu opens.
@@ -459,7 +460,7 @@ public sealed class PremiumMediaPlayerTests
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
-            Assert.True(sessionMenu.IsOpen);
+            Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
             var headers1 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
             Assert.Contains(headers1, h => h is not null && h.Contains("Updated Chrome Title", StringComparison.Ordinal));
             sessionMenu.IsOpen = false;
@@ -471,7 +472,7 @@ public sealed class PremiumMediaPlayerTests
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
-            Assert.True(sessionMenu.IsOpen);
+            Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
 
             mediaSvc.SetSessions(
             [
@@ -499,9 +500,222 @@ public sealed class PremiumMediaPlayerTests
         });
     }
 
+    [Fact]
+    public void SessionSwitcher_StaleClosedEventDuringRapidReopen_DoesNotCancelNewerRefresh()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var mediaSvc = new SwitchablePlaybackMediaService();
+            mediaSvc.SetSessions(
+            [
+                new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "First Song"),
+                new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "First Video"),
+            ]);
+            mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
+                "s1",
+                MediaPlaybackState.Playing,
+                new MediaTrack("First Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+
+            var settingsSvc = new Moxi.Core.Configuration.MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.LoadAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new Moxi.App.Services.ThemeService();
+            var sm = new Moxi.Core.Notch.NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new Moxi.Core.Clipboard.ClipboardHistory()),
+                new ShelfViewModel(new Moxi.Core.Shelf.FileShelf(), new StubShellService()),
+                new NotesViewModel(new Moxi.Core.Notes.NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new Moxi.Core.Timer.FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new Moxi.App.Services.SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new Moxi.Platform.Windows.TrayIconService();
+            using var hk = new Moxi.Platform.Windows.GlobalHotkeyService();
+            using var dpm = new Moxi.Platform.Windows.DisplayPowerMonitor();
+            var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, dpm, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+
+            try
+            {
+                win.Show();
+                win.Activate();
+                sm.RequestExpand();
+                vm.ActiveTab = NotchTab.Media;
+                win.SettleMotionImmediately();
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "First Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "First Video"),
+                ]);
+                PumpStaDispatcher();
+
+                var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
+                var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
+                sessionMenu.StaysOpen = true;
+
+                // Open first menu, then close and immediately reopen without pumping Closed first.
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
+
+                var secondGate = new TaskCompletionSource();
+                mediaSvc.NextRefreshAction = () => secondGate.Task;
+                sessionMenu.IsOpen = false;
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Reopened Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Reopened Video"),
+                ]);
+                secondGate.SetResult();
+
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.True(sessionMenu.IsOpen, $"items={sessionMenu.Items.Count}, btnVis={switcherBtn.IsVisible}, winActive={win.IsActive}");
+                var headers = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
+                Assert.Contains(headers, h => h is not null && h.Contains("Reopened Video", StringComparison.Ordinal));
+            }
+            finally
+            {
+                var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
+                WaitUntil(() => exitTask.IsCompleted, timeoutMs: 2000);
+            }
+        });
+    }
+
+    [Fact]
+    public void SessionSwitcher_PendingRefreshLifecycle_CancelsOnCloseReopenShutdown_AndObservesLateFailures()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var mediaSvc = new SwitchablePlaybackMediaService();
+            var settingsSvc = new Moxi.Core.Configuration.MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.LoadAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new Moxi.App.Services.ThemeService();
+            var sm = new Moxi.Core.Notch.NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new Moxi.Core.Clipboard.ClipboardHistory()),
+                new ShelfViewModel(new Moxi.Core.Shelf.FileShelf(), new StubShellService()),
+                new NotesViewModel(new Moxi.Core.Notes.NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new Moxi.Core.Timer.FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new Moxi.App.Services.SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new Moxi.Platform.Windows.TrayIconService();
+            using var hk = new Moxi.Platform.Windows.GlobalHotkeyService();
+            using var dpm = new Moxi.Platform.Windows.DisplayPowerMonitor();
+            var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, dpm, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+
+            try
+            {
+                mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
+                    "s1",
+                    MediaPlaybackState.Playing,
+                    new MediaTrack("Initial Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
+                    new MediaCapabilities(true, true, true, true)));
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Initial Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Initial Video"),
+                ]);
+                win.Show();
+                win.Activate();
+                vm.IsPinned = true;
+                sm.RequestExpand();
+                vm.ActiveTab = NotchTab.Media;
+                win.SettleMotionImmediately();
+                PumpStaDispatcher();
+
+                var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
+                var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
+                sessionMenu.StaysOpen = true;
+
+                // 1. Closing menu while >120ms refresh is still pending cancels that refresh's token.
+                var firstGate = new TaskCompletionSource();
+                CancellationToken firstToken = default;
+                mediaSvc.NextRefreshWithTokenAction = ct => { firstToken = ct; return firstGate.Task; };
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.True(sessionMenu.IsOpen);
+                Assert.False(firstToken.IsCancellationRequested);
+
+                sessionMenu.IsOpen = false;
+                WaitUntil(() => firstToken.IsCancellationRequested, timeoutMs: 1000);
+                Assert.True(firstToken.IsCancellationRequested);
+                firstGate.SetCanceled(firstToken);
+                PumpStaDispatcher();
+
+                // 2. Reopening while an older refresh is pending cancels the older token and ignores out-of-order updates.
+                var slowGate = new TaskCompletionSource();
+                CancellationToken slowToken = default;
+                mediaSvc.NextRefreshWithTokenAction = ct => { slowToken = ct; return slowGate.Task; };
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.False(slowToken.IsCancellationRequested);
+
+                var fastGate = new TaskCompletionSource();
+                CancellationToken fastToken = default;
+                mediaSvc.NextRefreshWithTokenAction = ct => { fastToken = ct; return fastGate.Task; };
+                sessionMenu.IsOpen = false;
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => slowToken.IsCancellationRequested, timeoutMs: 1000);
+                Assert.True(slowToken.IsCancellationRequested);
+                Assert.False(fastToken.IsCancellationRequested);
+
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Newer Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Newer Video"),
+                ]);
+                fastGate.SetResult();
+                slowGate.SetResult();
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                var headers = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
+                Assert.Contains(headers, h => h is not null && h.Contains("Newer Video", StringComparison.Ordinal));
+
+                // 3. Delayed failure after menu opens is observed cleanly without crashing.
+                sessionMenu.IsOpen = false;
+                WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
+                var failGate = new TaskCompletionSource();
+                mediaSvc.NextRefreshWithTokenAction = _ => failGate.Task;
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                failGate.SetException(new InvalidOperationException("Simulated delayed refresh error"));
+                PumpStaDispatcher();
+
+                // 4. Shutdown cancels any still-pending refresh token.
+                sessionMenu.IsOpen = false;
+                WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
+                var shutdownGate = new TaskCompletionSource();
+                CancellationToken shutdownToken = default;
+                mediaSvc.NextRefreshWithTokenAction = ct => { shutdownToken = ct; return shutdownGate.Task; };
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+
+                var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
+                WaitUntil(() => shutdownToken.IsCancellationRequested && exitTask.IsCompleted, timeoutMs: 2000);
+                Assert.True(shutdownToken.IsCancellationRequested);
+                Assert.True(exitTask.IsCompletedSuccessfully);
+                shutdownGate.TrySetCanceled(shutdownToken);
+            }
+            finally
+            {
+                if (win.IsLoaded)
+                {
+                    var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
+                    WaitUntil(() => exitTask.IsCompleted, timeoutMs: 2000);
+                }
+            }
+        });
+    }
+
     private static void WaitUntil(Func<bool> condition, int timeoutMs)
     {
-        PumpStaDispatcher();
         if (condition())
         {
             return;
@@ -510,7 +724,15 @@ public sealed class PremiumMediaPlayerTests
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
         {
-            PumpStaDispatcher(15);
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var timer = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(15),
+                System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => frame.Continue = false,
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            timer.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            timer.Stop();
         }
     }
 
@@ -594,6 +816,7 @@ public sealed class PremiumMediaPlayerTests
         public TaskCompletionSource? NextToggleGate { get; set; }
         public TaskCompletionSource? NextSkipNextGate { get; set; }
         public Func<Task>? NextRefreshAction { get; set; }
+        public Func<CancellationToken, Task>? NextRefreshWithTokenAction { get; set; }
         public bool RejectSeek { get; set; }
         public int ToggleCalls { get; private set; }
         public int SkipNextCalls { get; private set; }
@@ -657,6 +880,12 @@ public sealed class PremiumMediaPlayerTests
 
         public Task RefreshAsync(CancellationToken ct = default)
         {
+            if (NextRefreshWithTokenAction is { } withToken)
+            {
+                NextRefreshWithTokenAction = null;
+                return withToken(ct);
+            }
+
             var action = NextRefreshAction;
             NextRefreshAction = null;
             return action is not null ? action() : Task.CompletedTask;

@@ -110,6 +110,8 @@ public partial class MainWindow : Window
     private bool _animating;
     private DateTime _lastHoverExpandUtc;
     private CancellationTokenSource? _sessionSwitcherRefreshCts;
+    private long _sessionSwitcherGeneration;
+    private long _openedSessionMenuGeneration;
     private string? _lastSessionMenuSignature;
 
     public MainWindow(
@@ -349,9 +351,7 @@ public partial class MainWindow : Window
         _clipboardService.Dispose();
         _viewModel.Shelf.Dispose();
         _viewModel.Media.Dispose();
-        _sessionSwitcherRefreshCts?.Cancel();
-        _sessionSwitcherRefreshCts?.Dispose();
-        _sessionSwitcherRefreshCts = null;
+        CancelSessionSwitcherRefresh();
 
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
@@ -474,17 +474,33 @@ public partial class MainWindow : Window
         _mouseLeaveTimer.Stop();
         _hoverIntentTimer.Stop();
 
+        var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+        var existing = _viewModel.Shelf.GetNormalizedPathSet();
+        var (canAccept, message) = FileDragPolicy.ClassifyDropPreview(
+            paths,
+            _viewModel.Shelf.Count,
+            _viewModel.Shelf.MaxItems,
+            existing);
+
         if (_dragSession.Begin(_viewModel.ActiveTab, _viewModel.StateMachine.IsExpandedOrExpanding))
         {
             _viewModel.ActiveTab = NotchTab.Shelf;
+            _viewModel.Shelf.DropTargetText = message;
+            _viewModel.Shelf.IsDropTargetRejected = !canAccept;
             _viewModel.Shelf.IsDropTargetActive = true;
             if (_dragSession.ExpandedByDrag)
             {
                 _viewModel.StateMachine.RequestExpand();
             }
         }
+        else
+        {
+            _viewModel.Shelf.DropTargetText = message;
+            _viewModel.Shelf.IsDropTargetRejected = !canAccept;
+            _viewModel.Shelf.IsDropTargetActive = true;
+        }
 
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = canAccept ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
@@ -498,7 +514,7 @@ public partial class MainWindow : Window
         }
 
         _dragLeaveTimer.Stop();
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = _viewModel.Shelf.IsDropTargetRejected ? DragDropEffects.None : DragDropEffects.Copy;
         e.Handled = true;
     }
 
@@ -562,6 +578,7 @@ public partial class MainWindow : Window
 
         _dragSession.CompleteDrop();
         _viewModel.Shelf.IsDropTargetActive = false;
+        _viewModel.Shelf.IsDropTargetRejected = false;
         _viewModel.ActiveTab = NotchTab.Shelf;
 
         await _viewModel.Shelf.AddPathsAsync(paths);
@@ -578,6 +595,7 @@ public partial class MainWindow : Window
     {
         _dragLeaveTimer.Stop();
         _viewModel.Shelf.IsDropTargetActive = false;
+        _viewModel.Shelf.IsDropTargetRejected = false;
 
         if (!restoreTab)
         {
@@ -1629,40 +1647,91 @@ public partial class MainWindow : Window
     private async void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        var generation = ++_sessionSwitcherGeneration;
         CancelSessionSwitcherRefresh();
 
         var cts = new CancellationTokenSource();
         _sessionSwitcherRefreshCts = cts;
         var token = cts.Token;
+        Task? refreshTask = null;
 
         try
         {
-            var refreshTask = _viewModel.Media.RefreshAsync(token);
+            refreshTask = _viewModel.Media.RefreshAsync(token);
             if (!refreshTask.IsCompleted)
             {
                 await Task.WhenAny(refreshTask, Task.Delay(120, token));
             }
+            else
+            {
+                await refreshTask;
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || generation != _sessionSwitcherGeneration)
             {
+                if (refreshTask is not null)
+                {
+                    await ObserveAndDisposeSessionSwitcherRefreshAsync(refreshTask, cts);
+                }
+                else
+                {
+                    ClearAndDisposeSessionSwitcherCts(cts);
+                }
+
                 return;
             }
         }
 
         if (!Dispatcher.CheckAccess())
         {
-            await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(token));
-            return;
+            await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(generation, token));
+        }
+        else
+        {
+            CompleteSessionSwitcherOpen(generation, token);
         }
 
-        CompleteSessionSwitcherOpen(token);
+        if (refreshTask is not null)
+        {
+            await ObserveAndDisposeSessionSwitcherRefreshAsync(refreshTask, cts);
+        }
+        else
+        {
+            ClearAndDisposeSessionSwitcherCts(cts);
+        }
     }
 
-    private void CompleteSessionSwitcherOpen(CancellationToken token)
+    private async Task ObserveAndDisposeSessionSwitcherRefreshAsync(Task refreshTask, CancellationTokenSource cts)
     {
-        if (token.IsCancellationRequested || _isExiting)
+        try
+        {
+            await refreshTask;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // Expected when a newer session-switcher open, menu close, or shutdown cancels or outlives a refresh.
+        }
+        finally
+        {
+            ClearAndDisposeSessionSwitcherCts(cts);
+        }
+    }
+
+    private void ClearAndDisposeSessionSwitcherCts(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_sessionSwitcherRefreshCts, cts))
+        {
+            _sessionSwitcherRefreshCts = null;
+        }
+
+        cts.Dispose();
+    }
+
+    private void CompleteSessionSwitcherOpen(long generation, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || generation != _sessionSwitcherGeneration || _isExiting)
         {
             return;
         }
@@ -1673,6 +1742,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _openedSessionMenuGeneration = generation;
         SessionMenu.PlacementTarget = SessionSwitcherButton;
         SessionMenu.Closed -= OnSessionMenuClosed;
         SessionMenu.Closed += OnSessionMenuClosed;
@@ -1758,8 +1828,18 @@ public partial class MainWindow : Window
 
     private void OnSessionMenuClosed(object sender, RoutedEventArgs e)
     {
+        // Ignore stale Closed notifications from a previous menu opening when a newer menu is open.
+        if (SessionMenu.IsOpen)
+        {
+            return;
+        }
+
         SessionMenu.Closed -= OnSessionMenuClosed;
-        CancelSessionSwitcherRefresh();
+        if (_openedSessionMenuGeneration == _sessionSwitcherGeneration)
+        {
+            CancelSessionSwitcherRefresh();
+        }
+
         _lastSessionMenuSignature = null;
         if (SessionSwitcherButton.IsVisible)
         {
@@ -1769,9 +1849,8 @@ public partial class MainWindow : Window
 
     private void CancelSessionSwitcherRefresh()
     {
-        _sessionSwitcherRefreshCts?.Cancel();
-        _sessionSwitcherRefreshCts?.Dispose();
-        _sessionSwitcherRefreshCts = null;
+        var cts = Interlocked.Exchange(ref _sessionSwitcherRefreshCts, null);
+        cts?.Cancel();
     }
 
     private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding, bool isTabResizeOnly = false)
