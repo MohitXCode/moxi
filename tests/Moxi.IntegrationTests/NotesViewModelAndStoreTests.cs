@@ -420,12 +420,224 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task NotesViewModel_InPlaceReconciliation_PinnedRecentHeaders_AndClearSearch()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+        await vm.InitializeAsync();
+
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Pinned note\nImportant";
+        await vm.TogglePinActiveNoteCommand.ExecuteAsync(null);
+        await vm.BackToListCommand.ExecuteAsync(null);
+
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        vm.EditorText = "Recent note\nDetails";
+        await vm.SaveNowAsync();
+        await vm.BackToListCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, vm.VisibleNotes.Count);
+        Assert.True(vm.VisibleNotes[0].ShowSectionHeader);
+        Assert.Equal("Pinned", vm.VisibleNotes[0].SectionHeaderText);
+        Assert.True(vm.VisibleNotes[1].ShowSectionHeader);
+        Assert.Equal("Recent", vm.VisibleNotes[1].SectionHeaderText);
+
+        var pinnedItemRef = vm.VisibleNotes[0];
+        var recentItemRef = vm.VisibleNotes[1];
+
+        vm.SearchQuery = "Pinned";
+        var filteredItem = Assert.Single(vm.VisibleNotes);
+        Assert.Same(pinnedItemRef, filteredItem);
+
+        vm.ClearSearchCommand.Execute(null);
+        Assert.Equal(2, vm.VisibleNotes.Count);
+        Assert.Same(pinnedItemRef, vm.VisibleNotes[0]);
+        Assert.Equal(recentItemRef.Id, vm.VisibleNotes[1].Id);
+
+        var restoredRecent = vm.VisibleNotes[1];
+        vm.RefreshList();
+        Assert.Same(pinnedItemRef, vm.VisibleNotes[0]);
+        Assert.Same(restoredRecent, vm.VisibleNotes[1]);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_InitialLoading_GuardsDuplicateInitAndNavigation()
+    {
+        var loadGate = new TaskCompletionSource<NoteLoadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loadCalls = 0;
+        var store = new CustomLoadNoteStore(() =>
+        {
+            Interlocked.Increment(ref loadCalls);
+            return loadGate.Task;
+        });
+
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+        var init1 = vm.InitializeAsync();
+        var init2 = vm.InitializeAsync();
+        Assert.True(vm.IsLoading);
+        Assert.False(vm.CanCreateOrEdit);
+
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+        Assert.False(vm.IsEditing);
+
+        loadGate.SetResult(new NoteLoadResult([new Note(Guid.NewGuid(), "Loaded note\nBody", false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)]));
+        await Task.WhenAll(init1, init2);
+
+        Assert.Equal(1, loadCalls);
+        Assert.False(vm.IsLoading);
+        Assert.True(vm.CanCreateOrEdit);
+        Assert.Single(vm.VisibleNotes);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_CharacterLimit_Boundaries_AndUnicode()
+    {
+        var store = new InMemoryNoteStore();
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+
+        // 19,999 chars
+        vm.EditorText = new string('a', NoteOptions.DefaultMaxCharactersPerNote - 1);
+        Assert.False(vm.IsOverCharacterLimit);
+        Assert.True(await vm.SaveNowAsync());
+
+        // 20,000 chars with Unicode
+        vm.EditorText = new string('あ', NoteOptions.DefaultMaxCharactersPerNote);
+        Assert.False(vm.IsOverCharacterLimit);
+        Assert.True(await vm.SaveNowAsync());
+
+        // 20,001 chars -> preserved draft, save blocked, last valid persisted preserved
+        var over = new string('あ', NoteOptions.DefaultMaxCharactersPerNote + 1);
+        vm.EditorText = over;
+        Assert.True(vm.IsOverCharacterLimit);
+        Assert.Equal("Limit exceeded", vm.SaveStatusText);
+        Assert.Equal(over, vm.EditorText);
+        Assert.False(await vm.SaveNowAsync());
+        Assert.Equal(NoteOptions.DefaultMaxCharactersPerNote, store.SavedNotes[0].Content.Length);
+
+        // Back below limit recovers cleanly
+        vm.EditorText = "Recovered";
+        Assert.False(vm.IsOverCharacterLimit);
+        Assert.True(await vm.SaveNowAsync());
+        Assert.Equal("Saved", vm.SaveStatusText);
+    }
+
+    [Fact]
+    public async Task NotesViewModel_SaveStatus_AvoidsFlashingSavingOnKeystroke_AndOrdersRevisions()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var store = new BlockingNoteStore(entered, release);
+        using var vm = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 5000);
+        await vm.InitializeAsync();
+        await vm.CreateNoteCommand.ExecuteAsync(null);
+
+        vm.EditorText = "Draft A";
+        Assert.Equal(NoteSaveState.Saving, vm.SaveState);
+        Assert.Equal("Unsaved changes", vm.SaveStatusText);
+
+        var saveTask = vm.SaveNowAsync();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(2)));
+        vm.EditorText = "Draft B";
+        release.Set();
+        Assert.True(await saveTask);
+        Assert.False(vm.IsDirty);
+        Assert.Equal("Saved", vm.SaveStatusText);
+        Assert.Equal("Draft B", store.LastSaved[0].Content);
+    }
+
+    [Fact]
+    public void NotesControl_UndoIsolation_UnloadReload_AndDataContextReplacement()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var store = new InMemoryNoteStore();
+            using var vm1 = new NotesViewModel(new NoteBook(), store, autosaveDebounceMs: 0);
+            vm1.InitializeAsync().GetAwaiter().GetResult();
+
+            var control = new Moxi.App.Controls.NotesControl { DataContext = vm1, Width = 380, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 400,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+
+                // Note A: create user undo entry via TextBox.
+                vm1.CreateNoteCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                control.UpdateLayout();
+                var editor = (System.Windows.Controls.TextBox)control.FindName("EditorBox");
+                editor.Focus();
+                editor.BeginChange();
+                editor.SelectedText = "Secret Note A";
+                editor.EndChange();
+                Assert.True(editor.CanUndo);
+
+                // Switch to Note B: undo stack must be cleared so Ctrl+Z cannot recover Note A.
+                vm1.BackToListCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                vm1.CreateNoteCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                Assert.False(editor.CanUndo);
+
+                // Edit Note B then delete it -> undo stack cleared.
+                editor.Focus();
+                editor.BeginChange();
+                editor.SelectedText = "Note B";
+                editor.EndChange();
+                Assert.True(editor.CanUndo);
+                vm1.RequestDeleteCommand.Execute(null);
+                vm1.ConfirmDeleteCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                Assert.False(editor.CanUndo);
+
+                // Unload and reload control with same DataContext -> still tracks undo isolation.
+                host.Content = null;
+                host.UpdateLayout();
+                host.Content = control;
+                host.UpdateLayout();
+                vm1.CreateNoteCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                control.UpdateLayout();
+                editor.Focus();
+                editor.BeginChange();
+                editor.SelectedText = "Reloaded edit";
+                editor.EndChange();
+                Assert.True(editor.CanUndo);
+                vm1.BackToListCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                Assert.False(editor.CanUndo);
+
+                // Replace DataContext -> undo stack cleared.
+                using var vm2 = new NotesViewModel(new NoteBook(), new InMemoryNoteStore(), autosaveDebounceMs: 0);
+                vm2.InitializeAsync().GetAwaiter().GetResult();
+                vm2.CreateNoteCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                control.DataContext = vm2;
+                Assert.False(editor.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
         {
             Directory.Delete(_tempDir, recursive: true);
         }
+    }
+
+    private sealed class CustomLoadNoteStore(Func<Task<NoteLoadResult>> loadFunc) : INoteStore
+    {
+        public Task<NoteLoadResult> LoadAsync(CancellationToken cancellationToken = default) => loadFunc();
+        public Task SaveAsync(IReadOnlyList<Note> notes, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class FailingProtector : INoteProtector
