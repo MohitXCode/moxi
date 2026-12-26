@@ -494,7 +494,7 @@ public sealed class ClipboardViewModelTests
 
                 host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Assert.Same(vm.Entries[^1], vm.SelectedEntry);
-                Assert.True(listSv.VerticalOffset > 0);
+                Assert.True(listSv.VerticalOffset > 0, $"Expected VerticalOffset > 0, got VerticalOffset={listSv.VerticalOffset}, ScrollableHeight={listSv.ScrollableHeight}, IsLoaded={control.IsLoaded}");
 
                 // Repeated Up returns to first entry and scrolls viewport back to top.
                 for (var i = 0; i < 24; i++)
@@ -517,6 +517,129 @@ public sealed class ClipboardViewModelTests
                 vm.ConfirmClearCommand.Execute(null);
                 host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClipboardControl_ReloadWithUnchangedDataContext_AndReplacement_PreserveScrollingAndUndoCleanup()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeClipboardService();
+            using var vm1 = new ClipboardViewModel(service, new ClipboardHistory());
+            vm1.EnableCommand.Execute(null);
+            for (var i = 1; i <= 25; i++)
+            {
+                service.Emit($"Reload item #{i:00} — synthetic payload");
+            }
+
+            var control = new Moxi.App.Controls.ClipboardControl { DataContext = vm1, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                // Unload and reload twice with the exact same DataContext (DataContextChanged does not re-fire).
+                for (var cycle = 0; cycle < 2; cycle++)
+                {
+                    host.Content = null;
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    host.Content = control;
+                    host.UpdateLayout();
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                // Keyboard scrolling must still work after reload with unchanged DataContext.
+                var entriesList = (System.Windows.Controls.ListBox)control.FindName("EntriesList");
+                var listSv = FindVisualChild<System.Windows.Controls.ScrollViewer>(entriesList)!;
+                Assert.NotNull(listSv);
+                vm1.SelectedEntry = vm1.Entries[0];
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                for (var i = 0; i < 24; i++)
+                {
+                    vm1.MoveSelection(1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm1.Entries[^1], vm1.SelectedEntry);
+                Assert.True(listSv.VerticalOffset > 0);
+
+                for (var i = 0; i < 24; i++)
+                {
+                    vm1.MoveSelection(-1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm1.Entries[0], vm1.SelectedEntry);
+                Assert.Equal(0, listSv.VerticalOffset);
+
+                // Clear history after reload must flush SearchBox undo stack (Ctrl+Z cannot recover query).
+                var searchBox = (System.Windows.Controls.TextBox)control.FindName("SearchBox");
+                searchBox.Focus();
+                searchBox.AppendText("reload-clear-query");
+                vm1.SearchQuery = "reload-clear-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.RequestClearCommand.Execute(null);
+                vm1.ConfirmClearCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+                Assert.False(searchBox.Undo());
+                Assert.Equal(string.Empty, searchBox.Text);
+
+                // Disable and erase after reload must also flush SearchBox undo stack.
+                searchBox.AppendText("reload-disable-query");
+                vm1.SearchQuery = "reload-disable-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.RequestDisableCommand.Execute(null);
+                vm1.ConfirmDisableCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Equal(string.Empty, searchBox.Text);
+                Assert.False(searchBox.CanUndo);
+                Assert.False(searchBox.Undo());
+                Assert.Equal(string.Empty, searchBox.Text);
+
+                // Replace DataContext -> old VM is detached, new VM works cleanly.
+                using var vm2 = new ClipboardViewModel(service, new ClipboardHistory());
+                vm2.EnableCommand.Execute(null);
+                service.Emit("vm2-entry");
+                control.DataContext = vm2;
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                searchBox.AppendText("vm2-query");
+                vm2.SearchQuery = "vm2-query";
+                Assert.True(searchBox.CanUndo);
+
+                vm1.ConfirmClearCommand.Execute(null); // old VM event must not affect control
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal("vm2-query", searchBox.Text);
+
+                vm2.ConfirmDisableCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Assert.Equal(string.Empty, searchBox.Text);
                 Assert.False(searchBox.CanUndo);
             }

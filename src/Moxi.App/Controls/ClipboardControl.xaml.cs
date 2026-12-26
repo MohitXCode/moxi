@@ -14,6 +14,7 @@ public partial class ClipboardControl : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ConfirmClearButton.IsVisibleChanged += (_, e) =>
         {
@@ -48,18 +49,34 @@ public partial class ClipboardControl : UserControl
         }
     }
 
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachVm(DataContext as ClipboardViewModel);
+    }
+
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         DetachVm();
-        if (e.NewValue is ClipboardViewModel vm)
+        if (IsLoaded)
         {
-            _subscribedVm = vm;
-            vm.PropertyChanged += OnViewModelPropertyChanged;
-            vm.HistoryClearedOrDisabled += OnHistoryClearedOrDisabled;
+            AttachVm(e.NewValue as ClipboardViewModel);
         }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e) => DetachVm();
+
+    private void AttachVm(ClipboardViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_subscribedVm, vm))
+        {
+            return;
+        }
+
+        DetachVm();
+        _subscribedVm = vm;
+        vm.PropertyChanged += OnViewModelPropertyChanged;
+        vm.HistoryClearedOrDisabled += OnHistoryClearedOrDisabled;
+    }
 
     private void DetachVm()
     {
@@ -77,8 +94,80 @@ public partial class ClipboardControl : UserControl
             && _subscribedVm?.SelectedEntry is { } selected
             && EntriesList.IsVisible)
         {
-            EntriesList.ScrollIntoView(selected);
+            ScrollSelectedEntryIntoView(selected);
         }
+    }
+
+    private void ScrollSelectedEntryIntoView(ClipboardEntryItem selected)
+    {
+        var idx = EntriesList.Items.IndexOf(selected);
+        if (idx < 0 || FindScrollViewer(EntriesList) is not { } sv)
+        {
+            EntriesList.ScrollIntoView(selected);
+            return;
+        }
+
+        if (sv.ScrollableHeight <= 0 || sv.ViewportHeight <= 0)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+            {
+                if (_subscribedVm?.SelectedEntry is { } current && EntriesList.IsVisible)
+                {
+                    ScrollSelectedEntryIntoViewCore(current);
+                }
+            });
+            return;
+        }
+
+        ScrollSelectedEntryIntoViewCore(selected);
+    }
+
+    private void ScrollSelectedEntryIntoViewCore(ClipboardEntryItem selected)
+    {
+        var idx = EntriesList.Items.IndexOf(selected);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        if (FindScrollViewer(EntriesList) is { ScrollableHeight: > 0 } sv)
+        {
+            // Scroll the ListBox ScrollViewer directly so virtualized containers stay reliable across Unload/Reload cycles.
+            if (idx < sv.VerticalOffset)
+            {
+                sv.ScrollToVerticalOffset(idx);
+                sv.UpdateLayout();
+            }
+            else if (sv.ViewportHeight > 0 && idx >= sv.VerticalOffset + sv.ViewportHeight)
+            {
+                sv.ScrollToVerticalOffset(Math.Min(sv.ScrollableHeight, idx - sv.ViewportHeight + 1));
+                sv.UpdateLayout();
+            }
+
+            return;
+        }
+
+        EntriesList.ScrollIntoView(selected);
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv)
+            {
+                return sv;
+            }
+
+            var nested = FindScrollViewer(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private void OnHistoryClearedOrDisabled(object? sender, EventArgs e)
