@@ -457,22 +457,19 @@ public sealed class PremiumMediaPlayerTests
             var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
             sessionMenu.StaysOpen = true;
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            PumpStaDispatcher();
+            WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
             Assert.True(sessionMenu.IsOpen);
             var headers1 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
             Assert.Contains(headers1, h => h is not null && h.Contains("Updated Chrome Title", StringComparison.Ordinal));
             sessionMenu.IsOpen = false;
-            PumpStaDispatcher();
+            WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
 
             // Delayed refresh (>120ms) opens responsively, then updates live when a session is removed and title clears.
             var delayedRefreshGate = new TaskCompletionSource();
             mediaSvc.NextRefreshAction = () => delayedRefreshGate.Task;
             switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            for (var i = 0; i < 40 && !sessionMenu.IsOpen; i++)
-            {
-                PumpStaDispatcher(30);
-            }
+            WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
 
             Assert.True(sessionMenu.IsOpen);
 
@@ -481,25 +478,40 @@ public sealed class PremiumMediaPlayerTests
                 new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, string.Empty),
             ]);
             delayedRefreshGate.SetResult();
-            PumpStaDispatcher();
+            WaitUntil(() => sessionMenu.Items.Count == 1, timeoutMs: 2000);
 
             var headers2 = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
             Assert.Single(headers2);
             Assert.Contains("Spotify (Playing)", headers2[0], StringComparison.Ordinal);
 
             sessionMenu.IsOpen = false;
-            PumpStaDispatcher();
+            WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
 
             // Production shutdown verification: invoke MainWindow.ExitApplicationCoreAsync(shutdownApplication: false)
             // so ShutdownCoordinator + Close() + OnWindowClosed run without tearing down the shared test Application.
             var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
-            PumpStaDispatcher(50);
+            WaitUntil(() => exitTask.IsCompleted, timeoutMs: 2000);
             Assert.True(exitTask.IsCompletedSuccessfully);
             Assert.True(exitTask.Result);
 
             Assert.Equal(0, mediaSvc.SnapshotSubscriberCount);
             Assert.Equal(0, mediaSvc.SessionsSubscriberCount);
         });
+    }
+
+    private static void WaitUntil(Func<bool> condition, int timeoutMs)
+    {
+        PumpStaDispatcher();
+        if (condition())
+        {
+            return;
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
+        {
+            PumpStaDispatcher(15);
+        }
     }
 
     private static void PumpStaDispatcher(int delayMs = 0)
