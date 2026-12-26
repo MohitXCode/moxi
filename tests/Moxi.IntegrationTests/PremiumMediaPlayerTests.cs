@@ -499,6 +499,90 @@ public sealed class PremiumMediaPlayerTests
         });
     }
 
+    [Fact]
+    public void SessionSwitcher_StaleClosedEventDuringRapidReopen_DoesNotCancelNewerRefresh()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var mediaSvc = new SwitchablePlaybackMediaService();
+            mediaSvc.SetSessions(
+            [
+                new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "First Song"),
+                new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "First Video"),
+            ]);
+            mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
+                "s1",
+                MediaPlaybackState.Playing,
+                new MediaTrack("First Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
+                new MediaCapabilities(true, true, true, true)));
+
+            var settingsSvc = new Moxi.Core.Configuration.MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.LoadAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new Moxi.App.Services.ThemeService();
+            var sm = new Moxi.Core.Notch.NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new Moxi.Core.Clipboard.ClipboardHistory()),
+                new ShelfViewModel(new Moxi.Core.Shelf.FileShelf(), new StubShellService()),
+                new NotesViewModel(new Moxi.Core.Notes.NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new Moxi.Core.Timer.FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new Moxi.App.Services.SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new Moxi.Platform.Windows.TrayIconService();
+            using var hk = new Moxi.Platform.Windows.GlobalHotkeyService();
+            using var dpm = new Moxi.Platform.Windows.DisplayPowerMonitor();
+            var win = new Moxi.App.Views.MainWindow(vm, winSvc, tray, hk, dpm, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+
+            try
+            {
+                win.Show();
+                win.Activate();
+                sm.RequestExpand();
+                vm.ActiveTab = NotchTab.Media;
+                win.SettleMotionImmediately();
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "First Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "First Video"),
+                ]);
+                PumpStaDispatcher();
+
+                var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
+                var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
+                sessionMenu.StaysOpen = true;
+
+                // Open first menu, then close and immediately reopen without pumping Closed first.
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.True(sessionMenu.IsOpen);
+
+                var secondGate = new TaskCompletionSource();
+                mediaSvc.NextRefreshAction = () => secondGate.Task;
+                sessionMenu.IsOpen = false;
+                switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+                mediaSvc.SetSessions(
+                [
+                    new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Reopened Song"),
+                    new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Reopened Video"),
+                ]);
+                secondGate.SetResult();
+
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                Assert.True(sessionMenu.IsOpen);
+                var headers = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
+                Assert.Contains(headers, h => h is not null && h.Contains("Reopened Video", StringComparison.Ordinal));
+            }
+            finally
+            {
+                win.ExitApplicationCoreAsync(shutdownApplication: false);
+            }
+        });
+    }
+
     private static void WaitUntil(Func<bool> condition, int timeoutMs)
     {
         PumpStaDispatcher();

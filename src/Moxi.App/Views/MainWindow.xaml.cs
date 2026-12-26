@@ -110,6 +110,8 @@ public partial class MainWindow : Window
     private bool _animating;
     private DateTime _lastHoverExpandUtc;
     private CancellationTokenSource? _sessionSwitcherRefreshCts;
+    private long _sessionSwitcherGeneration;
+    private long _openedSessionMenuGeneration;
     private string? _lastSessionMenuSignature;
 
     public MainWindow(
@@ -1647,9 +1649,10 @@ public partial class MainWindow : Window
     private async void OnSessionSwitcherClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        var generation = ++_sessionSwitcherGeneration;
         CancelSessionSwitcherRefresh();
 
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _sessionSwitcherRefreshCts = cts;
         var token = cts.Token;
 
@@ -1663,24 +1666,31 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || generation != _sessionSwitcherGeneration)
             {
                 return;
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_sessionSwitcherRefreshCts, cts))
+            {
+                _sessionSwitcherRefreshCts = null;
             }
         }
 
         if (!Dispatcher.CheckAccess())
         {
-            await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(token));
+            await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(generation, token));
             return;
         }
 
-        CompleteSessionSwitcherOpen(token);
+        CompleteSessionSwitcherOpen(generation, token);
     }
 
-    private void CompleteSessionSwitcherOpen(CancellationToken token)
+    private void CompleteSessionSwitcherOpen(long generation, CancellationToken token)
     {
-        if (token.IsCancellationRequested || _isExiting)
+        if (token.IsCancellationRequested || generation != _sessionSwitcherGeneration || _isExiting)
         {
             return;
         }
@@ -1691,6 +1701,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _openedSessionMenuGeneration = generation;
         SessionMenu.PlacementTarget = SessionSwitcherButton;
         SessionMenu.Closed -= OnSessionMenuClosed;
         SessionMenu.Closed += OnSessionMenuClosed;
@@ -1777,7 +1788,12 @@ public partial class MainWindow : Window
     private void OnSessionMenuClosed(object sender, RoutedEventArgs e)
     {
         SessionMenu.Closed -= OnSessionMenuClosed;
-        CancelSessionSwitcherRefresh();
+        // Ignore stale Closed notifications from a previous menu opening after a newer click has started.
+        if (_openedSessionMenuGeneration == _sessionSwitcherGeneration && !SessionMenu.IsOpen)
+        {
+            CancelSessionSwitcherRefresh();
+        }
+
         _lastSessionMenuSignature = null;
         if (SessionSwitcherButton.IsVisible)
         {
@@ -1787,9 +1803,8 @@ public partial class MainWindow : Window
 
     private void CancelSessionSwitcherRefresh()
     {
-        _sessionSwitcherRefreshCts?.Cancel();
-        _sessionSwitcherRefreshCts?.Dispose();
-        _sessionSwitcherRefreshCts = null;
+        var cts = Interlocked.Exchange(ref _sessionSwitcherRefreshCts, null);
+        cts?.Cancel();
     }
 
     private void AnimateSurface(double toWidth, double toHeight, double toRadius, bool expanding, bool isTabResizeOnly = false)
