@@ -41,6 +41,15 @@ public partial class NotesControl : UserControl
         EditorBox.IsUndoEnabled = true;
     }
 
+    /// <summary>
+    /// Clears WPF's search TextBox undo stack so Ctrl+Z cannot recover cleared/reset search queries.
+    /// </summary>
+    internal void ResetSearchUndoHistory()
+    {
+        SearchBox.IsUndoEnabled = false;
+        SearchBox.IsUndoEnabled = true;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         AttachViewModel(DataContext as NotesViewModel);
@@ -50,12 +59,14 @@ public partial class NotesControl : UserControl
     {
         DetachViewModel();
         ResetEditorUndoHistory();
+        ResetSearchUndoHistory();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         DetachViewModel();
         ResetEditorUndoHistory();
+        ResetSearchUndoHistory();
         if (IsLoaded)
         {
             AttachViewModel(e.NewValue as NotesViewModel);
@@ -124,26 +135,37 @@ public partial class NotesControl : UserControl
             // Ensure undo stack is cleared if notes are deleted/reset while editor is inactive.
             ResetEditorUndoHistory();
         }
+        else if (e.PropertyName == nameof(NotesViewModel.SearchQuery) && string.IsNullOrEmpty(vm.SearchQuery) && !SearchBox.IsKeyboardFocused)
+        {
+            // Ensure Ctrl+Z cannot recover a search query cleared by ClearSearch or DeleteAllNotesAsync.
+            ResetSearchUndoHistory();
+        }
     }
 
     private void RestoreListFocus(NotesViewModel vm)
     {
         if (vm.SelectedIndex >= 0 && vm.SelectedIndex < NotesListControl.Items.Count)
         {
-            if (NotesListControl.ItemContainerGenerator.ContainerFromIndex(vm.SelectedIndex) is DependencyObject container)
+            NotesListControl.ScrollIntoView(NotesListControl.Items[vm.SelectedIndex]);
+            if (NotesListControl.ItemContainerGenerator.ContainerFromIndex(vm.SelectedIndex) is ListBoxItem item && item.Focusable)
             {
-                var btn = FindVisualChild<Button>(container);
-                if (btn is not null && btn.Focusable)
-                {
-                    btn.Focus();
-                    return;
-                }
+                item.Focus();
+                return;
             }
         }
 
         if (NewNoteButton.IsVisible && NewNoteButton.IsEnabled)
         {
             NewNoteButton.Focus();
+        }
+    }
+
+    private void OnNoteRowMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: NoteListItemViewModel item } && DataContext is NotesViewModel vm)
+        {
+            _ = vm.OpenNoteCommand.ExecuteAsync(item);
+            e.Handled = true;
         }
     }
 
@@ -245,22 +267,20 @@ public partial class NotesControl : UserControl
             return;
         }
 
-        if (vm.SelectedIndex == 0)
+        var sv = FindVisualChild<ScrollViewer>(NotesListControl);
+        if (vm.SelectedIndex == 0 && sv is not null)
         {
-            NotesListScrollViewer.ScrollToTop();
+            sv.ScrollToTop();
             return;
         }
 
-        if (vm.SelectedIndex == NotesListControl.Items.Count - 1)
+        if (vm.SelectedIndex == NotesListControl.Items.Count - 1 && sv is not null)
         {
-            NotesListScrollViewer.ScrollToBottom();
+            sv.ScrollToBottom();
             return;
         }
 
-        if (NotesListControl.ItemContainerGenerator.ContainerFromIndex(vm.SelectedIndex) is FrameworkElement el)
-        {
-            el.BringIntoView();
-        }
+        NotesListControl.ScrollIntoView(NotesListControl.Items[vm.SelectedIndex]);
     }
 
     private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
