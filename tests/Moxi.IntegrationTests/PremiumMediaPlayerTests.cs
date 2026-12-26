@@ -438,8 +438,9 @@ public sealed class PremiumMediaPlayerTests
 
             win.Show();
             win.Activate();
-            PumpStaDispatcher();
+            sm.RequestExpand();
             vm.ActiveTab = NotchTab.Media;
+            win.SettleMotionImmediately();
             PumpStaDispatcher();
 
             // Fast refresh updates inactive title before menu opens.
