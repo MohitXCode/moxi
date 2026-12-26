@@ -22,6 +22,8 @@ public sealed class FocusTimerEngine
     private DateTimeOffset? _endsAtUtc;
     private string? _activeSessionId;
     private string? _lastCompletedSessionId;
+    private DateOnly _cachedLocalDate;
+    private string _cachedDateKey = string.Empty;
 
     public FocusTimerEngine(TimeProvider? timeProvider = null, Func<DateOnly>? localDateProvider = null)
     {
@@ -29,7 +31,7 @@ public sealed class FocusTimerEngine
         _localDateProvider = localDateProvider ?? (() => DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
         _duration = _options.GetDuration(FocusPhase.Focus);
         _remaining = _duration;
-        _stats = _stats.RolloverForDate(_localDateProvider());
+        _stats = RolloverStatsLocked();
     }
 
     public FocusTimerOptions Options
@@ -43,7 +45,7 @@ public sealed class FocusTimerEngine
         {
             lock (_gate)
             {
-                _stats = _stats.RolloverForDate(_localDateProvider());
+                _stats = RolloverStatsLocked();
                 return _stats;
             }
         }
@@ -91,7 +93,7 @@ public sealed class FocusTimerEngine
     {
         lock (_gate)
         {
-            _stats = _stats.RolloverForDate(_localDateProvider());
+            _stats = RolloverStatsLocked();
             var rem = ComputeRemainingLocked();
             return new FocusTimerSnapshot
             {
@@ -120,7 +122,8 @@ public sealed class FocusTimerEngine
         lock (_gate)
         {
             _options = (snapshot.Options ?? new FocusTimerOptions()).Sanitize();
-            _stats = (snapshot.Stats ?? new FocusSessionStats()).RolloverForDate(_localDateProvider());
+            _stats = (snapshot.Stats ?? new FocusSessionStats());
+            _stats = RolloverStatsLocked();
             _phase = Enum.IsDefined(snapshot.Phase) ? snapshot.Phase : FocusPhase.Focus;
             _lastCompletedSessionId = snapshot.LastCompletedSessionId;
 
@@ -324,7 +327,8 @@ public sealed class FocusTimerEngine
     {
         lock (_gate)
         {
-            _stats = FocusSessionStats.Reset().RolloverForDate(_localDateProvider());
+            _stats = FocusSessionStats.Reset();
+            _stats = RolloverStatsLocked();
         }
     }
 
@@ -389,6 +393,20 @@ public sealed class FocusTimerEngine
             _remaining = monotonicRemaining;
             return null;
         }
+    }
+
+    private FocusSessionStats RolloverStatsLocked()
+    {
+        var today = _localDateProvider();
+        if (today != _cachedLocalDate || string.IsNullOrEmpty(_cachedDateKey))
+        {
+            _cachedLocalDate = today;
+            _cachedDateKey = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return string.Equals(_stats.TodayDateKey, _cachedDateKey, StringComparison.Ordinal)
+            ? _stats
+            : _stats with { TodayDateKey = _cachedDateKey, TodaySessions = 0, TodayMinutes = 0 };
     }
 
     private TimeSpan ComputeRemainingLocked()
