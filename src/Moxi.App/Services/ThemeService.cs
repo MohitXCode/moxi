@@ -236,9 +236,14 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", Color.FromArgb(palette.HoverSurface.A, palette.HoverSurface.R, palette.HoverSurface.G, palette.HoverSurface.B));
         SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", Color.FromArgb(palette.PressedSurface.A, palette.PressedSurface.R, palette.PressedSurface.G, palette.PressedSurface.B));
         SetFrozenBrush(resources, "MoxiScrollThumbBrush", Color.FromArgb(palette.ScrollThumb.A, palette.ScrollThumb.R, palette.ScrollThumb.G, palette.ScrollThumb.B));
-        SetFrozenBrush(resources, "MoxiSuccessBrush", Color.FromRgb(0x4A, 0xDE, 0x80));
-        SetFrozenBrush(resources, "MoxiWarningBrush", Color.FromRgb(0xFB, 0xBF, 0x24));
-        SetFrozenBrush(resources, "MoxiErrorBrush", Color.FromRgb(0xFB, 0x71, 0x85));
+        var bgRgb = (notchBg.R, notchBg.G, notchBg.B);
+        var success = ColorContrast.EnsureContrast((0x4A, 0xDE, 0x80), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var warning = ColorContrast.EnsureContrast((0xFB, 0xBF, 0x24), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var error = ColorContrast.EnsureContrast((0xFB, 0x71, 0x85), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+
+        SetFrozenBrush(resources, "MoxiSuccessBrush", Color.FromRgb(success.R, success.G, success.B));
+        SetFrozenBrush(resources, "MoxiWarningBrush", Color.FromRgb(warning.R, warning.G, warning.B));
+        SetFrozenBrush(resources, "MoxiErrorBrush", Color.FromRgb(error.R, error.G, error.B));
         SetFrozenBrush(resources, "MoxiInfoBrush", accent);
     }
 

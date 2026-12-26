@@ -204,7 +204,8 @@
                    FontSize="10.5"
                    Foreground="{DynamicResource MoxiErrorBrush}"
                    TextAlignment="Center"
-                   TextTrimming="CharacterEllipsis" />
+                   TextWrapping="Wrap"
+                   ToolTip="{Binding ErrorMessage}" />
       </Border>
 
       <!-- Hero row: Compact progress ring | Tabular countdown + phase + cycle dots | Playback controls -->
@@ -218,7 +219,7 @@
 
         <!-- Compact native circular progress ring -->
         <Grid Grid.Column="0" Width="62" Height="62" VerticalAlignment="Center">
-          <Ellipse Stroke="{DynamicResource MoxiSecondarySurfaceBrush}"
+          <Ellipse Stroke="{DynamicResource MoxiSubtleBorderBrush}"
                    StrokeThickness="4.5"
                    Fill="Transparent" />
           <Path x:Name="ProgressArc"
@@ -265,9 +266,12 @@
                     <Ellipse.Style>
                       <Style TargetType="Ellipse">
                         <Setter Property="Fill" Value="{DynamicResource MoxiSecondarySurfaceBrush}" />
+                        <Setter Property="Stroke" Value="{DynamicResource MoxiSubtleBorderBrush}" />
+                        <Setter Property="StrokeThickness" Value="1" />
                         <Style.Triggers>
                           <DataTrigger Binding="{Binding IsCompleted}" Value="True">
                             <Setter Property="Fill" Value="{DynamicResource MoxiAccentBrush}" />
+                            <Setter Property="Stroke" Value="{DynamicResource MoxiAccentBrush}" />
                           </DataTrigger>
                         </Style.Triggers>
                       </Style>
@@ -443,7 +447,7 @@
       <!-- Footer: daily stats + deferred feedback + sound toggle + reset stats + preferences -->
       <Border Grid.Row="3" BorderBrush="{DynamicResource MoxiDividerBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0">
         <Grid>
-          <DockPanel LastChildFill="False">
+          <DockPanel LastChildFill="True">
             <DockPanel.Style>
               <Style TargetType="DockPanel">
                 <Setter Property="Visibility" Value="Visible" />
@@ -454,19 +458,6 @@
                 </Style.Triggers>
               </Style>
             </DockPanel.Style>
-            <TextBlock DockPanel.Dock="Left"
-                       Text="{Binding StatsSummaryText}"
-                       Style="{StaticResource MoxiCaptionStyle}"
-                       VerticalAlignment="Center" />
-            <TextBlock DockPanel.Dock="Left"
-                       Text="{Binding FeedbackText}"
-                       Style="{StaticResource MoxiCaptionStyle}"
-                       Foreground="{DynamicResource MoxiAccentBrush}"
-                       Margin="8,0,6,0"
-                       VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis"
-                       AutomationProperties.LiveSetting="Polite"
-                       Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
             <Button x:Name="SettingsButton"
                     DockPanel.Dock="Right"
                     Style="{StaticResource MoxiIconButtonStyle}"
@@ -508,6 +499,18 @@
                     Margin="0,0,6,0"
                     FontSize="10.5"
                     AutomationProperties.Name="Reset focus statistics" />
+            <TextBlock DockPanel.Dock="Left"
+                       Text="{Binding StatsSummaryText}"
+                       Style="{StaticResource MoxiCaptionStyle}"
+                       VerticalAlignment="Center" />
+            <TextBlock Text="{Binding FeedbackText}"
+                       Style="{StaticResource MoxiCaptionStyle}"
+                       Foreground="{DynamicResource MoxiAccentBrush}"
+                       Margin="8,0,6,0"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding HasFeedback, Converter={StaticResource BoolToVis}}" />
           </DockPanel>
 
           <DockPanel LastChildFill="False" Visibility="{Binding IsConfirmingResetStats, Converter={StaticResource BoolToVis}}">
@@ -536,7 +539,7 @@
               Margin="0,0,0,4"
               AutomationProperties.LiveSetting="Polite"
               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-        <TextBlock Text="{Binding ErrorMessage}" FontFamily="{StaticResource MoxiFontFamily}" FontSize="10.5" Foreground="{DynamicResource MoxiErrorBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding ErrorMessage}" FontFamily="{StaticResource MoxiFontFamily}" FontSize="10.5" Foreground="{DynamicResource MoxiErrorBrush}" TextAlignment="Center" TextWrapping="Wrap" ToolTip="{Binding ErrorMessage}" />
       </Border>
 
       <StackPanel Grid.Row="1" VerticalAlignment="Center">
