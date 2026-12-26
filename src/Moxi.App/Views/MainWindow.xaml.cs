@@ -351,9 +351,7 @@ public partial class MainWindow : Window
         _clipboardService.Dispose();
         _viewModel.Shelf.Dispose();
         _viewModel.Media.Dispose();
-        _sessionSwitcherRefreshCts?.Cancel();
-        _sessionSwitcherRefreshCts?.Dispose();
-        _sessionSwitcherRefreshCts = null;
+        CancelSessionSwitcherRefresh();
 
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
@@ -1652,40 +1650,83 @@ public partial class MainWindow : Window
         var generation = ++_sessionSwitcherGeneration;
         CancelSessionSwitcherRefresh();
 
-        using var cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
         _sessionSwitcherRefreshCts = cts;
         var token = cts.Token;
+        Task? refreshTask = null;
 
         try
         {
-            var refreshTask = _viewModel.Media.RefreshAsync(token);
+            refreshTask = _viewModel.Media.RefreshAsync(token);
             if (!refreshTask.IsCompleted)
             {
                 await Task.WhenAny(refreshTask, Task.Delay(120, token));
+            }
+            else
+            {
+                await refreshTask;
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             if (token.IsCancellationRequested || generation != _sessionSwitcherGeneration)
             {
+                if (refreshTask is not null)
+                {
+                    await ObserveAndDisposeSessionSwitcherRefreshAsync(refreshTask, cts);
+                }
+                else
+                {
+                    ClearAndDisposeSessionSwitcherCts(cts);
+                }
+
                 return;
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_sessionSwitcherRefreshCts, cts))
-            {
-                _sessionSwitcherRefreshCts = null;
             }
         }
 
         if (!Dispatcher.CheckAccess())
         {
             await Dispatcher.InvokeAsync(() => CompleteSessionSwitcherOpen(generation, token));
-            return;
+        }
+        else
+        {
+            CompleteSessionSwitcherOpen(generation, token);
         }
 
-        CompleteSessionSwitcherOpen(generation, token);
+        if (refreshTask is not null)
+        {
+            await ObserveAndDisposeSessionSwitcherRefreshAsync(refreshTask, cts);
+        }
+        else
+        {
+            ClearAndDisposeSessionSwitcherCts(cts);
+        }
+    }
+
+    private async Task ObserveAndDisposeSessionSwitcherRefreshAsync(Task refreshTask, CancellationTokenSource cts)
+    {
+        try
+        {
+            await refreshTask;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // Expected when a newer session-switcher open, menu close, or shutdown cancels or outlives a refresh.
+        }
+        finally
+        {
+            ClearAndDisposeSessionSwitcherCts(cts);
+        }
+    }
+
+    private void ClearAndDisposeSessionSwitcherCts(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_sessionSwitcherRefreshCts, cts))
+        {
+            _sessionSwitcherRefreshCts = null;
+        }
+
+        cts.Dispose();
     }
 
     private void CompleteSessionSwitcherOpen(long generation, CancellationToken token)
@@ -1787,9 +1828,14 @@ public partial class MainWindow : Window
 
     private void OnSessionMenuClosed(object sender, RoutedEventArgs e)
     {
+        // Ignore stale Closed notifications from a previous menu opening when a newer menu is open.
+        if (SessionMenu.IsOpen)
+        {
+            return;
+        }
+
         SessionMenu.Closed -= OnSessionMenuClosed;
-        // Ignore stale Closed notifications from a previous menu opening after a newer click has started.
-        if (_openedSessionMenuGeneration == _sessionSwitcherGeneration && !SessionMenu.IsOpen)
+        if (_openedSessionMenuGeneration == _sessionSwitcherGeneration)
         {
             CancelSessionSwitcherRefresh();
         }
