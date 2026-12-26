@@ -260,6 +260,153 @@ public sealed class ShelfViewModelTests : IDisposable
         Assert.Equal("Unsupported location", vm.FeedbackText);
     }
 
+    [Fact]
+    public void DuplicateFilenames_AccessDenied_AndRemovalSelectionSurvival_BehavePredictably()
+    {
+        var service = new FakeShellFileService
+        {
+            UnavailablePaths = { @"C:\Work\missing.zip" },
+            AccessDeniedPaths = { @"C:\Work\locked.pdf" },
+        };
+        using var vm = new ShelfViewModel(new FileShelf(), service);
+        vm.AddPaths([
+            @"C:\Work\notes.txt",
+            @"C:\Personal\notes.txt",
+            @"C:\Work\missing.zip",
+            @"C:\Work\locked.pdf",
+        ]);
+
+        Assert.Contains("Work", vm.Items[0].SecondaryText, StringComparison.Ordinal);
+        Assert.DoesNotContain(@"C:\", vm.Items[0].AccessibleName, StringComparison.Ordinal);
+        Assert.Contains("Personal", vm.Items[1].SecondaryText, StringComparison.Ordinal);
+        Assert.Equal("File missing", vm.Items[2].SecondaryText);
+        Assert.Equal("Access denied", vm.Items[3].SecondaryText);
+
+        // Removing selected item moves selection to neighboring surviving item.
+        vm.SelectSingle(vm.Items[1]);
+        vm.RemoveItemCommand.Execute(vm.Items[1]);
+        Assert.Equal(3, vm.Items.Count);
+        Assert.Same(vm.Items[1], vm.SelectedItem);
+        Assert.True(vm.Items[1].IsSelected);
+
+        // Keyboard navigation moves across boundaries.
+        vm.MoveSelectionToBoundary(toEnd: true);
+        Assert.Same(vm.Items[^1], vm.SelectedItem);
+        vm.MoveSelection(-1);
+        Assert.Same(vm.Items[1], vm.SelectedItem);
+    }
+
+    [Fact]
+    public void ShelfControl_UnloadReloadAndDataContextReplacement_PreserveKeyboardNavigationAndClearFocus()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var service = new FakeShellFileService();
+            using var vm1 = new ShelfViewModel(new FileShelf(), service);
+            vm1.AddPaths(Enumerable.Range(1, 12).Select(i => $@"C:\Synthetic\Item_{i:00}.pdf"));
+
+            var control = new Moxi.App.Controls.ShelfControl { DataContext = vm1, Width = 360, Height = 260 };
+            var host = new System.Windows.Window
+            {
+                Width = 380,
+                Height = 280,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Resources = CreateAppResources(),
+                Content = control,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                for (var cycle = 0; cycle < 2; cycle++)
+                {
+                    host.Content = null;
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    host.Content = control;
+                    host.UpdateLayout();
+                    host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                var shelfList = (System.Windows.Controls.ListBox)control.FindName("ShelfList");
+                var listSv = FindVisualChild<System.Windows.Controls.ScrollViewer>(shelfList)!;
+                Assert.NotNull(listSv);
+
+                vm1.SelectSingle(vm1.Items[0]);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                for (var i = 0; i < 11; i++)
+                {
+                    vm1.MoveSelection(1);
+                }
+
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm1.Items[^1], vm1.SelectedItem);
+                Assert.True(listSv.VerticalOffset > 0);
+
+                // Replace DataContext and confirm old VM events do not affect the control.
+                using var vm2 = new ShelfViewModel(new FileShelf(), service);
+                vm2.AddPaths([@"C:\Synthetic\Second.png"]);
+                control.DataContext = vm2;
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Single(shelfList.Items);
+                vm1.ConfirmClearCommand.Execute(null);
+                host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Single(shelfList.Items);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private static System.Windows.ResourceDictionary CreateAppResources()
+    {
+        var rd = new System.Windows.ResourceDictionary();
+        foreach (var path in new[]
+        {
+            "Themes/Colors.xaml",
+            "Themes/Typography.xaml",
+            "Themes/Spacing.xaml",
+            "Themes/Dimensions.xaml",
+            "Themes/Animations.xaml",
+            "Themes/Controls.xaml",
+        })
+        {
+            rd.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/Moxi;component/{path}", UriKind.Absolute),
+            });
+        }
+
+        return rd;
+    }
+
+    private static T? FindVisualChild<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                return typed;
+            }
+
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private sealed class DelayedFakeShellFileService(Func<string, ShellPathMetadata?> inspect) : IShellFileService
     {
         public ShellPathMetadata? InspectPath(string path) => inspect(path);
@@ -279,20 +426,30 @@ public sealed class ShelfViewModelTests : IDisposable
     {
         public HashSet<string> UnavailablePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        public HashSet<string> AccessDeniedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public List<string> RevealedPaths { get; } = [];
 
         public ShellPathMetadata? InspectPath(string path)
         {
             var name = Path.GetFileName(path.TrimEnd('\\'));
             var isDir = path.EndsWith('\\');
-            var status = UnavailablePaths.Contains(path) ? ShelfItemStatus.Unavailable : ShelfItemStatus.Available;
+            var isAccessDenied = AccessDeniedPaths.Contains(path);
+            var isUnavailable = isAccessDenied || UnavailablePaths.Contains(path);
+            var status = isUnavailable ? ShelfItemStatus.Unavailable : ShelfItemStatus.Available;
+            var reason = isAccessDenied
+                ? ShelfUnavailableReason.AccessDenied
+                : isUnavailable
+                    ? ShelfUnavailableReason.Missing
+                    : ShelfUnavailableReason.None;
             return new ShellPathMetadata(
                 path,
                 name,
                 isDir ? string.Empty : Path.GetExtension(name),
                 isDir,
                 isDir || status != ShelfItemStatus.Available ? null : 1024,
-                status);
+                status,
+                reason);
         }
 
         public bool RevealInExplorer(string fullPath)

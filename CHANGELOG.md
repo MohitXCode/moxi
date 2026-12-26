@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Premium File Shelf Redesign (Phase 12E.4)** (`ShelfControl`, `ShelfViewModel`, `ShelfModels`, `FileShelf`, `FileDragSession`, `WindowsShellFileService`, `MainWindow`, `FileShelfTests`, `ShelfViewModelTests`):
+  - Redesigned `ShelfControl` to Hybrid D (Moxi Craft) proportions with an original vector File Shelf tray empty state (`Drop files here`, `Add files…`), crisp zero-I/O file-type category badges (`[PDF]`, `[IMG]`, `[ZIP]`, `[DOC]`, `[XLS]`, `[PPT]`, `[TXT]`, `[CODE]`, `[AUD]`, `[VID]`, `[DIR]`, `[FILE]`), extension-preserving filename layout, minimal parent-folder disambiguation for duplicate filenames without exposing full paths, and `Access denied` vs `File missing` status feedback.
+  - Replaced `ItemsControl` with a virtualized, container-recycling `ListBox` (`VirtualizingPanel.VirtualizationMode="Recycling"`) supporting `Up`/`Down`/`Home`/`End` (with `Shift` range extension), `Ctrl+A`, `Delete`, `Escape`, neighbor-selection survival on removal, and clear-confirmation focus restoration.
+  - Added `FileDragPolicy.ClassifyDropPreview` for immediate syntactic `DragEnter` drop-banner feedback (`Add 1 file`, `Add N files`, `Already on shelf`, `Shelf full`, `Unsupported location`) with zero `DragOver` disk I/O.
+  - Stabilized `SessionSwitcher_RefreshesMetadataOnOpen_UpdatesDelayedAndRemovedSessions_AndHandlesGracefulClose` via PR #29 (`test/stabilize-media-session-switcher`) and added File Shelf unit and integration regression tests (**581 total passing tests**).
+
 - **Premium Privacy-First Clipboard Manager (Phase 12E.3)** (`ClipboardControl`, `ClipboardViewModel`, `ClipboardEntry`, `PRIVACY.md`, `ClipboardHistoryTests`, `ClipboardViewModelTests`):
   - Redesigned `ClipboardControl` to Hybrid D (Moxi Craft) proportions with a compact status + overflow menu header (`Memory only · N/25`, `Paused` warning state, `⋯` menu), local search field with `Ctrl+F` focus and clear-search (`×`) button, `"Pinned"` and `"Recent"` section headers, up-to-2-line plain-text previews (`DisplayPreview`), contextual row actions revealed on hover/selection/keyboard-focus, slim custom scrollbar, and unclipped responsive footer (`Pause monitoring`, `Clear`, `Disable` with visual separation).
   - Redesigned the first-use consent view with an original clipboard vector icon, concise memory-only/no-upload/clear-on-exit trust bullets, capacity and future-copy disclosures, theme-token error banner, and `Enable clipboard history` / `Not now` actions.
