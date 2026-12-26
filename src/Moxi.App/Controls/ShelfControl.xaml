@@ -259,7 +259,7 @@
                 AutomationProperties.Name="Add files to shelf" />
       </StackPanel>
 
-      <!-- Populated virtualized file reference list -->
+      <!-- Populated non-virtualized file reference list (bounded at <=12 items for zero-recycle scrolling) -->
       <ListBox x:Name="ShelfList"
                Grid.Row="1"
                MaxHeight="152"
@@ -271,9 +271,8 @@
                Padding="0"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                ScrollViewer.VerticalScrollBarVisibility="Auto"
-               ScrollViewer.CanContentScroll="True"
-               VirtualizingPanel.IsVirtualizing="True"
-               VirtualizingPanel.VirtualizationMode="Recycling"
+               ScrollViewer.CanContentScroll="False"
+               VirtualizingPanel.IsVirtualizing="False"
                ItemContainerStyle="{StaticResource MoxiShelfListBoxItemStyle}"
                Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}">
         <ListBox.Resources>
@@ -435,17 +434,10 @@
               </Style>
             </DockPanel.Style>
             <TextBlock DockPanel.Dock="Left"
-                       Text="{Binding FooterCountText}"
+                       Text="{Binding FooterSummaryText}"
                        Style="{StaticResource MoxiCaptionStyle}"
                        Foreground="{DynamicResource MoxiSecondaryTextBrush}"
                        VerticalAlignment="Center" />
-            <TextBlock DockPanel.Dock="Left"
-                       Text="{Binding CapacityText}"
-                       Style="{StaticResource MoxiCaptionStyle}"
-                       Foreground="{DynamicResource MoxiMutedTextBrush}"
-                       VerticalAlignment="Center"
-                       Margin="6,0,0,0"
-                       Visibility="{Binding HasItems, Converter={StaticResource BooleanToVisibilityConverter}}" />
             <TextBlock DockPanel.Dock="Left"
                        Text="{Binding FeedbackText}"
                        Style="{StaticResource MoxiCaptionStyle}"

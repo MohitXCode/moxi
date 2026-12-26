@@ -137,6 +137,9 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
     private string _footerCountText = "0 items";
 
     [ObservableProperty]
+    private string _footerSummaryText = "0 of 12 items";
+
+    [ObservableProperty]
     private string _feedbackText = string.Empty;
 
     [ObservableProperty]
@@ -260,7 +263,16 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
 
     public void Refresh(Guid? preferredSelectionId = null)
     {
-        var selectedIds = Items.Where(static i => i.IsSelected).Select(static i => i.Id).ToHashSet();
+        HashSet<Guid>? selectedIds = null;
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Items[i].IsSelected)
+            {
+                selectedIds ??= [];
+                selectedIds.Add(Items[i].Id);
+            }
+        }
+
         var activeId = preferredSelectionId ?? SelectedItem?.Id;
         var current = _shelf.GetAll();
 
@@ -285,9 +297,11 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
                 ? ShelfFilePresentation.GetParentFolderLabel(item.FullPath)
                 : string.Empty;
 
+            var isSel = (selectedIds is not null && selectedIds.Contains(item.Id))
+                || (preferredSelectionId.HasValue && item.Id == preferredSelectionId.Value);
             var vm = new ShelfItemViewModel(item, icon, folderHint)
             {
-                IsSelected = selectedIds.Contains(item.Id) || (preferredSelectionId.HasValue && item.Id == preferredSelectionId.Value),
+                IsSelected = isSel,
             };
             Items.Add(vm);
             if (activeId.HasValue && item.Id == activeId.Value)
@@ -302,6 +316,9 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         ShowDropMoreHint = HasItems && Items.Count < _shelf.MaxItems && !IsConfirmingClear;
         CapacityText = $"{Items.Count}/{_shelf.MaxItems}";
         FooterCountText = Items.Count == 1 ? "1 item" : $"{Items.Count} items";
+        FooterSummaryText = Items.Count == 1
+            ? $"1 of {_shelf.MaxItems} item"
+            : $"{Items.Count} of {_shelf.MaxItems} items";
     }
 
     public void RefreshStatuses()
@@ -474,6 +491,62 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
         }
     }
 
+    public readonly record struct ShelfDragCandidate(Guid Id, string FullPath);
+
+    public sealed record ShelfDragRequest(long ClearGeneration, ShelfDragCandidate[] Candidates);
+
+    /// <summary>
+    /// Captures candidate entry identities and shelf clear-generation strictly from in-memory state.
+    /// </summary>
+    public ShelfDragRequest CreateDragRequest(ShelfItemViewModel primary)
+    {
+        var candidates = primary.IsSelected
+            ? Items.Where(static i => i.IsSelected && i.IsAvailable)
+                .Select(static i => new ShelfDragCandidate(i.Id, i.FullPath))
+                .ToArray()
+            : primary.IsAvailable
+                ? [new ShelfDragCandidate(primary.Id, primary.FullPath)]
+                : [];
+        return new ShelfDragRequest(_shelf.ClearGeneration, candidates);
+    }
+
+    /// <summary>
+    /// Re-verifies in-memory (zero disk I/O) that candidate IDs still belong to the same shelf generation.
+    /// </summary>
+    public string[] FilterStillEligiblePaths(ShelfDragRequest request, IReadOnlyList<string> validatedPaths)
+    {
+        if (_disposed || request.ClearGeneration != _shelf.ClearGeneration || validatedPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var activeIds = _shelf.GetActiveItemIds();
+        var allowedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < request.Candidates.Length; i++)
+        {
+            if (activeIds.Contains(request.Candidates[i].Id))
+            {
+                allowedPaths.Add(request.Candidates[i].FullPath);
+            }
+        }
+
+        if (allowedPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<string>(validatedPaths.Count);
+        for (var i = 0; i < validatedPaths.Count; i++)
+        {
+            if (allowedPaths.Contains(validatedPaths[i]))
+            {
+                result.Add(validatedPaths[i]);
+            }
+        }
+
+        return [.. result];
+    }
+
     /// <summary>
     /// Returns candidate paths strictly from in-memory state (no disk I/O).
     /// </summary>
@@ -483,6 +556,47 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
             ? Items.Where(static i => i.IsSelected && i.IsAvailable).Select(static i => i.FullPath).ToArray()
             : primary.IsAvailable ? [primary.FullPath] : [];
         return candidates;
+    }
+
+    /// <summary>
+    /// Asynchronously validates candidate paths off the UI thread with generation and entry-ID ownership checks.
+    /// </summary>
+    public async Task<string[]> ValidateDragPathsAsync(
+        ShelfDragRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Candidates.Length == 0 || _disposed || request.ClearGeneration != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        var clearToken = Volatile.Read(ref _clearCts).Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clearToken);
+        var token = linked.Token;
+
+        var candidatePaths = new string[request.Candidates.Length];
+        for (var i = 0; i < request.Candidates.Length; i++)
+        {
+            candidatePaths[i] = request.Candidates[i].FullPath;
+        }
+
+        var (valid, statusChanged) = await InspectCandidatePathsCoreAsync(candidatePaths, token);
+        if (token.IsCancellationRequested || _disposed || request.ClearGeneration != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        var stillOwned = FilterStillEligiblePaths(request, valid);
+        if (statusChanged && request.ClearGeneration == _shelf.ClearGeneration && !token.IsCancellationRequested && !_disposed)
+        {
+            await RefreshStatusesAsync(token);
+            if (stillOwned.Length == 0 && !token.IsCancellationRequested && request.ClearGeneration == _shelf.ClearGeneration)
+            {
+                ShowFeedback("File unavailable");
+            }
+        }
+
+        return stillOwned;
     }
 
     /// <summary>
@@ -498,7 +612,34 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
             return [];
         }
 
-        var (valid, statusChanged) = await Task.Run(() =>
+        var startClearGen = _shelf.ClearGeneration;
+        var clearToken = Volatile.Read(ref _clearCts).Token;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clearToken);
+        var token = linked.Token;
+
+        var (valid, statusChanged) = await InspectCandidatePathsCoreAsync(candidatePaths, token);
+
+        if (token.IsCancellationRequested || _disposed || startClearGen != _shelf.ClearGeneration)
+        {
+            return [];
+        }
+
+        if (statusChanged)
+        {
+            await RefreshStatusesAsync(token);
+            if (valid.Length == 0 && !token.IsCancellationRequested && startClearGen == _shelf.ClearGeneration)
+            {
+                ShowFeedback("File unavailable");
+            }
+        }
+
+        return valid;
+    }
+
+    private Task<(string[] Valid, bool StatusChanged)> InspectCandidatePathsCoreAsync(
+        IReadOnlyList<string> candidatePaths,
+        CancellationToken cancellationToken) =>
+        Task.Run(() =>
         {
             var results = new List<string>(candidatePaths.Count);
             var changed = false;
@@ -519,23 +660,6 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
 
             return (results.ToArray(), changed);
         }, cancellationToken);
-
-        if (cancellationToken.IsCancellationRequested || _disposed)
-        {
-            return [];
-        }
-
-        if (statusChanged)
-        {
-            await RefreshStatusesAsync(cancellationToken);
-            if (valid.Length == 0)
-            {
-                ShowFeedback("File unavailable");
-            }
-        }
-
-        return valid;
-    }
 
     public string[] GetDragPaths(ShelfItemViewModel primary)
     {

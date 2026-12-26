@@ -18,6 +18,25 @@ public sealed class FileShelf
 
     public int MaxItems => _options.MaxItems;
 
+    public long ClearGeneration
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _clearGeneration;
+            }
+        }
+    }
+
+    public HashSet<Guid> GetActiveItemIds()
+    {
+        lock (_gate)
+        {
+            return _items.Select(static i => i.Id).ToHashSet();
+        }
+    }
+
     public int Count
     {
         get
