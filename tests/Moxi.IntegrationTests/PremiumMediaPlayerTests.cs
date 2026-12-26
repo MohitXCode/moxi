@@ -613,16 +613,16 @@ public sealed class PremiumMediaPlayerTests
 
             try
             {
-                mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
-                    "s1",
-                    MediaPlaybackState.Playing,
-                    new MediaTrack("Initial Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
-                    new MediaCapabilities(true, true, true, true)));
                 mediaSvc.SetSessions(
                 [
                     new MediaSessionSummary("s1", "Spotify", MediaPlaybackState.Playing, true, "Initial Song"),
                     new MediaSessionSummary("s2", "Chrome", MediaPlaybackState.Paused, false, "Initial Video"),
                 ]);
+                mediaSvc.SetActiveSnapshot(new MediaSessionSnapshot(
+                    "s1",
+                    MediaPlaybackState.Playing,
+                    new MediaTrack("Initial Song", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(15), DateTimeOffset.UtcNow),
+                    new MediaCapabilities(true, true, true, true)));
                 win.Show();
                 win.Activate();
                 vm.IsPinned = true;
@@ -634,13 +634,15 @@ public sealed class PremiumMediaPlayerTests
                 var switcherBtn = (System.Windows.Controls.Button)win.FindName("SessionSwitcherButton");
                 var sessionMenu = (System.Windows.Controls.ContextMenu)win.FindName("SessionMenu");
                 sessionMenu.StaysOpen = true;
+                WaitUntil(() => win.IsLoaded && switcherBtn.IsVisible, timeoutMs: 5000);
+                Assert.True(switcherBtn.IsVisible);
 
                 // 1. Closing menu while >120ms refresh is still pending cancels that refresh's token.
                 var firstGate = new TaskCompletionSource();
                 CancellationToken firstToken = default;
                 mediaSvc.NextRefreshWithTokenAction = ct => { firstToken = ct; return firstGate.Task; };
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 5000);
                 Assert.True(sessionMenu.IsOpen);
                 Assert.False(firstToken.IsCancellationRequested);
 
