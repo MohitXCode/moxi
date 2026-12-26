@@ -249,7 +249,7 @@
                        FontFamily="{StaticResource MoxiFontFamily}"
                        FontSize="11.5"
                        FontWeight="SemiBold"
-                       Foreground="{Binding AccentBrush}"
+                       Foreground="{Binding AccentTextBrush}"
                        VerticalAlignment="Center" />
             <ItemsControl ItemsSource="{Binding CycleDots}"
                           VerticalAlignment="Center"
@@ -505,7 +505,7 @@
                        VerticalAlignment="Center" />
             <TextBlock Text="{Binding FeedbackText}"
                        Style="{StaticResource MoxiCaptionStyle}"
-                       Foreground="{DynamicResource MoxiAccentBrush}"
+                       Foreground="{DynamicResource MoxiAccentTextBrush}"
                        Margin="8,0,6,0"
                        VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis"

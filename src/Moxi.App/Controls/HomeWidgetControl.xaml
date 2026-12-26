@@ -190,7 +190,7 @@
                            FontFamily="{StaticResource MoxiFontFamily}"
                            FontSize="10.5"
                            FontWeight="SemiBold"
-                           Foreground="{Binding Timer.AccentBrush}" />
+                           Foreground="{Binding Timer.AccentTextBrush}" />
                 <TextBlock Text="{Binding Timer.CollapsedTimeText}"
                            FontFamily="{StaticResource MoxiFontFamily}"
                            FontSize="20"
@@ -334,7 +334,7 @@
                            FontSize="14"
                            FontWeight="SemiBold"
                            Typography.NumeralAlignment="Tabular"
-                           Foreground="{Binding Timer.AccentBrush}" />
+                           Foreground="{Binding Timer.AccentTextBrush}" />
                 <TextBlock Text="{Binding Timer.PhaseLabel}"
                            FontFamily="{StaticResource MoxiFontFamily}"
                            FontSize="10.5"

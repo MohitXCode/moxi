@@ -178,6 +178,10 @@ public sealed class ThemeService : IDisposable
 
         SetFrozenBrush(resources, "MoxiBackgroundBrush", windowBg);
         SetFrozenBrush(resources, "MoxiAccentBrush", highlight);
+        var hcAccentText = ColorContrast.GetContrastRatio((highlight.R, highlight.G, highlight.B), (windowBg.R, windowBg.G, windowBg.B)) >= ColorContrast.NormalTextAaRatio
+            ? highlight
+            : windowText;
+        SetFrozenBrush(resources, "MoxiAccentTextBrush", hcAccentText);
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", controlBg);
         SetFrozenBrush(resources, "MoxiFocusRingBrush", highlight);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", controlBg);
@@ -222,8 +226,12 @@ public sealed class ThemeService : IDisposable
         var accent = Color.FromRgb(palette.AccentOnSurface.R, palette.AccentOnSurface.G, palette.AccentOnSurface.B);
         var accentSubtle = Color.FromArgb(0x2E, accent.R, accent.G, accent.B);
 
+        var bgRgb = (notchBg.R, notchBg.G, notchBg.B);
+        var accentText = ColorContrast.EnsureContrast((accent.R, accent.G, accent.B), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+
         SetFrozenBrush(resources, "MoxiBackgroundBrush", notchBg);
         SetFrozenBrush(resources, "MoxiAccentBrush", accent);
+        SetFrozenBrush(resources, "MoxiAccentTextBrush", Color.FromRgb(accentText.R, accentText.G, accentText.B));
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", accentSubtle);
         SetFrozenBrush(resources, "MoxiFocusRingBrush", accent);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", Color.FromRgb(palette.ElevatedSurface.R, palette.ElevatedSurface.G, palette.ElevatedSurface.B));
@@ -236,7 +244,6 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", Color.FromArgb(palette.HoverSurface.A, palette.HoverSurface.R, palette.HoverSurface.G, palette.HoverSurface.B));
         SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", Color.FromArgb(palette.PressedSurface.A, palette.PressedSurface.R, palette.PressedSurface.G, palette.PressedSurface.B));
         SetFrozenBrush(resources, "MoxiScrollThumbBrush", Color.FromArgb(palette.ScrollThumb.A, palette.ScrollThumb.R, palette.ScrollThumb.G, palette.ScrollThumb.B));
-        var bgRgb = (notchBg.R, notchBg.G, notchBg.B);
         var success = ColorContrast.EnsureContrast((0x4A, 0xDE, 0x80), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
         var warning = ColorContrast.EnsureContrast((0xFB, 0xBF, 0x24), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
         var error = ColorContrast.EnsureContrast((0xFB, 0x71, 0x85), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);

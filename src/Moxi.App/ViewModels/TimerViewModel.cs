@@ -173,6 +173,9 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private Brush _accentBrush = FocusBrush;
 
+    [ObservableProperty]
+    private Brush _accentTextBrush = FocusBrush;
+
     public TimerViewModel(
         FocusTimerEngine engine,
         IFocusTimerStore store,
@@ -685,6 +688,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         };
 
         AccentBrush = ResolveAccentBrush(Phase, State);
+        AccentTextBrush = ResolveAccentTextBrush(Phase, State);
 
         if (stats.TodaySessions != _lastStatsTodaySessions)
         {
@@ -699,6 +703,32 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
     public void RefreshThemeBrushes()
     {
         AccentBrush = ResolveAccentBrush(Phase, State);
+        AccentTextBrush = ResolveAccentTextBrush(Phase, State);
+    }
+
+    private static Brush ResolveAccentTextBrush(FocusPhase phase, FocusTimerState state)
+    {
+        if (Application.Current is { } app)
+        {
+            var key = state switch
+            {
+                FocusTimerState.Paused => "MoxiMutedTextBrush",
+                FocusTimerState.Completed => "MoxiSuccessBrush",
+                _ => phase switch
+                {
+                    FocusPhase.ShortBreak => "MoxiSuccessBrush",
+                    FocusPhase.LongBreak => "MoxiAccentTextBrush",
+                    _ => "MoxiAccentTextBrush",
+                },
+            };
+
+            if (app.TryFindResource(key) is Brush resourceBrush)
+            {
+                return resourceBrush;
+            }
+        }
+
+        return ResolveAccentBrush(phase, state);
     }
 
     private static Brush ResolveAccentBrush(FocusPhase phase, FocusTimerState state)
