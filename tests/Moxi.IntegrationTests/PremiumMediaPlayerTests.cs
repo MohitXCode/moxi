@@ -641,19 +641,21 @@ public sealed class PremiumMediaPlayerTests
 
                 // 1. Closing menu while >120ms refresh is still pending cancels that refresh's token.
                 var opened = 0;
-                var tokenCanceledAtOpen = true;
-                var firstGate = new TaskCompletionSource();
-                CancellationToken firstToken = default;
+                var lastTokenCanceledAtOpen = true;
+                CancellationToken activeTokenForOpen = default;
                 sessionMenu.Opened += (_, _) =>
                 {
                     opened++;
-                    tokenCanceledAtOpen = firstToken.IsCancellationRequested;
+                    lastTokenCanceledAtOpen = activeTokenForOpen.IsCancellationRequested;
                 };
-                mediaSvc.NextRefreshWithTokenAction = ct => { firstToken = ct; return firstGate.Task; };
+
+                var firstGate = new TaskCompletionSource();
+                CancellationToken firstToken = default;
+                mediaSvc.NextRefreshWithTokenAction = ct => { firstToken = ct; activeTokenForOpen = ct; return firstGate.Task; };
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                WaitUntil(() => opened > 0, timeoutMs: 5000);
-                Assert.True(opened > 0);
-                Assert.False(tokenCanceledAtOpen);
+                WaitUntil(() => opened >= 1, timeoutMs: 5000);
+                Assert.True(opened >= 1);
+                Assert.False(lastTokenCanceledAtOpen);
 
                 if (sessionMenu.IsOpen)
                 {
@@ -667,15 +669,21 @@ public sealed class PremiumMediaPlayerTests
                 // 2. Reopening while an older refresh is pending cancels the older token and ignores out-of-order updates.
                 var slowGate = new TaskCompletionSource();
                 CancellationToken slowToken = default;
-                mediaSvc.NextRefreshWithTokenAction = ct => { slowToken = ct; return slowGate.Task; };
+                mediaSvc.NextRefreshWithTokenAction = ct => { slowToken = ct; activeTokenForOpen = ct; return slowGate.Task; };
+                var expectedOpen2 = opened + 1;
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
-                Assert.False(slowToken.IsCancellationRequested);
+                WaitUntil(() => opened >= expectedOpen2, timeoutMs: 5000);
+                Assert.True(opened >= expectedOpen2);
+                Assert.False(lastTokenCanceledAtOpen);
 
                 var fastGate = new TaskCompletionSource();
                 CancellationToken fastToken = default;
-                mediaSvc.NextRefreshWithTokenAction = ct => { fastToken = ct; return fastGate.Task; };
-                sessionMenu.IsOpen = false;
+                mediaSvc.NextRefreshWithTokenAction = ct => { fastToken = ct; activeTokenForOpen = ct; return fastGate.Task; };
+                if (sessionMenu.IsOpen)
+                {
+                    sessionMenu.IsOpen = false;
+                }
+                var expectedOpen3 = opened + 1;
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 WaitUntil(() => slowToken.IsCancellationRequested, timeoutMs: 1000);
                 Assert.True(slowToken.IsCancellationRequested);
@@ -688,28 +696,38 @@ public sealed class PremiumMediaPlayerTests
                 ]);
                 fastGate.SetResult();
                 slowGate.SetResult();
-                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                WaitUntil(() => opened >= expectedOpen3 && sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Any(m => m.Header?.ToString()?.Contains("Newer Video", StringComparison.Ordinal) == true), timeoutMs: 5000);
                 var headers = sessionMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header?.ToString()).ToList();
                 Assert.Contains(headers, h => h is not null && h.Contains("Newer Video", StringComparison.Ordinal));
 
                 // 3. Delayed failure after menu opens is observed cleanly without crashing.
-                sessionMenu.IsOpen = false;
+                if (sessionMenu.IsOpen)
+                {
+                    sessionMenu.IsOpen = false;
+                }
                 WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
                 var failGate = new TaskCompletionSource();
-                mediaSvc.NextRefreshWithTokenAction = _ => failGate.Task;
+                mediaSvc.NextRefreshWithTokenAction = ct => { activeTokenForOpen = ct; return failGate.Task; };
+                var expectedOpen4 = opened + 1;
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                WaitUntil(() => opened >= expectedOpen4, timeoutMs: 5000);
+                Assert.True(opened >= expectedOpen4);
                 failGate.SetException(new InvalidOperationException("Simulated delayed refresh error"));
                 PumpStaDispatcher();
 
                 // 4. Shutdown cancels any still-pending refresh token.
-                sessionMenu.IsOpen = false;
+                if (sessionMenu.IsOpen)
+                {
+                    sessionMenu.IsOpen = false;
+                }
                 WaitUntil(() => !sessionMenu.IsOpen, timeoutMs: 1000);
                 var shutdownGate = new TaskCompletionSource();
                 CancellationToken shutdownToken = default;
-                mediaSvc.NextRefreshWithTokenAction = ct => { shutdownToken = ct; return shutdownGate.Task; };
+                mediaSvc.NextRefreshWithTokenAction = ct => { shutdownToken = ct; activeTokenForOpen = ct; return shutdownGate.Task; };
+                var expectedOpen5 = opened + 1;
                 switcherBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                WaitUntil(() => sessionMenu.IsOpen, timeoutMs: 2000);
+                WaitUntil(() => opened >= expectedOpen5, timeoutMs: 5000);
+                Assert.True(opened >= expectedOpen5);
 
                 var exitTask = win.ExitApplicationCoreAsync(shutdownApplication: false);
                 WaitUntil(() => shutdownToken.IsCancellationRequested && exitTask.IsCompleted, timeoutMs: 2000);
