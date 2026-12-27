@@ -210,6 +210,89 @@ public sealed class CalendarViewModelTests
         Assert.Equal(supportedCell.Date.ToString("D", deCulture), supportedCell.AccessibleName);
     }
 
+    [Fact]
+    public async Task CalendarViewModel_AccessibleStatus_RtlFlag_AndBoundaryClampingWorkCorrectly()
+    {
+        var clock = new FakeCalendarTimeProvider(new DateTimeOffset(2024, 3, 31, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemorySettingsStore();
+        using var settingsService = new MoxiSettingsService(store);
+        await settingsService.LoadAsync();
+
+        var arVm = new CalendarViewModel(settingsService, clock, new CultureInfo("ar-SA"));
+        Assert.True(arVm.IsRightToLeft);
+
+        var enVm = new CalendarViewModel(settingsService, clock, new CultureInfo("en-US"));
+        Assert.False(enVm.IsRightToLeft);
+
+        // Today + Selected on initial open
+        var todayCell = enVm.Weeks.SelectMany(w => w.Days).First(c => c.IsToday);
+        Assert.Equal("Today, Selected", todayCell.AccessibleStatus);
+
+        // March 31 -> PreviousMonth clamps to Feb 29 in leap year 2024
+        enVm.PreviousMonth();
+        Assert.Equal(new DateOnly(2024, 2, 29), enVm.SelectedDate);
+        Assert.Equal("Selected", enVm.Weeks.SelectMany(w => w.Days).First(c => c.IsSelected).AccessibleStatus);
+
+        // Adjacent month cells report Previous month / Next month
+        var prevAdj = enVm.Weeks[0].Days.First(c => !c.IsCurrentMonth);
+        var nextAdj = enVm.Weeks[5].Days.Last(c => !c.IsCurrentMonth);
+        Assert.Equal("Previous month", prevAdj.AccessibleStatus);
+        Assert.Equal("Next month", nextAdj.AccessibleStatus);
+
+        // Min/Max clamping on MoveSelectionDays
+        enVm.SetDisplayDate(1, 1, DateOnly.MinValue);
+        enVm.MoveSelectionDays(-10);
+        Assert.Equal(DateOnly.MinValue, enVm.SelectedDate);
+
+        enVm.SetDisplayDate(9999, 12, DateOnly.MaxValue);
+        enVm.MoveSelectionDays(10);
+        Assert.Equal(DateOnly.MaxValue, enVm.SelectedDate);
+    }
+
+    [Fact]
+    public async Task CalendarViewModel_MinAndMaxBoundaryCells_RenderNumeralsAndClearUnsupportedCellsOnReuse()
+    {
+        var store = new InMemorySettingsStore();
+        using var settingsService = new MoxiSettingsService(store);
+        await settingsService.LoadAsync();
+
+        // Initialize directly on DateOnly.MinValue (0001-01-01) so cell[1].Date == default(DateOnly)
+        var minClock = new FakeCalendarTimeProvider(new DateTimeOffset(1, 1, 1, 12, 0, 0, TimeSpan.Zero));
+        var minVm = new CalendarViewModel(settingsService, minClock, CultureInfo.InvariantCulture);
+
+        var leadingUnsupported = minVm.Weeks[0].Days[0];
+        var jan1Cell = minVm.Weeks[0].Days[1];
+        Assert.False(leadingUnsupported.IsSupported);
+        Assert.Equal(string.Empty, leadingUnsupported.DayNumberText);
+        Assert.Equal("Unavailable", leadingUnsupported.AccessibleName);
+
+        Assert.True(jan1Cell.IsSupported);
+        Assert.Equal(DateOnly.MinValue, jan1Cell.Date);
+        Assert.Equal("1", jan1Cell.DayNumberText);
+        Assert.Equal(DateOnly.MinValue.ToString("D", CultureInfo.InvariantCulture), jan1Cell.AccessibleName);
+
+        // Navigate away to February 0001 (cell[0] becomes supported Jan 28) and back to January 0001
+        minVm.NextMonth();
+        Assert.True(leadingUnsupported.IsSupported);
+        Assert.Equal("28", leadingUnsupported.DayNumberText);
+
+        minVm.PreviousMonth();
+        Assert.False(leadingUnsupported.IsSupported);
+        Assert.Equal(string.Empty, leadingUnsupported.DayNumberText);
+        Assert.Equal("Unavailable", leadingUnsupported.AccessibleName);
+        Assert.Equal("1", jan1Cell.DayNumberText);
+
+        // Max supported date (9999-12-31) renders "31" and trailing unsupported cells are empty
+        minVm.SetDisplayDate(9999, 12, DateOnly.MaxValue);
+        var dec31Cell = minVm.Weeks[4].Days[5];
+        var trailingUnsupported = minVm.Weeks[5].Days[6];
+        Assert.True(dec31Cell.IsSupported);
+        Assert.Equal("31", dec31Cell.DayNumberText);
+        Assert.False(trailingUnsupported.IsSupported);
+        Assert.Equal(string.Empty, trailingUnsupported.DayNumberText);
+        Assert.Equal("Unavailable", trailingUnsupported.AccessibleName);
+    }
+
     private sealed class InMemorySettingsStore : ISettingsStore
     {
         public MoxiSettings Current { get; private set; } = new() { HoverToExpand = true };

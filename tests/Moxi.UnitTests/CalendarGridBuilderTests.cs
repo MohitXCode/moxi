@@ -32,6 +32,7 @@ public sealed class CalendarGridBuilderTests
     [InlineData(2025, false)] // Non-leap
     [InlineData(1900, false)] // Century exception
     [InlineData(2000, true)]  // 400-year leap rule
+    [InlineData(2100, false)] // Century exception
     public void BuildMonth_HandlesLeapYearAndCenturyRules(int year, bool isLeap)
     {
         var grid = CalendarGridBuilder.BuildMonth(year, 2, new DateOnly(year, 2, 1), new DateOnly(year, 2, 1), null, CultureInfo.InvariantCulture);
@@ -81,9 +82,15 @@ public sealed class CalendarGridBuilderTests
     [InlineData("en-IN")]
     [InlineData("de-DE")]
     [InlineData("fr-FR")]
+    [InlineData("es-ES")]
+    [InlineData("pt-BR")]
+    [InlineData("it-IT")]
+    [InlineData("hi-IN")]
     [InlineData("ja-JP")]
     [InlineData("zh-CN")]
+    [InlineData("ko-KR")]
     [InlineData("ar-SA")]
+    [InlineData("he-IL")]
     public void BuildMonth_HandlesRegionalCulturesAndGregorianConsistency(string cultureName)
     {
         var culture = CultureInfo.GetCultureInfo(cultureName);
@@ -100,5 +107,28 @@ public sealed class CalendarGridBuilderTests
         Assert.Equal(42, minGrid.Weeks.Sum(w => w.Days.Count));
         var formatted = CalendarRelativeDateFormatter.FormatFullDate(today, culture);
         Assert.Contains("2026", formatted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(2023, 1, CalendarFirstDayPreference.Monday, 0, 52)] // Jan 1, 2023 is Sunday -> ISO week 52 of 2022 (row Dec 26..Jan 1, Thu Dec 29)
+    [InlineData(2020, 12, CalendarFirstDayPreference.Monday, 4, 53)] // Dec 31, 2020 is Thursday -> ISO week 53
+    [InlineData(2025, 12, CalendarFirstDayPreference.Monday, 4, 1)] // Dec 29..Jan 4 (Thu Jan 1, 2026) -> ISO week 1
+    [InlineData(2020, 12, CalendarFirstDayPreference.Sunday, 4, 53)] // Sunday-first: Dec 27..Jan 2 (Thu Dec 31) -> ISO week 53
+    public void BuildMonth_ComputesIsoWeekNumbersAcrossYearBoundariesAndWeek53(
+        int year,
+        int month,
+        CalendarFirstDayPreference firstDay,
+        int rowIndex,
+        int expectedIsoWeek)
+    {
+        var grid = CalendarGridBuilder.BuildMonth(
+            year,
+            month,
+            new DateOnly(year, month, 1),
+            new DateOnly(year, month, 1),
+            new CalendarOptions { FirstDayPreference = firstDay, ShowWeekNumbers = true },
+            CultureInfo.InvariantCulture);
+
+        Assert.Equal(expectedIsoWeek, grid.Weeks[rowIndex].IsoWeekNumber);
     }
 }

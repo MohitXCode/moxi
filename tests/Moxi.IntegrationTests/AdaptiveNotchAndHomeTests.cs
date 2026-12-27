@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using Moxi.App.Controls;
 using Moxi.App.Services;
 using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
@@ -13,6 +14,7 @@ using Moxi.Core.Notes;
 using Moxi.Core.Platform;
 using Moxi.Core.Shelf;
 using Moxi.Core.Timer;
+using Moxi.Core.Widgets;
 using Moxi.Platform.Windows;
 using Xunit;
 
@@ -294,5 +296,118 @@ public sealed class AdaptiveNotchAndHomeTests
         public SystemMetricsSnapshot Sample() => SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow);
         public void ResetBaselines() { }
         public void Dispose() { }
+    }
+
+    [Fact]
+    public void MainWindow_Calendar_PrimaryAndMoreNavigation_HideRestore_AndStatePreservation()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.EnsureLoadedAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new ThemeService();
+            var sm = new NotchStateMachine();
+            var mediaSvc = new StubMediaService();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(mediaSvc),
+                new ClipboardViewModel(new StubClipboardService(), new ClipboardHistory()),
+                new ShelfViewModel(new FileShelf(), new StubShellService()),
+                new NotesViewModel(new NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new TrayIconService();
+            using var hk = new GlobalHotkeyService();
+            using var pw = new DisplayPowerMonitor();
+
+            var win = new MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            win.Show();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            try
+            {
+                // 1. Expand notch and open More popup -> Calendar is in More by default
+                sm.RequestExpand();
+                win.SettleMotionImmediately();
+
+                var navMore = (Button)win.FindName("NavMoreButton");
+                var moreMenu = (ContextMenu)win.FindName("MoreWidgetsMenu");
+                var primaryPanel = (StackPanel)win.FindName("PrimaryNavPanel");
+                var calPanel = (CalendarControl)win.FindName("CalendarPanel");
+
+                navMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                var calMenuItem = moreMenu.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Calendar", StringComparison.Ordinal));
+                Assert.NotNull(calMenuItem);
+
+                // 2. Open Calendar through actual More popup
+                calMenuItem!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                moreMenu.IsOpen = false;
+                win.SettleMotionImmediately();
+                Assert.Equal(NotchTab.Calendar, vm.ActiveTab);
+                Assert.Equal(Visibility.Visible, calPanel.Visibility);
+
+                // 3. Select a non-today date, navigate away to Home, and return -> selection preserved
+                vm.Calendar.MoveSelectionDays(3);
+                var chosenDate = vm.Calendar.SelectedDate;
+                vm.ActiveTab = NotchTab.Home;
+                win.SettleMotionImmediately();
+                Assert.Equal(Visibility.Collapsed, calPanel.Visibility);
+
+                vm.ActiveTab = NotchTab.Calendar;
+                win.SettleMotionImmediately();
+                Assert.Equal(chosenDate, vm.Calendar.SelectedDate);
+                Assert.Equal(Visibility.Visible, calPanel.Visibility);
+
+                // 4. Media change while Calendar is active does NOT auto-switch away from Calendar
+                mediaSvc.RaiseSnapshot(new MediaSessionSnapshot("s1", MediaPlaybackState.Playing,
+                    new MediaTrack("Track", "Artist", "Spotify", null, "#7A97FF", TimeSpan.FromMinutes(3), TimeSpan.Zero, DateTimeOffset.UtcNow),
+                    new MediaCapabilities(true, true, true, true)));
+                win.SettleMotionImmediately();
+                Assert.Equal(NotchTab.Calendar, vm.ActiveTab);
+
+                // 5. Move Notes to More (making room in Primary) and Calendar to Primary via settings -> appears in PrimaryNavPanel
+                var (_, lessPrimary) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    settingsSvc.Current.Widgets,
+                    WidgetLayoutSettings.NotesWidgetId,
+                    WidgetPlacement.More);
+                var (moveOutcome, movedLayout) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    lessPrimary,
+                    Moxi.Widgets.Calendar.CalendarWidgetDescriptor.WidgetId,
+                    WidgetPlacement.Primary);
+                Assert.Equal(WidgetNavigationPolicy.MoveOutcome.Applied, moveOutcome);
+                settingsSvc.UpdateAsync(s => s with { Widgets = movedLayout }).GetAwaiter().GetResult();
+                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Contains(primaryPanel.Children.OfType<Button>(), b => string.Equals(b.ToolTip as string, "Calendar", StringComparison.Ordinal));
+
+                // 6. Hide Calendar widget -> removed from Primary and More
+                var (_, hiddenLayout) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    settingsSvc.Current.Widgets,
+                    Moxi.Widgets.Calendar.CalendarWidgetDescriptor.WidgetId,
+                    WidgetPlacement.Hidden);
+                settingsSvc.UpdateAsync(s => s with { Widgets = hiddenLayout }).GetAwaiter().GetResult();
+                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.DoesNotContain(primaryPanel.Children.OfType<Button>(), b => string.Equals(b.ToolTip as string, "Calendar", StringComparison.Ordinal));
+
+                // 7. Restore Calendar widget to More -> reappears in More popup
+                var (_, restoredLayout) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    settingsSvc.Current.Widgets,
+                    Moxi.Widgets.Calendar.CalendarWidgetDescriptor.WidgetId,
+                    WidgetPlacement.More);
+                settingsSvc.UpdateAsync(s => s with { Widgets = restoredLayout }).GetAwaiter().GetResult();
+                navMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Contains(moreMenu.Items.OfType<MenuItem>(), m => string.Equals(m.Header?.ToString(), "Calendar", StringComparison.Ordinal));
+                moreMenu.IsOpen = false;
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
     }
 }

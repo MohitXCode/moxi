@@ -21,6 +21,8 @@ public sealed partial class CalendarDayCellItem : ObservableObject
         "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
     ];
 
+    private bool _hasInitialized;
+
     [ObservableProperty]
     private DateOnly _date;
 
@@ -29,6 +31,9 @@ public sealed partial class CalendarDayCellItem : ObservableObject
 
     [ObservableProperty]
     private string _accessibleName = string.Empty;
+
+    [ObservableProperty]
+    private string _accessibleStatus = string.Empty;
 
     [ObservableProperty]
     private bool _isCurrentMonth;
@@ -45,9 +50,18 @@ public sealed partial class CalendarDayCellItem : ObservableObject
     [ObservableProperty]
     private bool _isSupported;
 
-    public void UpdateFrom(CalendarDayCell cell, CultureInfo culture)
+    public void UpdateFrom(CalendarDayCell cell, CultureInfo culture, int displayYear = 0, int displayMonth = 0)
     {
-        if (Date != cell.Date)
+        if (!cell.IsSupported)
+        {
+            if (!_hasInitialized || IsSupported || !string.IsNullOrEmpty(DayNumberText))
+            {
+                Date = cell.Date;
+                DayNumberText = string.Empty;
+                AccessibleName = "Unavailable";
+            }
+        }
+        else if (!_hasInitialized || !IsSupported || Date != cell.Date || string.IsNullOrEmpty(DayNumberText))
         {
             Date = cell.Date;
             var day = cell.Date.Day;
@@ -61,11 +75,50 @@ public sealed partial class CalendarDayCellItem : ObservableObject
             AccessibleName = cell.Date.ToString("D", culture);
         }
 
+        _hasInitialized = true;
         IsCurrentMonth = cell.IsCurrentMonth;
         IsToday = cell.IsToday;
         IsSelected = cell.IsSelected;
         IsWeekend = cell.IsWeekend;
         IsSupported = cell.IsSupported;
+        AccessibleStatus = BuildAccessibleStatus(cell, displayYear, displayMonth);
+    }
+
+    private static string BuildAccessibleStatus(CalendarDayCell cell, int displayYear, int displayMonth)
+    {
+        if (!cell.IsSupported)
+        {
+            return "Unavailable";
+        }
+
+        if (cell.IsToday && cell.IsSelected)
+        {
+            return "Today, Selected";
+        }
+
+        if (cell.IsToday)
+        {
+            return "Today";
+        }
+
+        if (cell.IsSelected)
+        {
+            return cell.IsCurrentMonth ? "Selected" : $"{GetAdjacentLabel(cell.Date, displayYear, displayMonth)}, Selected";
+        }
+
+        return cell.IsCurrentMonth ? string.Empty : GetAdjacentLabel(cell.Date, displayYear, displayMonth);
+    }
+
+    private static string GetAdjacentLabel(DateOnly date, int displayYear, int displayMonth)
+    {
+        if (displayYear <= 0 || displayMonth <= 0)
+        {
+            return "Adjacent month";
+        }
+
+        return (date.Year < displayYear || (date.Year == displayYear && date.Month < displayMonth))
+            ? "Previous month"
+            : "Next month";
     }
 }
 
@@ -173,6 +226,19 @@ public sealed partial class CalendarViewModel : ObservableObject
     public bool HasPreferencesError => !string.IsNullOrEmpty(PreferencesError);
 
     public bool IsViewingToday => _selectedDate == _today && _displayYear == _today.Year && _displayMonth == _today.Month;
+
+    public bool IsSystemFirstDay => FirstDayPreference == CalendarFirstDayPreference.System;
+
+    public bool IsMondayFirstDay => FirstDayPreference == CalendarFirstDayPreference.Monday;
+
+    public bool IsSundayFirstDay => FirstDayPreference == CalendarFirstDayPreference.Sunday;
+
+    partial void OnFirstDayPreferenceChanged(CalendarFirstDayPreference value)
+    {
+        OnPropertyChanged(nameof(IsSystemFirstDay));
+        OnPropertyChanged(nameof(IsMondayFirstDay));
+        OnPropertyChanged(nameof(IsSundayFirstDay));
+    }
 
     partial void OnPreferencesErrorChanged(string? value) => OnPropertyChanged(nameof(HasPreferencesError));
 
@@ -403,7 +469,7 @@ public sealed partial class CalendarViewModel : ObservableObject
             dstWeek.IsoWeekNumber = srcWeek.IsoWeekNumber;
             for (var d = 0; d < dstWeek.Days.Length && d < srcWeek.Days.Count; d++)
             {
-                dstWeek.Days[d].UpdateFrom(srcWeek.Days[d], _culture);
+                dstWeek.Days[d].UpdateFrom(srcWeek.Days[d], _culture, _displayYear, _displayMonth);
             }
         }
 

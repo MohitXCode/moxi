@@ -157,6 +157,133 @@ public sealed class AccessibilityTests
         Assert.False(sm.IsExpandedOrExpanding);
     }
 
+    [Theory]
+    [InlineData("#FFFFFF", "#07080A")]
+    [InlineData("#050505", "#07080A")]
+    [InlineData("#EF4444", "#07080A")]
+    [InlineData("#EC4899", "#07080A")]
+    [InlineData("#FACC15", "#07080A")]
+    [InlineData("#3B82F6", "#07080A")]
+    [InlineData("#22C55E", "#07080A")]
+    [InlineData("#7A97FF", "#F5F6FA")]
+    public void ThemeService_MoxiAccentInkBrush_MaintainsWcagContrastAcrossCustomAccents(string accentHex, string notchBgHex)
+    {
+        var dict = new ResourceDictionary();
+        ThemeService.ApplyNotchBrushes(
+            dict,
+            new AppearanceSettings { AccentColorHex = accentHex, NotchBackgroundHex = notchBgHex },
+            bgAlpha: 255);
+
+        var accent = ((SolidColorBrush)dict["MoxiAccentBrush"]).Color;
+        var ink = ((SolidColorBrush)dict["MoxiAccentInkBrush"]).Color;
+        var ratio = ColorContrast.GetContrastRatio((ink.R, ink.G, ink.B), (accent.R, accent.G, accent.B));
+        Assert.True(ratio >= ColorContrast.NormalTextAaRatio, $"Expected >= 4.5:1 for accent {accentHex} on {notchBgHex}, got {ratio:F2}:1");
+
+        ThemeService.ApplyHighContrastBrushes(dict);
+        Assert.Equal(SystemColors.HighlightTextColor, ((SolidColorBrush)dict["MoxiAccentInkBrush"]).Color);
+    }
+
+    [Theory]
+    [InlineData("#07080A", "#7A97FF")]
+    [InlineData("#F5F6FA", "#3B82F6")]
+    [InlineData("#1E293B", "#FACC15")]
+    [InlineData("#E2E8F0", "#EF4444")]
+    [InlineData("#07080A", "#FFFFFF")]
+    [InlineData("#F5F6FA", "#050505")]
+    public void ThemeService_AdjacentMonthMutedAndHoverContrast_MeetsWcagNormalTextAa(string notchBgHex, string accentHex)
+    {
+        var dict = new ResourceDictionary();
+        ThemeService.ApplyNotchBrushes(
+            dict,
+            new AppearanceSettings { NotchBackgroundHex = notchBgHex, AccentColorHex = accentHex },
+            bgAlpha: 255);
+
+        var bg = ((SolidColorBrush)dict["MoxiBackgroundBrush"]).Color;
+        var muted = ((SolidColorBrush)dict["MoxiMutedTextBrush"]).Color;
+        var primary = ((SolidColorBrush)dict["MoxiPrimaryTextBrush"]).Color;
+        var hover = ((SolidColorBrush)dict["MoxiHoverSurfaceBrush"]).Color;
+        var accentSubtle = ((SolidColorBrush)dict["MoxiAccentSubtleBrush"]).Color;
+
+        // Adjacent-month ordinary date (MoxiMutedTextBrush at Opacity=1.0 on MoxiBackgroundBrush)
+        var adjacentRatio = ColorContrast.GetContrastRatio((muted.R, muted.G, muted.B), (bg.R, bg.G, bg.B));
+        Assert.True(adjacentRatio >= ColorContrast.NormalTextAaRatio, $"Adjacent contrast {adjacentRatio:F2}:1 < 4.5:1 on {notchBgHex}");
+
+        // Hovered adjacent-month date (MoxiPrimaryTextBrush on composited MoxiHoverSurfaceBrush)
+        static (byte R, byte G, byte B) Composite(Color fg, Color backdrop)
+        {
+            var a = fg.A / 255.0;
+            return (
+                (byte)Math.Round((fg.R * a) + (backdrop.R * (1 - a))),
+                (byte)Math.Round((fg.G * a) + (backdrop.G * (1 - a))),
+                (byte)Math.Round((fg.B * a) + (backdrop.B * (1 - a))));
+        }
+
+        var hoverBg = Composite(hover, bg);
+        var hoverRatio = ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), hoverBg);
+        Assert.True(hoverRatio >= ColorContrast.NormalTextAaRatio, $"Hovered contrast {hoverRatio:F2}:1 < 4.5:1 on {notchBgHex}");
+
+        var selectedBg = Composite(accentSubtle, bg);
+        var selectedRatio = ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), selectedBg);
+        Assert.True(selectedRatio >= ColorContrast.NormalTextAaRatio, $"Selected contrast {selectedRatio:F2}:1 < 4.5:1 on {notchBgHex} with {accentHex}");
+    }
+
+    [Fact]
+    public void CalendarControl_RtlKeyboardNavigation_UiaInvoke_AndControlReloadWorkCleanly()
+    {
+        RunOnSta(() =>
+        {
+            var store = new InMemorySettingsStore();
+            using var settings = new MoxiSettingsService(store);
+            settings.LoadAsync().GetAwaiter().GetResult();
+
+            var arVm = new CalendarViewModel(settings, culture: new CultureInfo("ar-SA"));
+            arVm.SetDisplayDate(2026, 12, new DateOnly(2026, 12, 15));
+            var control = new CalendarControl { DataContext = arVm };
+            var host = new Window { Width = 380, Height = 304, ShowInTaskbar = false, Left = -3000, Top = 0, Content = control };
+            host.Show();
+            try
+            {
+                host.UpdateLayout();
+                Assert.Equal(FlowDirection.RightToLeft, ((Grid)control.Content).FlowDirection);
+
+                // Focus selected day cell and send Right arrow -> in RTL moves -1 day (Dec 14)
+                var selectedBtn = FindDescendant<Button>(control, b => b.DataContext is CalendarDayCellItem { IsSelected: true });
+                Assert.NotNull(selectedBtn);
+                selectedBtn!.Focus();
+                FlushDispatcher(host.Dispatcher);
+
+                var argsRight = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(selectedBtn)!, 0, Key.Right)
+                {
+                    RoutedEvent = Keyboard.PreviewKeyDownEvent
+                };
+                control.RaiseEvent(argsRight);
+                Assert.Equal(new DateOnly(2026, 12, 14), arVm.SelectedDate);
+
+                // UIA InvokePattern on Dec 20 cell
+                var dec20Btn = FindDescendant<Button>(control, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 20));
+                Assert.NotNull(dec20Btn);
+                var peer = UIElementAutomationPeer.CreatePeerForElement(dec20Btn!);
+                Assert.Contains("2026", peer.GetName(), StringComparison.Ordinal);
+                var invoke = Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
+                invoke.Invoke();
+                FlushDispatcher(host.Dispatcher);
+                Assert.Equal(new DateOnly(2026, 12, 20), arVm.SelectedDate);
+
+                // DataContext replacement and unload/reload
+                var enVm = new CalendarViewModel(settings, culture: new CultureInfo("en-US"));
+                enVm.SetDisplayDate(2026, 12, new DateOnly(2026, 12, 10));
+                control.DataContext = enVm;
+                host.UpdateLayout();
+                Assert.Equal(FlowDirection.LeftToRight, ((Grid)control.Content).FlowDirection);
+                Assert.Equal(new DateOnly(2026, 12, 10), enVm.SelectedDate);
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
     private static void RunOnSta(Action action) => RunSta(action);
 
     private sealed class FakeClipboardService : IClipboardService
