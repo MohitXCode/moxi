@@ -77,7 +77,8 @@ public static class MetricsCalculator
         }
 
         var delta = currentBytes - previousBytes;
-        return delta / elapsed.TotalSeconds;
+        var rate = delta / elapsed.TotalSeconds;
+        return double.IsFinite(rate) ? rate : null;
     }
 
     public static NetworkMetric AggregateNetwork(

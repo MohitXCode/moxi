@@ -1,8 +1,15 @@
-using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Moxi.Core.Monitoring;
 
 namespace Moxi.App.ViewModels;
+
+public enum MonitorSeverity
+{
+    Normal,
+    Warning,
+    Critical,
+    Unavailable,
+}
 
 /// <summary>
 /// View model for the lightweight System Monitor widget.
@@ -11,11 +18,6 @@ namespace Moxi.App.ViewModels;
 /// </summary>
 public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposable
 {
-    private static readonly SolidColorBrush CpuNormalBrush = CreateFrozenBrush(0x8B, 0x9C, 0xFF);
-    private static readonly SolidColorBrush MemoryNormalBrush = CreateFrozenBrush(0x66, 0xD9, 0xB3);
-    private static readonly SolidColorBrush BatteryNormalBrush = CreateFrozenBrush(0x8B, 0x9C, 0xFF);
-    private static readonly SolidColorBrush WarningBrush = CreateFrozenBrush(0xEA, 0xB9, 0x6A);
-    private static readonly SolidColorBrush CriticalBrush = CreateFrozenBrush(0xF0, 0x80, 0x80);
 
     private readonly ISystemMetricsProvider _provider;
     private readonly TimeSpan _samplingInterval;
@@ -38,7 +40,7 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private string _cpuSubtitleText = "System total";
 
     [ObservableProperty]
-    private Brush _cpuAccentBrush = CpuNormalBrush;
+    private MonitorSeverity _cpuSeverity = MonitorSeverity.Unavailable;
 
     [ObservableProperty]
     private string _memoryPercentText = "—";
@@ -50,10 +52,13 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private string _memoryDetailText = "Physical RAM";
 
     [ObservableProperty]
-    private Brush _memoryAccentBrush = MemoryNormalBrush;
+    private MonitorSeverity _memorySeverity = MonitorSeverity.Unavailable;
 
     [ObservableProperty]
     private bool _hasBattery;
+
+    [ObservableProperty]
+    private bool _isBatteryCharging;
 
     [ObservableProperty]
     private string _batteryPercentText = "—";
@@ -65,7 +70,7 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private string _batteryStatusText = string.Empty;
 
     [ObservableProperty]
-    private Brush _batteryAccentBrush = BatteryNormalBrush;
+    private MonitorSeverity _batterySeverity = MonitorSeverity.Unavailable;
 
     [ObservableProperty]
     private string _networkDownText = "—";
@@ -169,7 +174,9 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             MetricStatus.Error => "Read failed",
             _ => snapshot.Cpu.IsMultiGroupSystem ? "Single group" : "System total",
         };
-        CpuAccentBrush = ResolveUsageBrush(snapshot.Cpu.UsagePercent, CpuNormalBrush);
+        CpuSeverity = snapshot.Cpu.Status == MetricStatus.Available
+            ? ResolveSeverity(snapshot.Cpu.UsagePercent)
+            : MonitorSeverity.Unavailable;
 
         // Physical Memory
         MemoryPercentText = snapshot.Memory.Status == MetricStatus.Available
@@ -185,31 +192,42 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             MetricStatus.Unavailable => "Unavailable",
             _ => "Read failed",
         };
-        MemoryAccentBrush = ResolveUsageBrush(snapshot.Memory.UsagePercent, MemoryNormalBrush);
+        MemorySeverity = snapshot.Memory.Status == MetricStatus.Available
+            ? ResolveSeverity(snapshot.Memory.UsagePercent)
+            : MonitorSeverity.Unavailable;
 
         // Battery (hidden on desktops without a system battery)
         HasBattery = snapshot.Battery.IsPresent;
         if (snapshot.Battery.IsPresent)
         {
-            BatteryPercentText = snapshot.Battery.Percent is int pct ? $"{pct}%" : "—";
-            BatteryPercentValue = snapshot.Battery.Percent ?? 0;
-            BatteryStatusText = snapshot.Battery.ChargeState switch
-            {
-                BatteryChargeState.Charging => "Charging",
-                BatteryChargeState.PluggedIn => "Plugged in",
-                BatteryChargeState.Discharging => "On battery",
-                _ => "Unknown",
-            };
-            BatteryAccentBrush = snapshot.Battery.Percent is <= SystemMonitorOptions.LowBatteryThresholdPercent
-                && snapshot.Battery.ChargeState != BatteryChargeState.Charging
-                ? WarningBrush
-                : BatteryNormalBrush;
+            IsBatteryCharging = snapshot.Battery.ChargeState == BatteryChargeState.Charging;
+            BatteryPercentText = snapshot.Battery.Percent is int pct ? $"{Math.Clamp(pct, 0, 100)}%" : "—";
+            BatteryPercentValue = snapshot.Battery.Percent is int pctVal ? Math.Clamp(pctVal, 0, 100) : 0;
+            var isLowBattery = snapshot.Battery.Percent is <= SystemMonitorOptions.LowBatteryThresholdPercent
+                && snapshot.Battery.ChargeState == BatteryChargeState.Discharging;
+            BatteryStatusText = isLowBattery
+                ? "Low battery"
+                : snapshot.Battery.ChargeState switch
+                {
+                    BatteryChargeState.Charging => "Charging",
+                    BatteryChargeState.PluggedIn => "Plugged in",
+                    BatteryChargeState.Discharging => "On battery",
+                    _ => "Unknown",
+                };
+            BatterySeverity = snapshot.Battery.Percent is null
+                ? MonitorSeverity.Unavailable
+                : (snapshot.Battery.Percent <= SystemMonitorOptions.LowBatteryThresholdPercent
+                    && snapshot.Battery.ChargeState != BatteryChargeState.Charging
+                    ? MonitorSeverity.Warning
+                    : MonitorSeverity.Normal);
         }
         else
         {
+            IsBatteryCharging = false;
             BatteryPercentText = "—";
             BatteryPercentValue = 0;
             BatteryStatusText = string.Empty;
+            BatterySeverity = MonitorSeverity.Unavailable;
         }
 
         // Network throughput
@@ -327,31 +345,24 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
         }
     }
 
-    private static Brush ResolveUsageBrush(double? percent, Brush normal)
+    private static MonitorSeverity ResolveSeverity(double? percent)
     {
-        if (percent is null)
+        if (percent is null || double.IsNaN(percent.Value) || double.IsInfinity(percent.Value))
         {
-            return normal;
+            return MonitorSeverity.Unavailable;
         }
 
         if (percent >= SystemMonitorOptions.CriticalThresholdPercent)
         {
-            return CriticalBrush;
+            return MonitorSeverity.Critical;
         }
 
         if (percent >= SystemMonitorOptions.WarningThresholdPercent)
         {
-            return WarningBrush;
+            return MonitorSeverity.Warning;
         }
 
-        return normal;
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return MonitorSeverity.Normal;
     }
 
     private static void DefaultUiDispatch(Action action)
