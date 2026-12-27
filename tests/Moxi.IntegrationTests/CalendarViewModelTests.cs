@@ -210,6 +210,45 @@ public sealed class CalendarViewModelTests
         Assert.Equal(supportedCell.Date.ToString("D", deCulture), supportedCell.AccessibleName);
     }
 
+    [Fact]
+    public async Task CalendarViewModel_AccessibleStatus_RtlFlag_AndBoundaryClampingWorkCorrectly()
+    {
+        var clock = new FakeCalendarTimeProvider(new DateTimeOffset(2024, 3, 31, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemorySettingsStore();
+        using var settingsService = new MoxiSettingsService(store);
+        await settingsService.LoadAsync();
+
+        var arVm = new CalendarViewModel(settingsService, clock, new CultureInfo("ar-SA"));
+        Assert.True(arVm.IsRightToLeft);
+
+        var enVm = new CalendarViewModel(settingsService, clock, new CultureInfo("en-US"));
+        Assert.False(enVm.IsRightToLeft);
+
+        // Today + Selected on initial open
+        var todayCell = enVm.Weeks.SelectMany(w => w.Days).First(c => c.IsToday);
+        Assert.Equal("Today, Selected", todayCell.AccessibleStatus);
+
+        // March 31 -> PreviousMonth clamps to Feb 29 in leap year 2024
+        enVm.PreviousMonth();
+        Assert.Equal(new DateOnly(2024, 2, 29), enVm.SelectedDate);
+        Assert.Equal("Selected", enVm.Weeks.SelectMany(w => w.Days).First(c => c.IsSelected).AccessibleStatus);
+
+        // Adjacent month cells report Previous month / Next month
+        var prevAdj = enVm.Weeks[0].Days.First(c => !c.IsCurrentMonth);
+        var nextAdj = enVm.Weeks[5].Days.Last(c => !c.IsCurrentMonth);
+        Assert.Equal("Previous month", prevAdj.AccessibleStatus);
+        Assert.Equal("Next month", nextAdj.AccessibleStatus);
+
+        // Min/Max clamping on MoveSelectionDays
+        enVm.SetDisplayDate(1, 1, DateOnly.MinValue);
+        enVm.MoveSelectionDays(-10);
+        Assert.Equal(DateOnly.MinValue, enVm.SelectedDate);
+
+        enVm.SetDisplayDate(9999, 12, DateOnly.MaxValue);
+        enVm.MoveSelectionDays(10);
+        Assert.Equal(DateOnly.MaxValue, enVm.SelectedDate);
+    }
+
     private sealed class InMemorySettingsStore : ISettingsStore
     {
         public MoxiSettings Current { get; private set; } = new() { HoverToExpand = true };
