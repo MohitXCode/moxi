@@ -443,4 +443,146 @@ public sealed class SystemMonitorViewModelTests
         provider.Dispose();
         Assert.Equal(1, source.DisposeCount);
     }
+
+    [Fact]
+    public void ApplySnapshot_ResolvesSeverities_LowBatteryStatus_AndUnknownBatterySafely()
+    {
+        using var vm = new SystemMonitorViewModel(new FakeMetricsProvider(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow)));
+
+        // Warning CPU (75%), Critical Memory (92%), Discharging Low Battery (15%)
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 75),
+            new MemoryMetric(MetricStatus.Available, 14_720_000_000, 16_000_000_000, 92),
+            new NetworkMetric(MetricStatus.Available, 0, 0, 1),
+            new DiskMetric(MetricStatus.Available, 0, 0),
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Discharging, 15),
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal(MonitorSeverity.Warning, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Critical, vm.MemorySeverity);
+        Assert.Equal(MonitorSeverity.Warning, vm.BatterySeverity);
+        Assert.Equal("Low battery", vm.BatteryStatusText);
+        Assert.False(vm.IsBatteryCharging);
+
+        // Charging at 15% keeps Normal severity and Charging status
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 10),
+            new MemoryMetric(MetricStatus.Available, 4_000_000_000, 16_000_000_000, 25),
+            NetworkMetric.Unavailable,
+            DiskMetric.Unavailable,
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Charging, 15),
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal(MonitorSeverity.Normal, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Normal, vm.MemorySeverity);
+        Assert.Equal(MonitorSeverity.Normal, vm.BatterySeverity);
+        Assert.Equal("Charging", vm.BatteryStatusText);
+        Assert.True(vm.IsBatteryCharging);
+
+        // Unknown battery percentage shows dash and Unavailable severity without hiding present battery
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            CpuMetric.Unavailable,
+            MemoryMetric.Unavailable,
+            NetworkMetric.Unavailable,
+            DiskMetric.Unavailable,
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Unknown, null),
+            DateTimeOffset.UtcNow));
+
+        Assert.True(vm.HasBattery);
+        Assert.Equal("—", vm.BatteryPercentText);
+        Assert.Equal("Unknown", vm.BatteryStatusText);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.BatterySeverity);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.MemorySeverity);
+    }
+
+    [Fact]
+    public void ApplySnapshot_RejectsNonFiniteMetrics_AndPreservesValidZero()
+    {
+        using var vm = new SystemMonitorViewModel(new FakeMetricsProvider(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow)));
+
+        // Non-finite / out-of-range values marked Available must never reach ProgressBar as NaN/Infinity or fake 0%
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, double.NaN),
+            new MemoryMetric(MetricStatus.Available, 0, 0, double.PositiveInfinity),
+            new NetworkMetric(MetricStatus.Available, double.NaN, -50, 1),
+            new DiskMetric(MetricStatus.Available, double.NegativeInfinity, double.PositiveInfinity),
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Discharging, 150),
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal(0, vm.CpuPercentValue);
+        Assert.Equal("—", vm.CpuPercentText);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.CpuSeverity);
+        Assert.Equal("Unavailable", vm.CpuSubtitleText);
+
+        Assert.Equal(0, vm.MemoryPercentValue);
+        Assert.Equal("—", vm.MemoryPercentText);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.MemorySeverity);
+
+        Assert.Equal("—", vm.NetworkDownText);
+        Assert.Equal("—", vm.NetworkUpText);
+        Assert.Equal("—", vm.DiskReadText);
+        Assert.Equal("—", vm.DiskWriteText);
+        Assert.Equal(100, vm.BatteryPercentValue);
+        Assert.Equal("100%", vm.BatteryPercentText);
+
+        // Valid 0% utilization must remain "0%" with Normal severity
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 0),
+            new MemoryMetric(MetricStatus.Available, 0, 16UL * 1024 * 1024 * 1024, 0),
+            new NetworkMetric(MetricStatus.Available, 0, 0, 1),
+            new DiskMetric(MetricStatus.Available, 0, 0),
+            BatteryMetric.Absent,
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal("0%", vm.CpuPercentText);
+        Assert.Equal(MonitorSeverity.Normal, vm.CpuSeverity);
+        Assert.Equal("0%", vm.MemoryPercentText);
+        Assert.Equal("0 B/s", vm.NetworkDownText);
+        Assert.Equal("0 B/s", vm.DiskReadText);
+    }
+
+    [Fact]
+    public async Task DelayedUiDispatch_IgnoresStaleGenerationAndPostDisposeCallbacks()
+    {
+        var queued = new List<Action>();
+        var sampled = new ManualResetEventSlim(false);
+        var provider = new DelegateMetricsProvider(() =>
+        {
+            sampled.Set();
+            return new SystemMetricsSnapshot(
+                new CpuMetric(MetricStatus.Available, 99),
+                MemoryMetric.Unavailable,
+                NetworkMetric.Unavailable,
+                DiskMetric.Unavailable,
+                BatteryMetric.Absent,
+                DateTimeOffset.UtcNow);
+        });
+
+        using var vm = new SystemMonitorViewModel(
+            provider,
+            samplingInterval: TimeSpan.FromMilliseconds(200),
+            uiDispatch: a => { lock (queued) { queued.Add(a); } });
+
+        vm.SetActive(true);
+        Assert.True(sampled.Wait(TimeSpan.FromSeconds(2)));
+        await WaitForAsync(() => { lock (queued) { return queued.Count >= 1; } });
+
+        // Deactivate before queued UI callback runs
+        vm.SetActive(false);
+        Action[] pendingCallbacks;
+        lock (queued)
+        {
+            pendingCallbacks = queued.ToArray();
+            queued.Clear();
+        }
+
+        foreach (var cb in pendingCallbacks)
+        {
+            cb();
+        }
+
+        // Stale generation callback must NOT overwrite inactive state with 99%
+        Assert.NotEqual("99%", vm.CpuPercentText);
+    }
 }

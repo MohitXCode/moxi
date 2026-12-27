@@ -162,4 +162,22 @@ public sealed class MetricsCalculatorTests
         Assert.Null(MetricsCalculator.CalculateCpuPercent(0, 0, 0, 0, ulong.MaxValue, 1));
         Assert.Null(MetricsCalculator.CalculateCpuPercent(0, 0, 0, 100, 50, 100));
     }
+
+    [Fact]
+    public void FormatRate_And_CalculateRate_HandleBoundariesAndInvalidInputs()
+    {
+        Assert.Equal("—", MetricsCalculator.FormatRate(double.NaN));
+        Assert.Equal("—", MetricsCalculator.FormatRate(double.PositiveInfinity));
+        Assert.Equal("—", MetricsCalculator.FormatRate(-1));
+        Assert.Equal("0 B/s", MetricsCalculator.FormatRate(0));
+        Assert.Equal("512 B/s", MetricsCalculator.FormatRate(512));
+        Assert.Equal("1.5 KB/s", MetricsCalculator.FormatRate(1_500));
+        Assert.Equal("250 KB/s", MetricsCalculator.FormatRate(250_000));
+        Assert.Equal("2.5 MB/s", MetricsCalculator.FormatRate(2_500_000));
+        Assert.Equal("1.2 GB/s", MetricsCalculator.FormatRate(1_200_000_000));
+
+        Assert.Null(MetricsCalculator.CalculateRateBytesPerSec(100, 50, TimeSpan.FromSeconds(1)));
+        Assert.Null(MetricsCalculator.CalculateRateBytesPerSec(0, 100, TimeSpan.Zero));
+        Assert.Null(MetricsCalculator.CalculateRateBytesPerSec(0, 100, TimeSpan.FromTicks(-1)));
+    }
 }

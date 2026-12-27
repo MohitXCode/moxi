@@ -410,4 +410,96 @@ public sealed class AdaptiveNotchAndHomeTests
             }
         });
     }
+
+    [Fact]
+    public void MainWindow_SystemMonitor_PrimaryAndMoreNavigation_HideRestore_AndSamplingLifecycle()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var settingsSvc = new MoxiSettingsService(new InMemorySettingsStore());
+            settingsSvc.EnsureLoadedAsync().GetAwaiter().GetResult();
+            var winSvc = new StubWindowService();
+            var themeSvc = new ThemeService();
+            var sm = new NotchStateMachine();
+            var vm = new NotchViewModel(
+                sm, winSvc, settingsSvc,
+                new MediaViewModel(new StubMediaService()),
+                new ClipboardViewModel(new StubClipboardService(), new ClipboardHistory()),
+                new ShelfViewModel(new FileShelf(), new StubShellService()),
+                new NotesViewModel(new NoteBook(), new StubNoteStore()),
+                new TimerViewModel(new FocusTimerEngine(), new StubTimerStore()),
+                new CalendarViewModel(settingsSvc),
+                new SystemMonitorViewModel(new StubMonitorProvider()));
+            var swSvc = new SettingsWindowService(settingsSvc, themeSvc, vm.Clipboard, windowService: winSvc);
+            using var tray = new TrayIconService();
+            using var hk = new GlobalHotkeyService();
+            using var pw = new DisplayPowerMonitor();
+
+            var win = new MainWindow(vm, winSvc, tray, hk, pw, new StubClipboardService(), swSvc, themeSvc, settingsSvc);
+            win.Show();
+            win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            try
+            {
+                // 1. Collapsed/Home -> System Monitor sampling is inactive
+                Assert.False(vm.Monitor.IsSamplingActive);
+
+                // 2. Expand notch and open System Monitor via More popup
+                sm.RequestExpand();
+                win.SettleMotionImmediately();
+
+                var navMore = (Button)win.FindName("NavMoreButton");
+                var moreMenu = (ContextMenu)win.FindName("MoreWidgetsMenu");
+                var primaryPanel = (StackPanel)win.FindName("PrimaryNavPanel");
+                var monitorPanel = (SystemMonitorControl)win.FindName("MonitorPanel");
+
+                navMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var monMenuItem = moreMenu.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "System Monitor", StringComparison.Ordinal));
+                Assert.NotNull(monMenuItem);
+
+                monMenuItem!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                moreMenu.IsOpen = false;
+                win.SettleMotionImmediately();
+
+                Assert.Equal(NotchTab.Monitor, vm.ActiveTab);
+                Assert.Equal(Visibility.Visible, monitorPanel.Visibility);
+                Assert.True(vm.Monitor.IsSamplingActive);
+
+                // 3. Switch away to Home -> sampling stops immediately
+                vm.ActiveTab = NotchTab.Home;
+                win.SettleMotionImmediately();
+                Assert.Equal(Visibility.Collapsed, monitorPanel.Visibility);
+                Assert.False(vm.Monitor.IsSamplingActive);
+
+                // 4. Move Notes to More and System Monitor to Primary -> appears in PrimaryNavPanel
+                var (_, lessPrimary) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    settingsSvc.Current.Widgets,
+                    WidgetLayoutSettings.NotesWidgetId,
+                    WidgetPlacement.More);
+                var (moveOutcome, movedLayout) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    lessPrimary,
+                    Moxi.Widgets.Monitoring.SystemMonitorWidgetDescriptor.WidgetId,
+                    WidgetPlacement.Primary);
+                Assert.Equal(WidgetNavigationPolicy.MoveOutcome.Applied, moveOutcome);
+                settingsSvc.UpdateAsync(s => s with { Widgets = movedLayout }).GetAwaiter().GetResult();
+                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.Contains(primaryPanel.Children.OfType<Button>(), b => string.Equals(b.ToolTip as string, "System Monitor", StringComparison.Ordinal));
+
+                // 5. Hide System Monitor -> removed from Primary
+                var (_, hiddenLayout) = WidgetNavigationPolicy.TryMoveToPlacement(
+                    settingsSvc.Current.Widgets,
+                    Moxi.Widgets.Monitoring.SystemMonitorWidgetDescriptor.WidgetId,
+                    WidgetPlacement.Hidden);
+                settingsSvc.UpdateAsync(s => s with { Widgets = hiddenLayout }).GetAwaiter().GetResult();
+                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                Assert.DoesNotContain(primaryPanel.Children.OfType<Button>(), b => string.Equals(b.ToolTip as string, "System Monitor", StringComparison.Ordinal));
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
+    }
 }
