@@ -43,6 +43,9 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private MonitorSeverity _cpuSeverity = MonitorSeverity.Unavailable;
 
     [ObservableProperty]
+    private string _cpuAccessibleName = "CPU utilization: Sampling";
+
+    [ObservableProperty]
     private string _memoryPercentText = "—";
 
     [ObservableProperty]
@@ -53,6 +56,9 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
 
     [ObservableProperty]
     private MonitorSeverity _memorySeverity = MonitorSeverity.Unavailable;
+
+    [ObservableProperty]
+    private string _memoryAccessibleName = "Physical memory utilization: Sampling";
 
     [ObservableProperty]
     private bool _hasBattery;
@@ -73,6 +79,9 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private MonitorSeverity _batterySeverity = MonitorSeverity.Unavailable;
 
     [ObservableProperty]
+    private string _batteryAccessibleName = "Battery: Unavailable";
+
+    [ObservableProperty]
     private string _networkDownText = "—";
 
     [ObservableProperty]
@@ -82,6 +91,12 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
     private string _networkStatusText = "Throughput";
 
     [ObservableProperty]
+    private string _networkDownAccessibleName = "Network download: Sampling";
+
+    [ObservableProperty]
+    private string _networkUpAccessibleName = "Network upload: Sampling";
+
+    [ObservableProperty]
     private string _diskReadText = "—";
 
     [ObservableProperty]
@@ -89,6 +104,12 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
 
     [ObservableProperty]
     private string _diskStatusText = "Activity";
+
+    [ObservableProperty]
+    private string _diskReadAccessibleName = "Disk read: Sampling";
+
+    [ObservableProperty]
+    private string _diskWriteAccessibleName = "Disk write: Sampling";
 
     [ObservableProperty]
     private bool _isLoading = true;
@@ -161,49 +182,55 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
         ArgumentNullException.ThrowIfNull(snapshot);
 
         // CPU
-        CpuPercentText = snapshot.Cpu.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatPercent(snapshot.Cpu.UsagePercent)
+        var cpuPct = snapshot.Cpu.Status == MetricStatus.Available
+            ? NormalizePercent(snapshot.Cpu.UsagePercent)
+            : null;
+        CpuPercentText = cpuPct is double validCpu
+            ? MetricsCalculator.FormatPercent(validCpu)
             : "—";
-        CpuPercentValue = snapshot.Cpu.Status == MetricStatus.Available
-            ? Math.Clamp(snapshot.Cpu.UsagePercent ?? 0, 0, 100)
-            : 0;
+        CpuPercentValue = cpuPct ?? 0;
+        CpuSeverity = cpuPct is double cpuSevPct
+            ? ResolveSeverity(cpuSevPct)
+            : MonitorSeverity.Unavailable;
         CpuSubtitleText = snapshot.Cpu.Status switch
         {
             MetricStatus.Pending => "Sampling…",
             MetricStatus.Unavailable => "Unavailable",
             MetricStatus.Error => "Read failed",
+            _ when cpuPct is null => "Unavailable",
             _ => snapshot.Cpu.IsMultiGroupSystem ? "Single group" : "System total",
         };
-        CpuSeverity = snapshot.Cpu.Status == MetricStatus.Available
-            ? ResolveSeverity(snapshot.Cpu.UsagePercent)
-            : MonitorSeverity.Unavailable;
+        CpuAccessibleName = $"CPU utilization: {CpuPercentText}, {AppendSeverityCue(CpuSubtitleText, CpuSeverity)}";
 
         // Physical Memory
-        MemoryPercentText = snapshot.Memory.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatPercent(snapshot.Memory.UsagePercent)
+        var memPct = snapshot.Memory.Status == MetricStatus.Available
+            ? NormalizePercent(snapshot.Memory.UsagePercent)
+            : null;
+        MemoryPercentText = memPct is double validMem
+            ? MetricsCalculator.FormatPercent(validMem)
             : "—";
-        MemoryPercentValue = snapshot.Memory.Status == MetricStatus.Available
-            ? Math.Clamp(snapshot.Memory.UsagePercent ?? 0, 0, 100)
-            : 0;
+        MemoryPercentValue = memPct ?? 0;
+        MemorySeverity = memPct is double memSevPct
+            ? ResolveSeverity(memSevPct)
+            : MonitorSeverity.Unavailable;
         MemoryDetailText = snapshot.Memory.Status switch
         {
-            MetricStatus.Available => MetricsCalculator.FormatMemoryGiB(snapshot.Memory.UsedBytes, snapshot.Memory.TotalBytes),
+            MetricStatus.Available when memPct is not null => MetricsCalculator.FormatMemoryGiB(snapshot.Memory.UsedBytes, snapshot.Memory.TotalBytes),
             MetricStatus.Pending => "Sampling…",
-            MetricStatus.Unavailable => "Unavailable",
+            MetricStatus.Unavailable or MetricStatus.Available => "Unavailable",
             _ => "Read failed",
         };
-        MemorySeverity = snapshot.Memory.Status == MetricStatus.Available
-            ? ResolveSeverity(snapshot.Memory.UsagePercent)
-            : MonitorSeverity.Unavailable;
+        MemoryAccessibleName = $"Physical memory utilization: {MemoryPercentText}, {AppendSeverityCue(MemoryDetailText, MemorySeverity)}";
 
         // Battery (hidden on desktops without a system battery)
         HasBattery = snapshot.Battery.IsPresent;
         if (snapshot.Battery.IsPresent)
         {
             IsBatteryCharging = snapshot.Battery.ChargeState == BatteryChargeState.Charging;
-            BatteryPercentText = snapshot.Battery.Percent is int pct ? $"{Math.Clamp(pct, 0, 100)}%" : "—";
-            BatteryPercentValue = snapshot.Battery.Percent is int pctVal ? Math.Clamp(pctVal, 0, 100) : 0;
-            var isLowBattery = snapshot.Battery.Percent is <= SystemMonitorOptions.LowBatteryThresholdPercent
+            var batPct = snapshot.Battery.Percent is int rawPct ? Math.Clamp(rawPct, 0, 100) : (int?)null;
+            BatteryPercentText = batPct is int pct ? $"{pct}%" : "—";
+            BatteryPercentValue = batPct ?? 0;
+            var isLowBattery = batPct is <= SystemMonitorOptions.LowBatteryThresholdPercent
                 && snapshot.Battery.ChargeState == BatteryChargeState.Discharging;
             BatteryStatusText = isLowBattery
                 ? "Low battery"
@@ -214,12 +241,13 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
                     BatteryChargeState.Discharging => "On battery",
                     _ => "Unknown",
                 };
-            BatterySeverity = snapshot.Battery.Percent is null
+            BatterySeverity = batPct is null
                 ? MonitorSeverity.Unavailable
-                : (snapshot.Battery.Percent <= SystemMonitorOptions.LowBatteryThresholdPercent
+                : (batPct <= SystemMonitorOptions.LowBatteryThresholdPercent
                     && snapshot.Battery.ChargeState != BatteryChargeState.Charging
                     ? MonitorSeverity.Warning
                     : MonitorSeverity.Normal);
+            BatteryAccessibleName = $"Battery: {BatteryPercentText}, {BatteryStatusText}";
         }
         else
         {
@@ -228,15 +256,18 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             BatteryPercentValue = 0;
             BatteryStatusText = string.Empty;
             BatterySeverity = MonitorSeverity.Unavailable;
+            BatteryAccessibleName = "Battery: Not present";
         }
 
         // Network throughput
-        NetworkDownText = snapshot.Network.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatRate(snapshot.Network.DownloadBytesPerSec)
-            : "—";
-        NetworkUpText = snapshot.Network.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatRate(snapshot.Network.UploadBytesPerSec)
-            : "—";
+        var netDown = snapshot.Network.Status == MetricStatus.Available
+            ? NormalizeRate(snapshot.Network.DownloadBytesPerSec)
+            : null;
+        var netUp = snapshot.Network.Status == MetricStatus.Available
+            ? NormalizeRate(snapshot.Network.UploadBytesPerSec)
+            : null;
+        NetworkDownText = netDown is double dn ? MetricsCalculator.FormatRate(dn) : "—";
+        NetworkUpText = netUp is double up ? MetricsCalculator.FormatRate(up) : "—";
         NetworkStatusText = snapshot.Network.Status switch
         {
             MetricStatus.Pending => "Baseline…",
@@ -244,14 +275,18 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             MetricStatus.Error => "Unavailable",
             _ => "Throughput",
         };
+        NetworkDownAccessibleName = $"Network download: {NetworkDownText}, {NetworkStatusText}";
+        NetworkUpAccessibleName = $"Network upload: {NetworkUpText}, {NetworkStatusText}";
 
         // Disk activity
-        DiskReadText = snapshot.Disk.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatRate(snapshot.Disk.ReadBytesPerSec)
-            : "—";
-        DiskWriteText = snapshot.Disk.Status == MetricStatus.Available
-            ? MetricsCalculator.FormatRate(snapshot.Disk.WriteBytesPerSec)
-            : "—";
+        var diskR = snapshot.Disk.Status == MetricStatus.Available
+            ? NormalizeRate(snapshot.Disk.ReadBytesPerSec)
+            : null;
+        var diskW = snapshot.Disk.Status == MetricStatus.Available
+            ? NormalizeRate(snapshot.Disk.WriteBytesPerSec)
+            : null;
+        DiskReadText = diskR is double dr ? MetricsCalculator.FormatRate(dr) : "—";
+        DiskWriteText = diskW is double dw ? MetricsCalculator.FormatRate(dw) : "—";
         DiskStatusText = snapshot.Disk.Status switch
         {
             MetricStatus.Pending => "Baseline…",
@@ -259,6 +294,8 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
             MetricStatus.Error => "Read failed",
             _ => "Activity",
         };
+        DiskReadAccessibleName = $"Disk read: {DiskReadText}, {DiskStatusText}";
+        DiskWriteAccessibleName = $"Disk write: {DiskWriteText}, {DiskStatusText}";
 
         IsLoading = snapshot.Cpu.Status == MetricStatus.Pending
             && snapshot.Memory.Status == MetricStatus.Pending;
@@ -344,6 +381,19 @@ public sealed partial class SystemMonitorViewModel : ObservableObject, IDisposab
                 TaskScheduler.Default);
         }
     }
+
+    private static double? NormalizePercent(double? value) =>
+        value is double v && double.IsFinite(v) ? Math.Clamp(v, 0.0, 100.0) : null;
+
+    private static double? NormalizeRate(double? value) =>
+        value is double v && double.IsFinite(v) && v >= 0 ? v : null;
+
+    private static string AppendSeverityCue(string baseText, MonitorSeverity severity) => severity switch
+    {
+        MonitorSeverity.Warning => $"{baseText} · High",
+        MonitorSeverity.Critical => $"{baseText} · Critical",
+        _ => baseText,
+    };
 
     private static MonitorSeverity ResolveSeverity(double? percent)
     {

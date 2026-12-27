@@ -228,7 +228,10 @@ public sealed class ThemeService : IDisposable
         var accentSubtle = Color.FromArgb(0x2E, accent.R, accent.G, accent.B);
 
         var bgRgb = (notchBg.R, notchBg.G, notchBg.B);
-        var accentText = ColorContrast.EnsureContrast((accent.R, accent.G, accent.B), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var cardRgb = palette.SecondarySurface;
+        var accentText = ColorContrast.EnsureContrast(
+            ColorContrast.EnsureContrast((accent.R, accent.G, accent.B), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText),
+            cardRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
         var accentInk = ColorContrast.ShouldUseDarkForeground((accent.R, accent.G, accent.B))
             ? Color.FromRgb(0x07, 0x08, 0x0A)
             : Color.FromRgb(0xF7, 0xF7, 0xF5);
@@ -249,9 +252,15 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiHoverSurfaceBrush", Color.FromArgb(palette.HoverSurface.A, palette.HoverSurface.R, palette.HoverSurface.G, palette.HoverSurface.B));
         SetFrozenBrush(resources, "MoxiPressedSurfaceBrush", Color.FromArgb(palette.PressedSurface.A, palette.PressedSurface.R, palette.PressedSurface.G, palette.PressedSurface.B));
         SetFrozenBrush(resources, "MoxiScrollThumbBrush", Color.FromArgb(palette.ScrollThumb.A, palette.ScrollThumb.R, palette.ScrollThumb.G, palette.ScrollThumb.B));
-        var success = ColorContrast.EnsureContrast((0x4A, 0xDE, 0x80), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
-        var warning = ColorContrast.EnsureContrast((0xFB, 0xBF, 0x24), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
-        var error = ColorContrast.EnsureContrast((0xFB, 0x71, 0x85), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var success = ColorContrast.EnsureContrast(
+            ColorContrast.EnsureContrast((0x4A, 0xDE, 0x80), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText),
+            cardRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var warning = ColorContrast.EnsureContrast(
+            ColorContrast.EnsureContrast((0xFB, 0xBF, 0x24), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText),
+            cardRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var error = ColorContrast.EnsureContrast(
+            ColorContrast.EnsureContrast((0xFB, 0x71, 0x85), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText),
+            cardRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
 
         SetFrozenBrush(resources, "MoxiSuccessBrush", Color.FromRgb(success.R, success.G, success.B));
         SetFrozenBrush(resources, "MoxiWarningBrush", Color.FromRgb(warning.R, warning.G, warning.B));
