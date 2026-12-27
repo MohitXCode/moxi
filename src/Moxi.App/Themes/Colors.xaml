@@ -27,6 +27,7 @@
   <SolidColorBrush x:Key="MoxiMutedTextBrush" Color="{StaticResource MoxiMutedTextColor}" />
   <SolidColorBrush x:Key="MoxiAccentBrush" Color="{StaticResource MoxiAccentColor}" />
   <SolidColorBrush x:Key="MoxiAccentTextBrush" Color="{StaticResource MoxiAccentColor}" />
+  <SolidColorBrush x:Key="MoxiAccentInkBrush" Color="#07080A" />
   <SolidColorBrush x:Key="MoxiAccentSubtleBrush" Color="{StaticResource MoxiAccentSubtleColor}" />
   <SolidColorBrush x:Key="MoxiFocusRingBrush" Color="{StaticResource MoxiAccentColor}" />
   <SolidColorBrush x:Key="MoxiSubtleBorderBrush" Color="{StaticResource MoxiSubtleBorderColor}" />

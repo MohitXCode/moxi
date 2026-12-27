@@ -182,6 +182,7 @@ public sealed class ThemeService : IDisposable
             ? highlight
             : windowText;
         SetFrozenBrush(resources, "MoxiAccentTextBrush", hcAccentText);
+        SetFrozenBrush(resources, "MoxiAccentInkBrush", highlightText);
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", controlBg);
         SetFrozenBrush(resources, "MoxiFocusRingBrush", highlight);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", controlBg);
@@ -228,10 +229,14 @@ public sealed class ThemeService : IDisposable
 
         var bgRgb = (notchBg.R, notchBg.G, notchBg.B);
         var accentText = ColorContrast.EnsureContrast((accent.R, accent.G, accent.B), bgRgb, ColorContrast.NormalTextAaRatio, palette.PrimaryText);
+        var accentInk = ColorContrast.ShouldUseDarkForeground((accent.R, accent.G, accent.B))
+            ? Color.FromRgb(0x07, 0x08, 0x0A)
+            : Color.FromRgb(0xF7, 0xF7, 0xF5);
 
         SetFrozenBrush(resources, "MoxiBackgroundBrush", notchBg);
         SetFrozenBrush(resources, "MoxiAccentBrush", accent);
         SetFrozenBrush(resources, "MoxiAccentTextBrush", Color.FromRgb(accentText.R, accentText.G, accentText.B));
+        SetFrozenBrush(resources, "MoxiAccentInkBrush", accentInk);
         SetFrozenBrush(resources, "MoxiAccentSubtleBrush", accentSubtle);
         SetFrozenBrush(resources, "MoxiFocusRingBrush", accent);
         SetFrozenBrush(resources, "MoxiElevatedSurfaceBrush", Color.FromRgb(palette.ElevatedSurface.R, palette.ElevatedSurface.G, palette.ElevatedSurface.B));

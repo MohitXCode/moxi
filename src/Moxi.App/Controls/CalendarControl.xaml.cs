@@ -14,6 +14,18 @@ public partial class CalendarControl : UserControl
 
     private void OnActionClick(object sender, RoutedEventArgs e) => e.Handled = true;
 
+    private void OnPreferencesOpenClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _ = Dispatcher.BeginInvoke(() => SystemFirstDayButton.Focus(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnPreferencesDoneClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _ = Dispatcher.BeginInvoke(() => PreferencesButton.Focus(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private void OnControlMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -53,11 +65,11 @@ public partial class CalendarControl : UserControl
         switch (e.Key)
         {
             case Key.Left when !isOtherButtonFocused:
-                vm.MoveSelectionDays(-1);
+                vm.MoveSelectionDays(vm.IsRightToLeft ? 1 : -1);
                 e.Handled = true;
                 break;
             case Key.Right when !isOtherButtonFocused:
-                vm.MoveSelectionDays(1);
+                vm.MoveSelectionDays(vm.IsRightToLeft ? -1 : 1);
                 e.Handled = true;
                 break;
             case Key.Up when !isOtherButtonFocused:
