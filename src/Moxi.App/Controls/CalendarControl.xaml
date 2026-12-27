@@ -324,7 +324,8 @@
                                   </Style.Triggers>
                                 </Style>
                               </Border.Style>
-                              <TextBlock Text="{Binding DayNumberText}"
+                              <TextBlock x:Name="DayText"
+                                         Text="{Binding DayNumberText}"
                                          FontFamily="{StaticResource MoxiFontFamily}"
                                          FontSize="11.5"
                                          Typography.NumeralAlignment="Tabular"
@@ -339,12 +340,13 @@
                                       </DataTrigger>
                                       <DataTrigger Binding="{Binding IsCurrentMonth}" Value="False">
                                         <Setter Property="Foreground" Value="{DynamicResource MoxiMutedTextBrush}" />
-                                        <Setter Property="Opacity" Value="0.62" />
+                                      </DataTrigger>
+                                      <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
                                       </DataTrigger>
                                       <DataTrigger Binding="{Binding IsToday}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource MoxiAccentInkBrush}" />
                                         <Setter Property="FontWeight" Value="SemiBold" />
-                                        <Setter Property="Opacity" Value="1" />
                                       </DataTrigger>
                                     </Style.Triggers>
                                   </Style>
@@ -368,6 +370,7 @@
                               </MultiDataTrigger.Conditions>
                               <Setter TargetName="CellBorder" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
                               <Setter TargetName="CellBorder" Property="BorderBrush" Value="{DynamicResource MoxiSubtleBorderBrush}" />
+                              <Setter TargetName="DayText" Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
                             </MultiDataTrigger>
                             <MultiDataTrigger>
                               <MultiDataTrigger.Conditions>
@@ -376,6 +379,7 @@
                                 <Condition Binding="{Binding IsSelected}" Value="True" />
                               </MultiDataTrigger.Conditions>
                               <Setter TargetName="CellBorder" Property="Background" Value="{DynamicResource MoxiHoverSurfaceBrush}" />
+                              <Setter TargetName="DayText" Property="Foreground" Value="{DynamicResource MoxiPrimaryTextBrush}" />
                             </MultiDataTrigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                               <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />

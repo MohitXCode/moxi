@@ -21,6 +21,8 @@ public sealed partial class CalendarDayCellItem : ObservableObject
         "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
     ];
 
+    private bool _hasInitialized;
+
     [ObservableProperty]
     private DateOnly _date;
 
@@ -50,7 +52,16 @@ public sealed partial class CalendarDayCellItem : ObservableObject
 
     public void UpdateFrom(CalendarDayCell cell, CultureInfo culture, int displayYear = 0, int displayMonth = 0)
     {
-        if (Date != cell.Date)
+        if (!cell.IsSupported)
+        {
+            if (!_hasInitialized || IsSupported || !string.IsNullOrEmpty(DayNumberText))
+            {
+                Date = cell.Date;
+                DayNumberText = string.Empty;
+                AccessibleName = "Unavailable";
+            }
+        }
+        else if (!_hasInitialized || !IsSupported || Date != cell.Date || string.IsNullOrEmpty(DayNumberText))
         {
             Date = cell.Date;
             var day = cell.Date.Day;
@@ -64,6 +75,7 @@ public sealed partial class CalendarDayCellItem : ObservableObject
             AccessibleName = cell.Date.ToString("D", culture);
         }
 
+        _hasInitialized = true;
         IsCurrentMonth = cell.IsCurrentMonth;
         IsToday = cell.IsToday;
         IsSelected = cell.IsSelected;
