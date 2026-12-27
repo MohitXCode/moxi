@@ -249,6 +249,78 @@ public sealed class AccessibilityTests
 
         Assert.True(primaryRatio >= ColorContrast.NormalTextAaRatio, $"Primary contrast {primaryRatio:F2}:1 < 4.5:1 on card {notchBgHex}");
         Assert.True(secondaryRatio >= ColorContrast.NormalTextAaRatio, $"Secondary contrast {secondaryRatio:F2}:1 < 4.5:1 on card {notchBgHex}");
+
+        var track = ((SolidColorBrush)dict["MoxiBackgroundBrush"]).Color;
+        var accent = ((SolidColorBrush)dict["MoxiAccentBrush"]).Color;
+        var warning = ((SolidColorBrush)dict["MoxiWarningBrush"]).Color;
+        var error = ((SolidColorBrush)dict["MoxiErrorBrush"]).Color;
+        var accentText = ((SolidColorBrush)dict["MoxiAccentTextBrush"]).Color;
+
+        Assert.True(ColorContrast.GetContrastRatio((accent.R, accent.G, accent.B), (track.R, track.G, track.B)) >= ColorContrast.LargeTextOrUiAaRatio);
+        Assert.True(ColorContrast.GetContrastRatio((warning.R, warning.G, warning.B), (track.R, track.G, track.B)) >= ColorContrast.LargeTextOrUiAaRatio);
+        Assert.True(ColorContrast.GetContrastRatio((error.R, error.G, error.B), (track.R, track.G, track.B)) >= ColorContrast.LargeTextOrUiAaRatio);
+        Assert.True(ColorContrast.GetContrastRatio((accentText.R, accentText.G, accentText.B), (surface.R, surface.G, surface.B)) >= ColorContrast.NormalTextAaRatio);
+    }
+
+    [Fact]
+    public void SystemMonitorControl_ExposesLiveAccessibleNames_ReadOnlyProgressBars_AndZeroNaNBindingErrors()
+    {
+        RunOnSta(() =>
+        {
+            using var vm = new SystemMonitorViewModel(new StubMonitorProvider());
+            var control = new SystemMonitorControl { DataContext = vm };
+            var host = new Window { Width = 380, Height = 304, ShowInTaskbar = false, Left = -3000, Top = 0, Content = control };
+            host.Show();
+            try
+            {
+                vm.ApplySnapshot(new Moxi.Core.Monitoring.SystemMetricsSnapshot(
+                    new Moxi.Core.Monitoring.CpuMetric(Moxi.Core.Monitoring.MetricStatus.Available, 96),
+                    new Moxi.Core.Monitoring.MemoryMetric(Moxi.Core.Monitoring.MetricStatus.Available, 12UL * 1024 * 1024 * 1024, 16UL * 1024 * 1024 * 1024, 75),
+                    new Moxi.Core.Monitoring.NetworkMetric(Moxi.Core.Monitoring.MetricStatus.Available, 4_200_000, 620_000, 1),
+                    new Moxi.Core.Monitoring.DiskMetric(Moxi.Core.Monitoring.MetricStatus.Available, 1_850_000, 410_000),
+                    new Moxi.Core.Monitoring.BatteryMetric(Moxi.Core.Monitoring.MetricStatus.Available, true, Moxi.Core.Monitoring.BatteryChargeState.Discharging, 15),
+                    DateTimeOffset.UtcNow));
+                host.UpdateLayout();
+
+                var cpuText = FindDescendant<TextBlock>(control, t => t.Text == "96%");
+                Assert.NotNull(cpuText);
+                var cpuPeer = UIElementAutomationPeer.CreatePeerForElement(cpuText!);
+                Assert.Contains("96%", cpuPeer.GetName(), StringComparison.Ordinal);
+                Assert.Contains("Critical", cpuPeer.GetName(), StringComparison.Ordinal);
+
+                var cpuBar = FindDescendant<ProgressBar>(control, p => AutomationProperties.GetName(p) == "CPU usage bar");
+                Assert.NotNull(cpuBar);
+                Assert.Equal(96.0, cpuBar!.Value);
+                var barPeer = UIElementAutomationPeer.CreatePeerForElement(cpuBar);
+                Assert.False(barPeer.IsKeyboardFocusable());
+                Assert.Equal("Critical", barPeer.GetItemStatus());
+                var range = Assert.IsAssignableFrom<IRangeValueProvider>(barPeer.GetPattern(PatternInterface.RangeValue));
+                Assert.True(range.IsReadOnly);
+
+                // Non-finite values never propagate NaN into ProgressBar.Value
+                vm.ApplySnapshot(new Moxi.Core.Monitoring.SystemMetricsSnapshot(
+                    new Moxi.Core.Monitoring.CpuMetric(Moxi.Core.Monitoring.MetricStatus.Available, double.NaN),
+                    Moxi.Core.Monitoring.MemoryMetric.Unavailable,
+                    Moxi.Core.Monitoring.NetworkMetric.Unavailable,
+                    Moxi.Core.Monitoring.DiskMetric.Unavailable,
+                    Moxi.Core.Monitoring.BatteryMetric.Absent,
+                    DateTimeOffset.UtcNow));
+                host.UpdateLayout();
+                Assert.Equal(0.0, cpuBar.Value);
+                Assert.False(double.IsNaN(cpuBar.Value));
+            }
+            finally
+            {
+                host.Close();
+            }
+        });
+    }
+
+    private sealed class StubMonitorProvider : Moxi.Core.Monitoring.ISystemMetricsProvider
+    {
+        public Moxi.Core.Monitoring.SystemMetricsSnapshot Sample() => Moxi.Core.Monitoring.SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow);
+        public void ResetBaselines() { }
+        public void Dispose() { }
     }
 
     [Fact]
