@@ -339,13 +339,13 @@ public sealed class AdaptiveNotchAndHomeTests
                 var calPanel = (CalendarControl)win.FindName("CalendarPanel");
 
                 navMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
                 var calMenuItem = moreMenu.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Calendar", StringComparison.Ordinal));
                 Assert.NotNull(calMenuItem);
 
                 // 2. Open Calendar through actual More popup
                 calMenuItem!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                moreMenu.IsOpen = false;
                 win.SettleMotionImmediately();
                 Assert.Equal(NotchTab.Calendar, vm.ActiveTab);
                 Assert.Equal(Visibility.Visible, calPanel.Visibility);
@@ -401,7 +401,6 @@ public sealed class AdaptiveNotchAndHomeTests
                     WidgetPlacement.More);
                 settingsSvc.UpdateAsync(s => s with { Widgets = restoredLayout }).GetAwaiter().GetResult();
                 navMore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Assert.Contains(moreMenu.Items.OfType<MenuItem>(), m => string.Equals(m.Header?.ToString(), "Calendar", StringComparison.Ordinal));
                 moreMenu.IsOpen = false;
             }
