@@ -443,4 +443,56 @@ public sealed class SystemMonitorViewModelTests
         provider.Dispose();
         Assert.Equal(1, source.DisposeCount);
     }
+
+    [Fact]
+    public void ApplySnapshot_ResolvesSeverities_LowBatteryStatus_AndUnknownBatterySafely()
+    {
+        using var vm = new SystemMonitorViewModel(new FakeMetricsProvider(SystemMetricsSnapshot.CreatePending(DateTimeOffset.UtcNow)));
+
+        // Warning CPU (75%), Critical Memory (92%), Discharging Low Battery (15%)
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 75),
+            new MemoryMetric(MetricStatus.Available, 14_720_000_000, 16_000_000_000, 92),
+            new NetworkMetric(MetricStatus.Available, 0, 0, 1),
+            new DiskMetric(MetricStatus.Available, 0, 0),
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Discharging, 15),
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal(MonitorSeverity.Warning, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Critical, vm.MemorySeverity);
+        Assert.Equal(MonitorSeverity.Warning, vm.BatterySeverity);
+        Assert.Equal("Low battery", vm.BatteryStatusText);
+        Assert.False(vm.IsBatteryCharging);
+
+        // Charging at 15% keeps Normal severity and Charging status
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            new CpuMetric(MetricStatus.Available, 10),
+            new MemoryMetric(MetricStatus.Available, 4_000_000_000, 16_000_000_000, 25),
+            NetworkMetric.Unavailable,
+            DiskMetric.Unavailable,
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Charging, 15),
+            DateTimeOffset.UtcNow));
+
+        Assert.Equal(MonitorSeverity.Normal, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Normal, vm.MemorySeverity);
+        Assert.Equal(MonitorSeverity.Normal, vm.BatterySeverity);
+        Assert.Equal("Charging", vm.BatteryStatusText);
+        Assert.True(vm.IsBatteryCharging);
+
+        // Unknown battery percentage shows dash and Unavailable severity without hiding present battery
+        vm.ApplySnapshot(new SystemMetricsSnapshot(
+            CpuMetric.Unavailable,
+            MemoryMetric.Unavailable,
+            NetworkMetric.Unavailable,
+            DiskMetric.Unavailable,
+            new BatteryMetric(MetricStatus.Available, true, BatteryChargeState.Unknown, null),
+            DateTimeOffset.UtcNow));
+
+        Assert.True(vm.HasBattery);
+        Assert.Equal("—", vm.BatteryPercentText);
+        Assert.Equal("Unknown", vm.BatteryStatusText);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.BatterySeverity);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.CpuSeverity);
+        Assert.Equal(MonitorSeverity.Unavailable, vm.MemorySeverity);
+    }
 }

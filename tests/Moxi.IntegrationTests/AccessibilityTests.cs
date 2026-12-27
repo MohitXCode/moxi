@@ -227,6 +227,30 @@ public sealed class AccessibilityTests
         Assert.True(selectedRatio >= ColorContrast.NormalTextAaRatio, $"Selected contrast {selectedRatio:F2}:1 < 4.5:1 on {notchBgHex} with {accentHex}");
     }
 
+    [Theory]
+    [InlineData("#07080A", "#7A97FF")]
+    [InlineData("#F5F6FA", "#3B82F6")]
+    [InlineData("#1E293B", "#FACC15")]
+    [InlineData("#E2E8F0", "#EF4444")]
+    public void ThemeService_SystemMonitorCardSurface_MaintainsWcagNormalTextContrast(string notchBgHex, string accentHex)
+    {
+        var dict = new ResourceDictionary();
+        ThemeService.ApplyNotchBrushes(
+            dict,
+            new AppearanceSettings { NotchBackgroundHex = notchBgHex, AccentColorHex = accentHex },
+            bgAlpha: 255);
+
+        var surface = ((SolidColorBrush)dict["MoxiSecondarySurfaceBrush"]).Color;
+        var primary = ((SolidColorBrush)dict["MoxiPrimaryTextBrush"]).Color;
+        var secondary = ((SolidColorBrush)dict["MoxiSecondaryTextBrush"]).Color;
+
+        var primaryRatio = ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), (surface.R, surface.G, surface.B));
+        var secondaryRatio = ColorContrast.GetContrastRatio((secondary.R, secondary.G, secondary.B), (surface.R, surface.G, surface.B));
+
+        Assert.True(primaryRatio >= ColorContrast.NormalTextAaRatio, $"Primary contrast {primaryRatio:F2}:1 < 4.5:1 on card {notchBgHex}");
+        Assert.True(secondaryRatio >= ColorContrast.NormalTextAaRatio, $"Secondary contrast {secondaryRatio:F2}:1 < 4.5:1 on card {notchBgHex}");
+    }
+
     [Fact]
     public void CalendarControl_RtlKeyboardNavigation_UiaInvoke_AndControlReloadWorkCleanly()
     {
