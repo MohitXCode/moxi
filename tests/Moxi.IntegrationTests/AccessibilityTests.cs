@@ -183,6 +183,50 @@ public sealed class AccessibilityTests
         Assert.Equal(SystemColors.HighlightTextColor, ((SolidColorBrush)dict["MoxiAccentInkBrush"]).Color);
     }
 
+    [Theory]
+    [InlineData("#07080A", "#7A97FF")]
+    [InlineData("#F5F6FA", "#3B82F6")]
+    [InlineData("#1E293B", "#FACC15")]
+    [InlineData("#E2E8F0", "#EF4444")]
+    [InlineData("#07080A", "#FFFFFF")]
+    [InlineData("#F5F6FA", "#050505")]
+    public void ThemeService_AdjacentMonthMutedAndHoverContrast_MeetsWcagNormalTextAa(string notchBgHex, string accentHex)
+    {
+        var dict = new ResourceDictionary();
+        ThemeService.ApplyNotchBrushes(
+            dict,
+            new AppearanceSettings { NotchBackgroundHex = notchBgHex, AccentColorHex = accentHex },
+            bgAlpha: 255);
+
+        var bg = ((SolidColorBrush)dict["MoxiBackgroundBrush"]).Color;
+        var muted = ((SolidColorBrush)dict["MoxiMutedTextBrush"]).Color;
+        var primary = ((SolidColorBrush)dict["MoxiPrimaryTextBrush"]).Color;
+        var hover = ((SolidColorBrush)dict["MoxiHoverSurfaceBrush"]).Color;
+        var accentSubtle = ((SolidColorBrush)dict["MoxiAccentSubtleBrush"]).Color;
+
+        // Adjacent-month ordinary date (MoxiMutedTextBrush at Opacity=1.0 on MoxiBackgroundBrush)
+        var adjacentRatio = ColorContrast.GetContrastRatio((muted.R, muted.G, muted.B), (bg.R, bg.G, bg.B));
+        Assert.True(adjacentRatio >= ColorContrast.NormalTextAaRatio, $"Adjacent contrast {adjacentRatio:F2}:1 < 4.5:1 on {notchBgHex}");
+
+        // Hovered adjacent-month date (MoxiPrimaryTextBrush on composited MoxiHoverSurfaceBrush)
+        static (byte R, byte G, byte B) Composite(Color fg, Color backdrop)
+        {
+            var a = fg.A / 255.0;
+            return (
+                (byte)Math.Round((fg.R * a) + (backdrop.R * (1 - a))),
+                (byte)Math.Round((fg.G * a) + (backdrop.G * (1 - a))),
+                (byte)Math.Round((fg.B * a) + (backdrop.B * (1 - a))));
+        }
+
+        var hoverBg = Composite(hover, bg);
+        var hoverRatio = ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), hoverBg);
+        Assert.True(hoverRatio >= ColorContrast.NormalTextAaRatio, $"Hovered contrast {hoverRatio:F2}:1 < 4.5:1 on {notchBgHex}");
+
+        var selectedBg = Composite(accentSubtle, bg);
+        var selectedRatio = ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), selectedBg);
+        Assert.True(selectedRatio >= ColorContrast.NormalTextAaRatio, $"Selected contrast {selectedRatio:F2}:1 < 4.5:1 on {notchBgHex} with {accentHex}");
+    }
+
     [Fact]
     public void CalendarControl_RtlKeyboardNavigation_UiaInvoke_AndControlReloadWorkCleanly()
     {
