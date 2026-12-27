@@ -10,6 +10,8 @@
   <Color x:Key="SettingsMutedTextColor">#949CB0</Color>
   <Color x:Key="SettingsErrorColor">#FB7185</Color>
   <Color x:Key="SettingsErrorBgColor">#26FB7185</Color>
+  <Color x:Key="SettingsWarningColor">#FBBF24</Color>
+  <Color x:Key="SettingsWarningBgColor">#24FBBF24</Color>
   <Color x:Key="SettingsSuccessColor">#4ADE80</Color>
 
   <SolidColorBrush x:Key="SettingsWindowBgBrush" Color="{StaticResource SettingsWindowBgColor}" />
@@ -17,6 +19,7 @@
   <SolidColorBrush x:Key="SettingsContentSurfaceBrush" Color="{StaticResource SettingsContentSurfaceColor}" />
   <SolidColorBrush x:Key="SettingsElevatedSurfaceBrush" Color="{StaticResource SettingsElevatedSurfaceColor}" />
   <SolidColorBrush x:Key="SettingsHoverSurfaceBrush" Color="{StaticResource SettingsHoverSurfaceColor}" />
+  <SolidColorBrush x:Key="SettingsKeycapBgBrush" Color="#252A36" />
   <SolidColorBrush x:Key="SettingsToggleOffTrackBrush" Color="#2A2F3D" />
   <SolidColorBrush x:Key="SettingsToggleOffThumbBrush" Color="#B4BBCB" />
   <SolidColorBrush x:Key="SettingsPrimaryTextBrush" Color="#F5F6FA" />
@@ -25,10 +28,16 @@
   <SolidColorBrush x:Key="SettingsBorderBrush" Color="#17FFFFFF" />
   <SolidColorBrush x:Key="SettingsScrollThumbBrush" Color="#44FFFFFF" />
   <SolidColorBrush x:Key="SettingsAccentBrush" Color="#7A97FF" />
+  <SolidColorBrush x:Key="SettingsAccentTextBrush" Color="#7A97FF" />
   <SolidColorBrush x:Key="SettingsAccentInkBrush" Color="#07080A" />
   <SolidColorBrush x:Key="SettingsErrorBrush" Color="{StaticResource SettingsErrorColor}" />
   <SolidColorBrush x:Key="SettingsErrorBgBrush" Color="{StaticResource SettingsErrorBgColor}" />
+  <SolidColorBrush x:Key="SettingsWarningBrush" Color="{StaticResource SettingsWarningColor}" />
+  <SolidColorBrush x:Key="SettingsWarningBgBrush" Color="{StaticResource SettingsWarningBgColor}" />
   <SolidColorBrush x:Key="SettingsSuccessBrush" Color="{StaticResource SettingsSuccessColor}" />
+
+  <!-- Approved Moxi E6 Signature Minimal brand geometry (Phase 12B) -->
+  <Geometry x:Key="MoxiBrandSymbolGeometry">M12,11 H21.5 L32,24.5 L42.5,11 H52 C55.3,11 58,13.7 58,17 V39 C58,46.7 51.7,53 44,53 H37 V36.5 L32,43 L27,36.5 V53 H20 C12.3,53 6,46.7 6,39 V17 C6,13.7 8.7,11 12,11 Z</Geometry>
 
   <!-- Group surface -->
   <Style x:Key="SettingsGroupStyle" TargetType="Border">
@@ -49,7 +58,17 @@
     <Setter Property="Margin" Value="0,0,0,16" />
   </Style>
 
-  <!-- Sidebar navigation button -->
+  <!-- Inline warning banner (e.g. read-only fallback) -->
+  <Style x:Key="SettingsWarningBannerStyle" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource SettingsWarningBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsWarningBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="Margin" Value="0,0,0,16" />
+  </Style>
+
+  <!-- Sidebar navigation button (expanded mode) -->
   <Style x:Key="SettingsNavigationItemStyle" TargetType="RadioButton">
     <Setter Property="Height" Value="36" />
     <Setter Property="Padding" Value="12,0" />
@@ -84,11 +103,15 @@
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
               <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
             </Trigger>
-            <Trigger Property="IsChecked" Value="True">
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True" />
+                <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+              </MultiDataTrigger.Conditions>
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
               <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
               <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
-            </Trigger>
+            </MultiDataTrigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
               <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
@@ -97,6 +120,126 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  </Style>
+
+  <!-- Compact icon rail navigation button (< 700 DIP mode) -->
+  <Style x:Key="SettingsCompactNavItemStyle" TargetType="RadioButton">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsSecondaryTextBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <Border x:Name="Bd"
+                  Background="Transparent"
+                  CornerRadius="8">
+            <Grid>
+              <Border x:Name="ActiveBar"
+                      Width="3"
+                      Height="16"
+                      CornerRadius="1.5"
+                      Background="{DynamicResource SettingsAccentBrush}"
+                      HorizontalAlignment="Left"
+                      Margin="2,0,0,0"
+                      Visibility="Collapsed" />
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True" />
+                <Condition Binding="{Binding DataContext.IsSearching, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+              </MultiDataTrigger.Conditions>
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
+              <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
+              <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+            </MultiDataTrigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+              <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Keycap hint badge (e.g., Ctrl+F) -->
+  <Style x:Key="SettingsKeycapStyle" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource SettingsKeycapBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- Parent section badge on search results -->
+  <Style x:Key="SettingsSectionBadgeStyle" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- Search result row card -->
+  <Style x:Key="SettingsSearchResultButtonStyle" TargetType="Button">
+    <Setter Property="Background" Value="{DynamicResource SettingsContentSurfaceBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontFamily" Value="{StaticResource MoxiFontFamily}" />
+    <Setter Property="Padding" Value="14,11" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="9"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
+            </Trigger>
+            <Trigger Property="services:SettingsNavigation.IsHighlighted" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Destination row highlight when navigated from search -->
+  <Style x:Key="SettingsDestinationRowStyle" TargetType="DockPanel">
+    <Setter Property="Background" Value="Transparent" />
+    <Style.Triggers>
+      <Trigger Property="services:SettingsNavigation.IsHighlighted" Value="True">
+        <Setter Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
+      </Trigger>
+    </Style.Triggers>
   </Style>
 
   <!-- Modern toggle switch -->

@@ -38,6 +38,15 @@ public sealed partial class ShortcutItemViewModel : ObservableObject
 
     public ShortcutAction Action { get; }
 
+    public string SearchId => Action switch
+    {
+        ShortcutAction.ToggleExpand => "shortcuts-toggle",
+        ShortcutAction.ToggleVisibility => "shortcuts-visibility",
+        ShortcutAction.TogglePin => "shortcuts-pin",
+        ShortcutAction.OpenSettings => "shortcuts-settings",
+        _ => string.Empty,
+    };
+
     public string Title { get; }
 
     public string Description { get; }
