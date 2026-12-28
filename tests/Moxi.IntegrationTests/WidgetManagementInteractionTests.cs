@@ -472,8 +472,11 @@ public sealed class WidgetManagementInteractionTests
 
                 // Queue another pending widget change and verify graceful shutdown flushes it.
                 settingsVm.RestoreWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
-                var exited = mainWin.ExitApplicationCoreAsync(shutdownApplication: false).GetAwaiter().GetResult();
-                Assert.True(exited);
+                var exitTask = mainWin.ExitApplicationCoreAsync(shutdownApplication: false);
+                var exitFrame = new System.Windows.Threading.DispatcherFrame();
+                _ = exitTask.ContinueWith(_ => mainWin.Dispatcher.BeginInvoke(() => exitFrame.Continue = false), TaskScheduler.Default);
+                System.Windows.Threading.Dispatcher.PushFrame(exitFrame);
+                Assert.True(exitTask.GetAwaiter().GetResult());
                 Assert.Equal(WidgetPlacement.More, WidgetLayoutValidator.GetPlacement(settingsSvc.Current.Widgets, WidgetLayoutSettings.CalendarWidgetId));
             }
             finally
