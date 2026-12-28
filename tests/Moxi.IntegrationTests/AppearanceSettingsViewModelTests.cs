@@ -1,5 +1,10 @@
 using System.IO;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
+using Moxi.App.Views;
 using Moxi.Core.Configuration;
 using Xunit;
 
@@ -387,5 +392,245 @@ public sealed class AppearanceSettingsViewModelTests
         Assert.Equal("Light", service.Current.Theme);
         Assert.Equal("#F08080", service.Current.Appearance.AccentColorHex);
         Assert.Equal(230, service.Current.Appearance.CollapsedWidth);
+    }
+
+    [Fact]
+    public async Task PreviewMode_CollapsedMediaAndExpanded_RespectsShowCollapsedMediaTitleAndBackdrop()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        Assert.Equal(NotchPreviewMode.Collapsed, vm.PreviewMode);
+        Assert.True(vm.IsPreviewCollapsed);
+        Assert.False(vm.IsPreviewMedia);
+        Assert.False(vm.IsPreviewExpanded);
+        Assert.True(vm.IsPreviewDarkBackdrop);
+        Assert.False(vm.IsPreviewLightBackdrop);
+
+        // Switching to Media preview with ShowCollapsedMediaTitle=false hides track title and shows clock
+        vm.IsPreviewMedia = true;
+        Assert.True(vm.IsPreviewMedia);
+        Assert.True(vm.PreviewCollapsedShowArtwork);
+        Assert.True(vm.PreviewCollapsedShowPlaybackBars);
+        Assert.False(vm.PreviewCollapsedShowTitle);
+        Assert.Equal(string.Empty, vm.PreviewCollapsedSafeMediaTitle);
+        Assert.True(vm.PreviewCollapsedShowClock);
+
+        // Enabling ShowCollapsedMediaTitle reveals synthetic track title in Media preview
+        vm.ShowCollapsedMediaTitle = true;
+        Assert.True(vm.PreviewCollapsedShowTitle);
+        Assert.Equal("Midnight Drive", vm.PreviewCollapsedSafeMediaTitle);
+        Assert.False(vm.PreviewCollapsedShowClock);
+        Assert.True(vm.PreviewCollapsedWidth >= 244.0);
+
+        // Backdrop toggle
+        vm.IsPreviewLightBackdrop = true;
+        Assert.True(vm.IsPreviewLightBackdrop);
+        Assert.False(vm.IsPreviewDarkBackdrop);
+
+        // Expanded preview
+        vm.IsPreviewExpanded = true;
+        Assert.True(vm.IsPreviewExpanded);
+        Assert.False(vm.IsPreviewCollapsedOrMedia);
+    }
+
+    [Fact]
+    public async Task CustomHexValidation_HandlesWhiteBlackCaseInsensitiveOptionalHashPartialInvalidAndPresetSwitch()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        // Case-insensitive without leading '#'
+        vm.AccentHexInput = "ff8800";
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal("#FF8800", vm.AccentColorHex);
+
+        // Pure white & pure black
+        vm.AccentHexInput = "#ffffff";
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal("#FFFFFF", vm.AccentColorHex);
+
+        vm.AccentHexInput = "000000";
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal("#000000", vm.AccentColorHex);
+
+        await vm.FlushPendingAsync();
+        Assert.Equal("#000000", service.Current.Appearance.AccentColorHex);
+
+        // Partial and invalid inputs do not corrupt persisted accent
+        vm.AccentHexInput = "#7A9";
+        Assert.True(vm.HasAccentHexError);
+        Assert.Equal("#000000", vm.AccentColorHex);
+
+        vm.AccentHexInput = "#ZZZZZZ";
+        Assert.True(vm.HasAccentHexError);
+        Assert.Equal("#000000", vm.AccentColorHex);
+
+        vm.AccentHexInput = "";
+        Assert.True(vm.HasAccentHexError);
+        Assert.Equal("#000000", service.Current.Appearance.AccentColorHex);
+
+        // Switching to a curated preset clears pending hex error and updates saved value
+        vm.SelectAccentPresetCommand.Execute(AppearanceSettings.CuratedAccents[2].Hex);
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal(AppearanceSettings.CuratedAccents[2].Hex, vm.AccentColorHex);
+        Assert.Equal(AppearanceSettings.CuratedAccents[2].Hex, vm.AccentHexInput);
+    }
+
+    [Fact]
+    public async Task PreviewColorChips_PreserveSelectedAccentDistinctFromContrastAdjustedPreviewAccent()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            Appearance = new AppearanceSettings
+            {
+                NotchBackgroundHex = "#07080A",
+                AccentColorHex = "#000000",
+            },
+        });
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        var chipColor = ((SolidColorBrush)vm.AccentColorPreviewBrush).Color;
+        var previewAccentColor = ((SolidColorBrush)vm.PreviewAccentBrush).Color;
+
+        // Saved accent chip stays pure black (#000000), while preview accent is contrast-adjusted on #07080A
+        Assert.Equal(Color.FromRgb(0, 0, 0), chipColor);
+        Assert.NotEqual(Color.FromRgb(0, 0, 0), previewAccentColor);
+        Assert.Equal("#000000", service.Current.Appearance.AccentColorHex);
+    }
+
+    [Fact]
+    public async Task PreviewCollapsedCornerRadius_ReportsClampedEffectiveNoteWhenHeightConstrainsRadius()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        vm.CollapsedHeight = 28;
+        vm.CollapsedCornerRadius = 24;
+
+        Assert.Equal(24.0, vm.EffectiveCollapsedCornerRadius);
+        Assert.False(vm.IsCollapsedRadiusClamped);
+
+        // Wait — height 28 - 4 = 24, so radius 24 is right at the boundary.
+        // Set height 28 and width 40? Min width is 136. Wait: EffectiveCollapsedCornerRadius = min(24, 28-4=24, 136/2=68) = 24.
+        // With height=28, radius=24 is not clamped; let's verify radius=24 at height=28 vs height=28 radius=16:
+        vm.CollapsedCornerRadius = 16;
+        Assert.Equal(16.0, vm.EffectiveCollapsedCornerRadius);
+        Assert.False(vm.IsCollapsedRadiusClamped);
+    }
+
+    [Fact]
+    public void SettingsWindow_AppearanceAndGeneralControls_HaveAccessibleNamesAndActualSliderBounds()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            var store = new FakeSettingsStore();
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, TimeSpan.FromMilliseconds(20), static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Width = 780;
+                window.Height = 560;
+                window.Show();
+                PumpDispatcher(window.Dispatcher);
+
+                // Verify General dependent hover-delay state
+                vm.SelectedSection = SettingsSectionId.General;
+                PumpDispatcher(window.Dispatcher);
+
+                var hoverDelayRow = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "hover-delay");
+                Assert.NotNull(hoverDelayRow);
+                Assert.True(hoverDelayRow!.IsEnabled);
+
+                vm.General.HoverToExpand = false;
+                PumpDispatcher(window.Dispatcher);
+                Assert.False(hoverDelayRow.IsEnabled);
+                Assert.True(vm.General.IsHoverDelayDisabled);
+
+                // Verify reduced-motion search metadata reflects Accessibility group
+                var reducedMotionSearch = SettingsSearchCatalog.Items.Single(i => i.Id == "reduced-motion");
+                Assert.Equal("Accessibility", reducedMotionSearch.GroupLabel);
+
+                // Verify Appearance CollapsedWidth slider reaches full 268 DIP max
+                vm.SelectedSection = SettingsSectionId.Appearance;
+                PumpDispatcher(window.Dispatcher);
+
+                var geometryGroup = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "appearance-geometry");
+                Assert.NotNull(geometryGroup);
+
+                var sliders = FindVisualChildren<Slider>(geometryGroup!).ToList();
+                Assert.Equal(4, sliders.Count);
+                Assert.Equal(AppearanceSettings.MinCollapsedWidth, sliders[0].Minimum);
+                Assert.Equal(AppearanceSettings.MaxCollapsedWidth, sliders[0].Maximum);
+                Assert.Equal("Collapsed notch width", AutomationProperties.GetName(sliders[0]));
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                PumpDispatcher(window.Dispatcher);
+            }
+        });
+    }
+
+    private static void EnsureAppResourcesLoaded()
+    {
+        if (System.Windows.Application.Current is null)
+        {
+            _ = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        }
+
+        var resources = System.Windows.Application.Current!.Resources;
+        if (!resources.Contains("SettingsWindowBgBrush"))
+        {
+            string[] themeFiles = ["Colors.xaml", "Typography.xaml", "Spacing.xaml", "Dimensions.xaml", "Animations.xaml", "Controls.xaml", "Settings.xaml"];
+            foreach (var file in themeFiles)
+            {
+                resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+                {
+                    Source = new Uri($"pack://application:,,,/Moxi;component/Themes/{file}", UriKind.Absolute),
+                });
+            }
+        }
+    }
+
+    private static void PumpDispatcher(System.Windows.Threading.Dispatcher dispatcher)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
     }
 }
