@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Moxi.App.Services;
@@ -16,6 +18,7 @@ public sealed class AppearanceSettingsViewModelTests
     {
         private MoxiSettings _settings;
         public bool FailSaves { get; set; }
+        public int SaveCount { get; private set; }
 
         public FakeSettingsStore(MoxiSettings? initial = null)
         {
@@ -32,6 +35,7 @@ public sealed class AppearanceSettingsViewModelTests
                 throw new IOException("Simulated disk error");
             }
 
+            SaveCount++;
             _settings = settings;
             return Task.CompletedTask;
         }
@@ -520,15 +524,16 @@ public sealed class AppearanceSettingsViewModelTests
         vm.CollapsedHeight = 28;
         vm.CollapsedCornerRadius = 24;
 
-        Assert.Equal(24.0, vm.EffectiveCollapsedCornerRadius);
-        Assert.False(vm.IsCollapsedRadiusClamped);
+        // Matches NotchGeometrySpec.CalculateSignatureGeometry (shoulder=16 -> maxRadius = 28 - 16 = 12).
+        Assert.Equal(12.0, vm.EffectiveCollapsedCornerRadius);
+        Assert.True(vm.IsCollapsedRadiusClamped);
+        Assert.Equal("Effective radius: 12 px for current size", vm.CollapsedRadiusEffectiveNote);
 
-        // Wait — height 28 - 4 = 24, so radius 24 is right at the boundary.
-        // Set height 28 and width 40? Min width is 136. Wait: EffectiveCollapsedCornerRadius = min(24, 28-4=24, 136/2=68) = 24.
-        // With height=28, radius=24 is not clamped; let's verify radius=24 at height=28 vs height=28 radius=16:
+        vm.CollapsedHeight = 34;
         vm.CollapsedCornerRadius = 16;
         Assert.Equal(16.0, vm.EffectiveCollapsedCornerRadius);
         Assert.False(vm.IsCollapsedRadiusClamped);
+        Assert.Equal(string.Empty, vm.CollapsedRadiusEffectiveNote);
     }
 
     [Fact]
@@ -586,6 +591,291 @@ public sealed class AppearanceSettingsViewModelTests
                 PumpDispatcher(window.Dispatcher);
             }
         });
+    }
+
+    [Fact]
+    public async Task CuratedAccents_AllPresetsAchieveAtLeast3To1CheckmarkContrastAndRespectCustomExtremes()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(50), action => action());
+
+        Assert.Equal(6, vm.CuratedAccents.Count);
+        foreach (var preset in vm.CuratedAccents)
+        {
+            var bg = ((SolidColorBrush)preset.SwatchBrush).Color;
+            var fg = ((SolidColorBrush)preset.CheckmarkBrush).Color;
+            var ratio = ColorContrast.GetContrastRatio((fg.R, fg.G, fg.B), (bg.R, bg.G, bg.B));
+            Assert.True(ratio >= ColorContrast.LargeTextOrUiAaRatio, $"{preset.Name} ({preset.Hex}) checkmark contrast {ratio:F2}:1 < 3.0:1");
+
+            // Electric Blue (#4361EE) uses light checkmark; the other five use dark checkmark.
+            if (string.Equals(preset.Hex, "#4361EE", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), fg);
+            }
+            else
+            {
+                Assert.Equal(Color.FromRgb(0x07, 0x08, 0x0A), fg);
+            }
+        }
+
+        // Extremely light and dark custom accents preserve valid high-contrast preview ink.
+        vm.AccentHexInput = "#FFFFFF";
+        Assert.Equal("#FFFFFF", vm.AccentColorHex);
+        Assert.All(vm.CuratedAccents, p => Assert.False(p.IsSelected));
+
+        vm.AccentHexInput = "#000000";
+        Assert.Equal("#000000", vm.AccentColorHex);
+        Assert.All(vm.CuratedAccents, p => Assert.False(p.IsSelected));
+    }
+
+    [Fact]
+    public void AccentSwatches_ExposeRadioButtonSelectionItemPatternAndTooltipsInSettingsWindow()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            var store = new FakeSettingsStore();
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, TimeSpan.FromMilliseconds(50), static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Width = 780;
+                window.Height = 560;
+                window.Show();
+                vm.SelectedSection = SettingsSectionId.Appearance;
+                PumpDispatcher(window.Dispatcher);
+
+                var accentSection = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "appearance-accent");
+                Assert.NotNull(accentSection);
+
+                var swatches = FindVisualChildren<RadioButton>(accentSection!)
+                    .Where(rb => rb.GroupName == "AccentPreset")
+                    .ToList();
+                Assert.Equal(6, swatches.Count);
+
+                // Verify Periwinkle is initially selected via UIA SelectionItemPattern.
+                var firstPeer = UIElementAutomationPeer.CreatePeerForElement(swatches[0]);
+                var firstPattern = firstPeer.GetPattern(PatternInterface.SelectionItem) as ISelectionItemProvider;
+                Assert.NotNull(firstPattern);
+                Assert.True(firstPattern!.IsSelected);
+                Assert.Equal("Periwinkle", firstPeer.GetName());
+
+                // Select Mint via UIA SelectionItemPattern and verify selection transfers cleanly.
+                var mintSwatch = swatches.Single(s => AutomationProperties.GetName(s) == "Mint");
+                var mintPeer = UIElementAutomationPeer.CreatePeerForElement(mintSwatch);
+                var mintPattern = mintPeer.GetPattern(PatternInterface.SelectionItem) as ISelectionItemProvider;
+                Assert.NotNull(mintPattern);
+                mintPattern!.Select();
+                PumpDispatcher(window.Dispatcher);
+
+                Assert.True(mintPattern.IsSelected);
+                Assert.False(firstPattern.IsSelected);
+                Assert.Equal("#4ADE80", vm.Appearance.AccentColorHex);
+
+                // Verify preview chip tooltips never claim unpersisted/draft colors are "saved".
+                var chips = FindVisualChildren<Border>(window)
+                    .Where(b => b.ToolTip is string s && s.Contains("color", StringComparison.OrdinalIgnoreCase))
+                    .Select(b => (string)b.ToolTip)
+                    .ToList();
+                Assert.Contains("Current accent color", chips);
+                Assert.Contains("Current background color", chips);
+                Assert.DoesNotContain(chips, c => c.Contains("saved", StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                PumpDispatcher(window.Dispatcher);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task SelectingAlreadyActivePreset_ClearsInvalidHexInputWithoutDuplicateSave()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        var baselineSaves = store.SaveCount;
+        vm.AccentHexInput = "#ZZZ";
+        Assert.True(vm.HasAccentHexError);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, vm.AccentColorHex);
+
+        vm.SelectAccentPresetCommand.Execute(AppearanceSettings.DefaultAccentHex);
+        await vm.FlushPendingAsync();
+
+        Assert.False(vm.HasAccentHexError);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, vm.AccentHexInput);
+        Assert.Equal(baselineSaves, store.SaveCount);
+    }
+
+    [Fact]
+    public async Task PreviewModeAndBackdropChanges_ProduceZeroSettingsSaves()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        var baselineSaves = store.SaveCount;
+        vm.IsPreviewLightBackdrop = true;
+        vm.PreviewMode = NotchPreviewMode.Media;
+        vm.PreviewMode = NotchPreviewMode.Expanded;
+        vm.PreviewMode = NotchPreviewMode.Collapsed;
+        vm.IsPreviewLightBackdrop = false;
+
+        await vm.FlushPendingAsync();
+        Assert.Equal(baselineSaves, store.SaveCount);
+    }
+
+    [Fact]
+    public async Task SliderDebounce_ZeroIntermediateWritesAndPersistsFinalValueAfterFlushAndReload()
+    {
+        var store = new FakeSettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(200), action => action());
+
+        var baselineSaves = store.SaveCount;
+        for (var w = 140; w <= 240; w += 10)
+        {
+            vm.CollapsedWidth = w;
+        }
+
+        // Continuous dragging must not trigger intermediate disk writes.
+        Assert.Equal(baselineSaves, store.SaveCount);
+
+        var flushed = await vm.FlushPendingAsync();
+        Assert.True(flushed);
+        Assert.Equal(baselineSaves + 1, store.SaveCount);
+
+        // Reload from store and verify final persisted value.
+        using var reloaded = new MoxiSettingsService(store);
+        var loaded = await reloaded.LoadAsync();
+        Assert.Equal(240, loaded.Appearance.CollapsedWidth);
+    }
+
+    [Fact]
+    public async Task StaleSaveCompletion_DoesNotClearNewerValidationErrorAndPreservesLastValidSetting()
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new DelayedSettingsStore(tcs.Task);
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(20), action => action());
+
+        vm.AccentHexInput = "#4ADE80";
+        // Immediately enter invalid text while #4ADE80 save is in-flight.
+        vm.AccentHexInput = "#12";
+        Assert.True(vm.HasAccentHexError);
+
+        tcs.SetResult(true);
+        await vm.FlushPendingAsync();
+
+        // Validation error for the invalid draft must remain visible, while last valid #4ADE80 is persisted.
+        Assert.True(vm.HasAccentHexError);
+        Assert.Equal("#12", vm.AccentHexInput);
+        Assert.Equal("#4ADE80", vm.AccentColorHex);
+        Assert.Equal("#4ADE80", service.Current.Appearance.AccentColorHex);
+    }
+
+    [Fact]
+    public async Task ResetDuringPendingSliderDebounce_PreservesUnrelatedSettingsAndPersistsDefaults()
+    {
+        var initial = new MoxiSettings
+        {
+            Theme = "Light",
+            LaunchAtStartup = true,
+            Appearance = new AppearanceSettings
+            {
+                AccentColorHex = "#4ADE80",
+                CollapsedWidth = 220,
+            },
+        };
+        var store = new FakeSettingsStore(initial);
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new AppearanceSettingsViewModel(service, TimeSpan.FromMilliseconds(200), action => action());
+
+        vm.CollapsedWidth = 252;
+        var resetOk = await vm.ConfirmResetAppearanceAsync();
+        await vm.FlushPendingAsync();
+
+        Assert.True(resetOk);
+        Assert.Equal(MoxiSettings.DefaultTheme, service.Current.Theme);
+        Assert.Equal(AppearanceSettings.DefaultCollapsedWidth, service.Current.Appearance.CollapsedWidth);
+        Assert.Equal(AppearanceSettings.DefaultAccentHex, service.Current.Appearance.AccentColorHex);
+        Assert.True(service.Current.LaunchAtStartup);
+    }
+
+    [Fact]
+    public void SettingsWindow_CompactHeightRefinement_EngagesAtMinimumWindowSizeAndShowsSwatches()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            var store = new FakeSettingsStore();
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, TimeSpan.FromMilliseconds(50), static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Width = 640;
+                window.Height = 460;
+                window.Show();
+                vm.SelectedSection = SettingsSectionId.Appearance;
+                PumpDispatcher(window.Dispatcher);
+
+                Assert.True(vm.Appearance.IsCompactHeight);
+                Assert.True(vm.IsCompactNavigation);
+
+                var accentSection = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "appearance-accent");
+                Assert.NotNull(accentSection);
+                var swatches = FindVisualChildren<RadioButton>(accentSection!)
+                    .Where(rb => rb.GroupName == "AccentPreset")
+                    .ToList();
+                Assert.Equal(6, swatches.Count);
+
+                // Last swatch bottom must be within the visible ContentScrollViewer viewport at 640x460.
+                var lastSwatch = swatches[^1];
+                var bottomPoint = lastSwatch.TransformToAncestor(window.ContentScrollViewer)
+                    .Transform(new System.Windows.Point(0, lastSwatch.ActualHeight));
+                Assert.True(bottomPoint.Y <= window.ContentScrollViewer.ActualHeight,
+                    $"Last swatch bottom ({bottomPoint.Y:F1}) exceeded viewport height ({window.ContentScrollViewer.ActualHeight:F1}).");
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                PumpDispatcher(window.Dispatcher);
+            }
+        });
+    }
+
+    private sealed class DelayedSettingsStore : ISettingsStore
+    {
+        private readonly Task _gate;
+        private MoxiSettings _settings = new();
+
+        public DelayedSettingsStore(Task gate)
+        {
+            _gate = gate;
+        }
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_settings);
+
+        public async Task SaveAsync(MoxiSettings settings, CancellationToken ct = default)
+        {
+            await _gate.ConfigureAwait(false);
+            _settings = settings;
+        }
     }
 
     private static void EnsureAppResourcesLoaded()
