@@ -60,6 +60,7 @@ public partial class SettingsWindow : Window
         CompactSearchBox.GotKeyboardFocus += (_, _) => _viewModel.Shortcuts.CancelRecording();
         _viewModel.SearchNavigated += OnSearchNavigated;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.Widgets.WidgetMoved += OnWidgetMoved;
         SourceInitialized += OnWindowSourceInitialized;
         Loaded += (_, _) =>
         {
@@ -738,6 +739,69 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnWidgetMoved(object? sender, string widgetId)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(widgetId))
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            foreach (var list in new[] { PrimaryWidgetsList, MoreWidgetsList, HiddenWidgetsList })
+            {
+                var row = FindVisualChildren<Grid>(list)
+                    .FirstOrDefault(g => g.Tag is string id && string.Equals(id, widgetId, StringComparison.OrdinalIgnoreCase));
+                if (row is null)
+                {
+                    continue;
+                }
+
+                row.BringIntoView();
+                var targetBtn = FindVisualChildren<System.Windows.Controls.Button>(row)
+                    .FirstOrDefault(b => b.Visibility == Visibility.Visible && b.IsEnabled);
+                _ = targetBtn?.Focus();
+                break;
+            }
+        }));
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private void OnWidgetQueryContinueDrag(object sender, QueryContinueDragEventArgs e)
+    {
+        if (e.EscapePressed)
+        {
+            ClearInsertionIndicator();
+            _activeInternalDragWidgetId = null;
+            e.Action = DragAction.Cancel;
+            e.Handled = true;
+        }
+    }
+
+    private void OnWidgetGroupDragLeave(object sender, DragEventArgs e) => ClearInsertionIndicator();
+
     private void OnWidgetDragHandleDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: WidgetLayoutItemViewModel item } && !item.IsHome && _viewModel.Widgets.CanEdit)
@@ -1023,6 +1087,7 @@ public partial class SettingsWindow : Window
         ClearDestinationHighlight();
         _viewModel.SearchNavigated -= OnSearchNavigated;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.Widgets.WidgetMoved -= OnWidgetMoved;
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;

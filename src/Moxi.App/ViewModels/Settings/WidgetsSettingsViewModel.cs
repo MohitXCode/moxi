@@ -61,6 +61,14 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private bool _isClipboardEraseConfirmVisible;
 
+    [ObservableProperty]
+    private bool _isMorePreviewOpen;
+
+    [ObservableProperty]
+    private string? _announcementMessage;
+
+    public event EventHandler<string>? WidgetMoved;
+
     public WidgetsSettingsViewModel(
         MoxiSettingsService settingsService,
         Action<Action>? uiDispatch = null,
@@ -101,9 +109,17 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
 
     public bool CanEdit => !IsReadOnly;
 
-    public string PrimaryCapacityText => $"{PrimaryItems.Count} / {WidgetLayoutSettings.MaxPrimaryWidgets}";
+    public string PrimaryCapacityText => $"{PrimaryItems.Count} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used";
+
+    public string MoreCountText => MoreItems.Count == 1 ? "1 widget" : $"{MoreItems.Count} widgets";
+
+    public string HiddenCountText => HiddenItems.Count == 1 ? "1 widget" : $"{HiddenItems.Count} widgets";
 
     public bool IsPrimaryFull => PrimaryItems.Count >= WidgetLayoutSettings.MaxPrimaryWidgets;
+
+    public string PrimaryFullHint => IsPrimaryFull
+        ? $"Primary is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets}). Move a widget to More or Hide to free a position."
+        : string.Empty;
 
     public bool IsClipboardHidden =>
         _clipboardViewModel is not null
@@ -214,6 +230,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         {
             StatusMessage = null;
             QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "moved up");
         }
     }
 
@@ -230,6 +247,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         {
             StatusMessage = null;
             QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "moved down");
         }
     }
 
@@ -244,7 +262,8 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         var (outcome, updated) = WidgetNavigationPolicy.TryMoveToPlacement(_layout, widgetId, WidgetPlacement.Primary);
         if (outcome == WidgetNavigationPolicy.MoveOutcome.PrimaryFull)
         {
-            StatusMessage = $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets}/{WidgetLayoutSettings.MaxPrimaryWidgets}). Move a widget to More or Hide first.";
+            StatusMessage = $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first.";
+            AnnouncementMessage = StatusMessage;
             return;
         }
 
@@ -252,6 +271,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         {
             StatusMessage = null;
             QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "moved to Primary");
         }
     }
 
@@ -268,6 +288,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         {
             StatusMessage = null;
             QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "moved to More");
         }
     }
 
@@ -286,11 +307,33 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
                 ? "Clipboard hidden. Existing consent and monitoring state are unchanged."
                 : null;
             QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "hidden");
         }
     }
 
     [RelayCommand]
-    private void RestoreWidget(string? widgetId) => MoveToMore(widgetId);
+    private void RestoreWidget(string? widgetId)
+    {
+        if (string.IsNullOrWhiteSpace(widgetId))
+        {
+            return;
+        }
+
+        var (outcome, updated) = WidgetNavigationPolicy.TryMoveToPlacement(_layout, widgetId, WidgetPlacement.More);
+        if (outcome == WidgetNavigationPolicy.MoveOutcome.Applied)
+        {
+            StatusMessage = null;
+            QueueLayoutUpdate(updated);
+            NotifyWidgetMoved(widgetId, "restored to More");
+        }
+    }
+
+    private void NotifyWidgetMoved(string widgetId, string actionDescription)
+    {
+        var name = NotchNavigationCatalog.FindByWidgetId(widgetId)?.DisplayName ?? widgetId;
+        AnnouncementMessage = $"{name} {actionDescription}.";
+        WidgetMoved?.Invoke(this, widgetId);
+    }
 
     public bool TryReorderOrMove(string sourceWidgetId, WidgetPlacement targetPlacement, int? targetIndex = null)
     {
@@ -641,7 +684,10 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
             }
 
             OnPropertyChanged(nameof(PrimaryCapacityText));
+            OnPropertyChanged(nameof(MoreCountText));
+            OnPropertyChanged(nameof(HiddenCountText));
             OnPropertyChanged(nameof(IsPrimaryFull));
+            OnPropertyChanged(nameof(PrimaryFullHint));
             NotifyClipboardStateChanged();
         }
         finally
@@ -787,7 +833,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         }
 
         DefaultWidgetOptions.Clear();
-        DefaultWidgetOptions.Add(new DefaultWidgetOption(WidgetLayoutSettings.AutomaticDefaultWidget, "Automatic (existing behavior)"));
+        DefaultWidgetOptions.Add(new DefaultWidgetOption(WidgetLayoutSettings.AutomaticDefaultWidget, "Automatic (Media when active, otherwise Home)"));
         for (var i = 0; i < primary.Count; i++)
         {
             if (!WidgetLayoutSettings.SensitiveWidgetIds.Contains(primary[i].WidgetId))

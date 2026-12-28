@@ -35,6 +35,9 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
         CanRestore = placement == WidgetPlacement.Hidden;
         IsInMore = placement == WidgetPlacement.More;
         IsHidden = placement == WidgetPlacement.Hidden;
+        MoveToPrimaryHelpText = isPrimaryFull && placement != WidgetPlacement.Primary
+            ? $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first."
+            : "Move to Primary navigation";
     }
 
     public string WidgetId { get; }
@@ -66,6 +69,24 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
     public bool IsInMore { get; private set; }
 
     public bool IsHidden { get; private set; }
+
+    public bool IsMovable => !IsHome;
+
+    public string MoveUpAccessibleName => $"Move {DisplayName} up";
+
+    public string MoveDownAccessibleName => $"Move {DisplayName} down";
+
+    public string MoveToPrimaryAccessibleName => $"Move {DisplayName} to Primary";
+
+    public string MoveToMoreAccessibleName => $"Move {DisplayName} to More";
+
+    public string HideAccessibleName => $"Hide {DisplayName}";
+
+    public string RestoreAccessibleName => $"Restore {DisplayName} to More";
+
+    public string DragHandleAccessibleName => $"Reorder {DisplayName}";
+
+    public string MoveToPrimaryHelpText { get; private set; } = string.Empty;
 
     internal void UpdatePlacementState(WidgetPlacement placement, bool isPrimaryFull, bool canMoveUp, bool canMoveDown)
     {
@@ -121,6 +142,15 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
         {
             IsHidden = isHidden;
             OnPropertyChanged(nameof(IsHidden));
+        }
+
+        var nextHelp = isPrimaryFull && placement != WidgetPlacement.Primary
+            ? $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first."
+            : "Move to Primary navigation";
+        if (!string.Equals(MoveToPrimaryHelpText, nextHelp, StringComparison.Ordinal))
+        {
+            MoveToPrimaryHelpText = nextHelp;
+            OnPropertyChanged(nameof(MoveToPrimaryHelpText));
         }
     }
 }
