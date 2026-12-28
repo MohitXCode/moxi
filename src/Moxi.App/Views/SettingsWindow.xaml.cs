@@ -61,7 +61,11 @@ public partial class SettingsWindow : Window
         _viewModel.SearchNavigated += OnSearchNavigated;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         SourceInitialized += OnWindowSourceInitialized;
-        Loaded += (_, _) => UpdateResponsiveNavigation(ActualWidth > 0 ? ActualWidth : Width, isInitial: true);
+        Loaded += (_, _) =>
+        {
+            UpdateResponsiveNavigation(ActualWidth > 0 ? ActualWidth : Width, isInitial: true);
+            UpdateResponsiveHeight(ActualHeight > 0 ? ActualHeight : Height, isInitial: true);
+        };
         if (_themeService is not null)
         {
             _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
@@ -321,6 +325,24 @@ public partial class SettingsWindow : Window
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateResponsiveNavigation(e.NewSize.Width, isInitial: false);
+        UpdateResponsiveHeight(e.NewSize.Height, isInitial: false);
+    }
+
+    private void UpdateResponsiveHeight(double heightDip, bool isInitial)
+    {
+        if (heightDip <= 0 || double.IsNaN(heightDip))
+        {
+            return;
+        }
+
+        var wasCompact = _viewModel.Appearance.IsCompactHeight;
+        var nextCompact = isInitial
+            ? heightDip < 500.0
+            : (wasCompact ? heightDip < 504.0 : heightDip < 496.0);
+        if (nextCompact != wasCompact)
+        {
+            _viewModel.Appearance.IsCompactHeight = nextCompact;
+        }
     }
 
     private void UpdateResponsiveNavigation(double widthDip, bool isInitial)

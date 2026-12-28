@@ -760,17 +760,49 @@
           </StackPanel.Style>
 
           <TextBlock Text="Appearance" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
-          <TextBlock Text="Personalize theme, accent color, notch surface, geometry, and motion." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,14" TextWrapping="Wrap" />
+          <TextBlock Text="Personalize theme, accent color, notch surface, geometry, and motion." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,4,0,14" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsCompactHeight}" Value="True">
+                    <Setter Property="Margin" Value="0,2,0,8" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
 
           <!-- Live Notch Preview -->
-          <controls:NotchPreviewControl Margin="0,0,0,16" />
+          <controls:NotchPreviewControl>
+            <controls:NotchPreviewControl.Style>
+              <Style TargetType="controls:NotchPreviewControl">
+                <Setter Property="Margin" Value="0,0,0,16" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsCompactHeight}" Value="True">
+                    <Setter Property="Margin" Value="0,0,0,10" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </controls:NotchPreviewControl.Style>
+          </controls:NotchPreviewControl>
 
           <!-- Group: Theme & accent -->
           <TextBlock Text="Theme &amp; accent" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,0,0,7" />
           <Border Style="{StaticResource SettingsGroupStyle}" IsEnabled="{Binding CanEdit}" Margin="0,0,0,14">
             <StackPanel>
               <!-- Color theme -->
-              <DockPanel Margin="16,12,16,12" services:SettingsNavigation.SettingId="appearance-theme" Style="{StaticResource SettingsDestinationRowStyle}">
+              <DockPanel services:SettingsNavigation.SettingId="appearance-theme">
+                <DockPanel.Style>
+                  <Style TargetType="DockPanel" BasedOn="{StaticResource SettingsDestinationRowStyle}">
+                    <Setter Property="Margin" Value="16,12,16,12" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsCompactHeight}" Value="True">
+                        <Setter Property="Margin" Value="16,8,16,8" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </DockPanel.Style>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                   <RadioButton Content="System" GroupName="ThemeMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsThemeSystem}" AutomationProperties.Name="System theme" />
                   <RadioButton Content="Dark" GroupName="ThemeMode" Style="{StaticResource SettingsPillOptionStyle}" IsChecked="{Binding IsThemeDark}" AutomationProperties.Name="Dark theme" />
@@ -785,7 +817,17 @@
               <Rectangle Height="1" Fill="{DynamicResource SettingsBorderBrush}" Margin="16,0" />
 
               <!-- Curated accent swatches + custom hex -->
-              <StackPanel Margin="16,12,16,12" services:SettingsNavigation.SettingId="appearance-accent">
+              <StackPanel services:SettingsNavigation.SettingId="appearance-accent">
+                <StackPanel.Style>
+                  <Style TargetType="StackPanel">
+                    <Setter Property="Margin" Value="16,12,16,12" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsCompactHeight}" Value="True">
+                        <Setter Property="Margin" Value="16,8,16,8" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </StackPanel.Style>
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Width="20"
@@ -795,7 +837,7 @@
                             Background="{Binding AccentColorPreviewBrush}"
                             BorderBrush="{DynamicResource SettingsBorderBrush}"
                             BorderThickness="1"
-                            ToolTip="Current saved accent color" />
+                            ToolTip="Current accent color" />
                     <TextBox Width="88"
                              MaxLength="9"
                              Style="{StaticResource SettingsSearchBoxStyle}"
@@ -810,7 +852,7 @@
                     <TextBlock Text="Choose a preset or enter a 6-digit hex value (e.g. #7A97FF)." FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
                   </StackPanel>
                 </DockPanel>
-                <ItemsControl ItemsSource="{Binding CuratedAccents}" Margin="0,10,0,0">
+                <ItemsControl ItemsSource="{Binding CuratedAccents}" Margin="0,8,0,0">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <WrapPanel />
@@ -818,59 +860,71 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <Button Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                              CommandParameter="{Binding Hex}"
-                              ToolTip="{Binding Name}"
-                              AutomationProperties.Name="{Binding Name}"
-                              Width="30"
-                              Height="30"
-                              Margin="0,0,8,0"
-                              Padding="0"
-                              Cursor="Hand"
-                              FocusVisualStyle="{x:Null}">
-                        <Button.Template>
-                          <ControlTemplate TargetType="Button">
-                            <Border x:Name="Ring"
-                                    CornerRadius="15"
-                                    Padding="2"
+                      <RadioButton GroupName="AccentPreset"
+                                   IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                   Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                   CommandParameter="{Binding Hex}"
+                                   ToolTip="{Binding Name}"
+                                   AutomationProperties.Name="{Binding Name}"
+                                   Width="32"
+                                   Height="32"
+                                   Margin="0,0,6,0"
+                                   Padding="0"
+                                   Cursor="Hand"
+                                   FocusVisualStyle="{x:Null}">
+                        <RadioButton.Template>
+                          <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="FocusRing"
+                                    CornerRadius="16"
+                                    Padding="1"
                                     Background="Transparent"
                                     BorderBrush="Transparent"
-                                    BorderThickness="2">
-                              <Grid>
-                                <Border CornerRadius="11"
-                                        Background="{Binding SwatchBrush}"
-                                        BorderBrush="{DynamicResource SettingsBorderBrush}"
-                                        BorderThickness="1" />
-                                <Path x:Name="CheckGlyph"
-                                      Width="10"
-                                      Height="8"
-                                      Stretch="Uniform"
-                                      Stroke="#FFFFFFFF"
-                                      StrokeThickness="2"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      StrokeLineJoin="Round"
-                                      Data="M1,4 L3.8,6.8 L9,1"
-                                      Visibility="Collapsed"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center" />
-                              </Grid>
+                                    BorderThickness="1.5">
+                              <Border x:Name="Ring"
+                                      CornerRadius="14"
+                                      Padding="2"
+                                      Background="Transparent"
+                                      BorderBrush="Transparent"
+                                      BorderThickness="2">
+                                <Grid>
+                                  <Border CornerRadius="10"
+                                          Background="{Binding SwatchBrush}"
+                                          BorderBrush="{DynamicResource SettingsBorderBrush}"
+                                          BorderThickness="1" />
+                                  <Path x:Name="CheckGlyph"
+                                        Width="10"
+                                        Height="8"
+                                        Stretch="Uniform"
+                                        Stroke="{Binding CheckmarkBrush}"
+                                        StrokeThickness="2"
+                                        StrokeStartLineCap="Round"
+                                        StrokeEndLineCap="Round"
+                                        StrokeLineJoin="Round"
+                                        Data="M1,4 L3.8,6.8 L9,1"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center" />
+                                </Grid>
+                              </Border>
                             </Border>
                             <ControlTemplate.Triggers>
                               <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource SettingsSecondaryTextBrush}" />
                               </Trigger>
-                              <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                              <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource SettingsPrimaryTextBrush}" />
                                 <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
-                              </DataTrigger>
+                              </Trigger>
                               <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+                                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+                              </Trigger>
+                              <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
                               </Trigger>
                             </ControlTemplate.Triggers>
                           </ControlTemplate>
-                        </Button.Template>
-                      </Button>
+                        </RadioButton.Template>
+                      </RadioButton>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -899,7 +953,7 @@
                             Background="{Binding BackgroundColorPreviewBrush}"
                             BorderBrush="{DynamicResource SettingsBorderBrush}"
                             BorderThickness="1"
-                            ToolTip="Current saved background color" />
+                            ToolTip="Current background color" />
                     <TextBox Width="88"
                              MaxLength="9"
                              Style="{StaticResource SettingsSearchBoxStyle}"

@@ -31,7 +31,17 @@
       </Style>
     </Border.Style>
 
-    <Grid Height="142">
+    <Grid>
+      <Grid.Style>
+        <Style TargetType="Grid">
+          <Setter Property="Height" Value="142" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding IsCompactHeight}" Value="True">
+              <Setter Property="Height" Value="132" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Grid.Style>
       <!-- Subtle top bezel line -->
       <Rectangle Height="1" VerticalAlignment="Top">
         <Rectangle.Style>
