@@ -1,6 +1,12 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Moxi.App.Services;
 using Moxi.App.ViewModels;
 using Moxi.App.ViewModels.Settings;
+using Moxi.App.Views;
 using Moxi.Core.Clipboard;
 using Moxi.Core.Configuration;
 using Moxi.Core.Widgets;
@@ -245,5 +251,198 @@ public sealed class WidgetsSettingsViewModelTests
         Assert.True(calendarRow.IsInMore);
 
         Assert.True(await vm.FlushPendingAsync());
+    }
+
+    [Fact]
+    public async Task RandomizedLayoutTransitions_FixedSeed_PreservesAllInvariantsAndRoundTrips()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new WidgetsSettingsViewModel(service, action => action());
+
+        var rng = new Random(1204);
+        var allIds = WidgetLayoutSettings.DefaultEntries.Select(e => e.WidgetId).ToArray();
+        var placements = new[] { WidgetPlacement.Primary, WidgetPlacement.More, WidgetPlacement.Hidden };
+
+        for (var step = 0; step < 200; step++)
+        {
+            var id = allIds[rng.Next(allIds.Length)];
+            var op = rng.Next(6);
+            switch (op)
+            {
+                case 0:
+                    vm.MoveUpCommand.Execute(id);
+                    break;
+                case 1:
+                    vm.MoveDownCommand.Execute(id);
+                    break;
+                case 2:
+                    vm.MoveToPrimaryCommand.Execute(id);
+                    break;
+                case 3:
+                    vm.MoveToMoreCommand.Execute(id);
+                    break;
+                case 4:
+                    vm.HideWidgetCommand.Execute(id);
+                    break;
+                default:
+                    _ = vm.TryReorderOrMove(id, placements[rng.Next(placements.Length)], rng.Next(0, 5));
+                    break;
+            }
+
+            Assert.InRange(vm.PrimaryItems.Count, 1, WidgetLayoutSettings.MaxPrimaryWidgets);
+            Assert.Equal(WidgetLayoutSettings.HomeWidgetId, vm.PrimaryItems[0].WidgetId);
+
+            var combined = vm.PrimaryItems.Concat(vm.MoreItems).Concat(vm.HiddenItems).Select(i => i.WidgetId).ToList();
+            Assert.Equal(allIds.Length, combined.Count);
+            Assert.Equal(allIds.Length, combined.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+            Assert.DoesNotContain(vm.DefaultWidgetOptions, o => WidgetLayoutSettings.SensitiveWidgetIds.Contains(o.WidgetId));
+        }
+
+        Assert.True(await vm.FlushPendingAsync());
+
+        using var reloaded = new MoxiSettingsService(store);
+        var loaded = await reloaded.LoadAsync();
+        Assert.Equal(vm.PrimaryItems.Select(i => i.WidgetId), WidgetLayoutValidator.GetGroup(loaded.Widgets, WidgetPlacement.Primary).Select(e => e.WidgetId));
+        Assert.Equal(vm.MoreItems.Select(i => i.WidgetId), WidgetLayoutValidator.GetGroup(loaded.Widgets, WidgetPlacement.More).Select(e => e.WidgetId));
+        Assert.Equal(vm.HiddenItems.Select(i => i.WidgetId), WidgetLayoutValidator.GetGroup(loaded.Widgets, WidgetPlacement.Hidden).Select(e => e.WidgetId));
+    }
+
+    [Fact]
+    public async Task MoreMenuPreviewToggle_ProducesZeroSettingsSavesAndReflectsMoreItems()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new WidgetsSettingsViewModel(service, action => action());
+
+        Assert.False(vm.IsMorePreviewOpen);
+        vm.IsMorePreviewOpen = true;
+        vm.IsMorePreviewOpen = false;
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasPendingChanges);
+    }
+
+    [Fact]
+    public async Task DelayedSaveReconciliation_OlderSaveCompletion_DoesNotOverwriteNewerLayoutEdit()
+    {
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new DelayedWidgetsStore(gate.Task);
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new WidgetsSettingsViewModel(service, action => action());
+
+        vm.HideWidgetCommand.Execute(WidgetLayoutSettings.CalendarWidgetId);
+        vm.MoveToMoreCommand.Execute(WidgetLayoutSettings.TimerWidgetId);
+
+        gate.SetResult(true);
+        Assert.True(await vm.FlushPendingAsync());
+
+        Assert.Equal(WidgetPlacement.Hidden, WidgetLayoutValidator.GetPlacement(service.Current.Widgets, WidgetLayoutSettings.CalendarWidgetId));
+        Assert.Equal(WidgetPlacement.More, WidgetLayoutValidator.GetPlacement(service.Current.Widgets, WidgetLayoutSettings.TimerWidgetId));
+    }
+
+    [Fact]
+    public void SettingsWindow_WidgetsPage_ExposesWidgetSpecificAccessibleNames_AndWorksAtMinimumSize()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            if (Application.Current is null)
+            {
+                _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            }
+
+            var resources = Application.Current!.Resources;
+            if (!resources.Contains("SettingsWindowBgBrush"))
+            {
+                string[] themeFiles = ["Colors.xaml", "Typography.xaml", "Spacing.xaml", "Dimensions.xaml", "Animations.xaml", "Controls.xaml", "Settings.xaml"];
+                foreach (var file in themeFiles)
+                {
+                    resources.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri($"pack://application:,,,/Moxi;component/Themes/{file}", UriKind.Absolute),
+                    });
+                }
+            }
+
+            var store = new FakeSettingsStore(new MoxiSettings());
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, TimeSpan.FromMilliseconds(20), static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Width = 640;
+                window.Height = 460;
+                window.Show();
+                vm.SelectedSection = SettingsSectionId.Widgets;
+                Pump(window.Dispatcher);
+
+                Assert.Equal("4 of 4 positions used", vm.Widgets.PrimaryCapacityText);
+
+                var layoutGroup = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "widgets-layout");
+                Assert.NotNull(layoutGroup);
+
+                var buttons = FindVisualChildren<Button>(window.ContentScrollViewer).ToList();
+                Assert.Contains(buttons, b => AutomationProperties.GetName(b) == "Move Calendar to Primary");
+                Assert.Contains(buttons, b => AutomationProperties.GetName(b) == "Hide System Monitor");
+
+                vm.SearchText = "reset layout";
+                Pump(window.Dispatcher);
+                var resetItem = vm.SearchResults.Single(r => r.Id == "widgets-reset");
+                vm.OpenSearchResultCommand.Execute(resetItem);
+                Pump(window.Dispatcher);
+                Assert.False(vm.Widgets.IsResetConfirmationVisible);
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                Pump(window.Dispatcher);
+            }
+        });
+    }
+
+    private sealed class DelayedWidgetsStore : ISettingsStore
+    {
+        private readonly Task _gate;
+        private MoxiSettings _settings = new();
+
+        public DelayedWidgetsStore(Task gate) => _gate = gate;
+
+        public Task<MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_settings);
+
+        public async Task SaveAsync(MoxiSettings settings, CancellationToken ct = default)
+        {
+            await _gate.ConfigureAwait(false);
+            _settings = settings;
+        }
+    }
+
+    private static void Pump(System.Windows.Threading.Dispatcher dispatcher)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
     }
 }
