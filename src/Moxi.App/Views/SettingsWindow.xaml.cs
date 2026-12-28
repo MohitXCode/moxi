@@ -30,11 +30,13 @@ public partial class SettingsWindow : Window
     private bool _pendingKeyboardSearchNavigation;
     private bool _searchSelectionUpdatePending;
     private int _navigationGeneration;
+    private int _widgetFocusGeneration;
     private FrameworkElement? _highlightedDestination;
     private DispatcherTimer? _highlightClearTimer;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
+    private long _activeInternalDragLayoutVersion;
     private System.Windows.Controls.Border? _activeInsertionLine;
 
     public SettingsWindow(
@@ -61,6 +63,7 @@ public partial class SettingsWindow : Window
         _viewModel.SearchNavigated += OnSearchNavigated;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Widgets.WidgetMoved += OnWidgetMoved;
+        _viewModel.Widgets.AnnouncementRaised += OnWidgetAnnouncementRaised;
         SourceInitialized += OnWindowSourceInitialized;
         Loaded += (_, _) =>
         {
@@ -489,14 +492,18 @@ public partial class SettingsWindow : Window
         if (e.PropertyName is nameof(SettingsViewModel.SelectedSection))
         {
             _navigationGeneration++;
+            _widgetFocusGeneration++;
             _pendingKeyboardSearchNavigation = false;
+            CancelActiveWidgetDragState();
         }
         else if (e.PropertyName is nameof(SettingsViewModel.SearchText))
         {
             if (_viewModel.IsSearching)
             {
                 _navigationGeneration++;
+                _widgetFocusGeneration++;
                 _pendingKeyboardSearchNavigation = false;
+                CancelActiveWidgetDragState();
             }
 
             QueueSearchResultSelectionVisualsUpdate();
@@ -739,62 +746,183 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnWidgetMoved(object? sender, string widgetId)
+    private void OnWidgetAnnouncementRaised(object? sender, string message)
     {
-        if (_isClosed || string.IsNullOrWhiteSpace(widgetId))
+        if (_isClosed || !_viewModel.IsWidgetsSelected || _viewModel.IsSearching)
         {
             return;
         }
 
-        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(WidgetAnnouncementText);
+        peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    }
+
+    private void OnWidgetMoved(object? sender, string widgetId)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(widgetId) || !_viewModel.IsWidgetsSelected || _viewModel.IsSearching)
         {
-            if (_isClosed)
+            return;
+        }
+
+        // Capture the active action button synchronously before the layout/visual tree updates.
+        var focusedElement = Keyboard.FocusedElement as DependencyObject;
+        var sourceActionName = GetFocusedWidgetActionName(focusedElement);
+        var initiatedFromWidgetList = sourceActionName is not null || IsDescendantOfAnyWidgetList(focusedElement);
+        var isDragCompletion = _activeInternalDragWidgetId is not null;
+
+        if (!initiatedFromWidgetList && !isDragCompletion)
+        {
+            return;
+        }
+
+        var generation = ++_widgetFocusGeneration;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_isClosed
+                || generation != _widgetFocusGeneration
+                || !_viewModel.IsWidgetsSelected
+                || _viewModel.IsSearching)
             {
                 return;
             }
 
-            foreach (var list in new[] { PrimaryWidgetsList, MoreWidgetsList, HiddenWidgetsList })
+            // Do not steal focus if the user deliberately moved focus outside the widget organizer.
+            var currentFocus = Keyboard.FocusedElement as DependencyObject;
+            if (currentFocus is not null
+                && !ReferenceEquals(currentFocus, this)
+                && !IsDescendantOfAnyWidgetList(currentFocus))
             {
-                var row = FindVisualChildren<Grid>(list)
-                    .FirstOrDefault(g => g.Tag is string id && string.Equals(id, widgetId, StringComparison.OrdinalIgnoreCase));
-                if (row is null)
-                {
-                    continue;
-                }
-
-                row.BringIntoView();
-                var targetBtn = FindVisualChildren<System.Windows.Controls.Button>(row)
-                    .FirstOrDefault(b => b.Visibility == Visibility.Visible && b.IsEnabled);
-                _ = targetBtn?.Focus();
-                break;
+                return;
             }
+
+            UpdateLayout();
+            if (!TryFindWidgetContainer(widgetId, out var presenter))
+            {
+                return;
+            }
+
+            presenter.ApplyTemplate();
+            presenter.UpdateLayout();
+            presenter.BringIntoView();
+
+            var targetBtn = ResolveTargetActionButton(presenter, sourceActionName);
+            _ = targetBtn?.Focus();
         }));
     }
 
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    private static string? GetFocusedWidgetActionName(DependencyObject? focused) =>
+        focused is System.Windows.Controls.Button { Name: { Length: > 0 } name } ? name : null;
+
+    private bool IsDescendantOfAnyWidgetList(DependencyObject? element)
     {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
+        while (element is not null)
         {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T typed)
+            if (ReferenceEquals(element, PrimaryWidgetsList)
+                || ReferenceEquals(element, MoreWidgetsList)
+                || ReferenceEquals(element, HiddenWidgetsList))
             {
-                yield return typed;
+                return true;
             }
 
-            foreach (var nested in FindVisualChildren<T>(child))
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return false;
+    }
+
+    private bool TryFindWidgetContainer(string widgetId, out ContentPresenter presenter)
+    {
+        if (TryFindInItemsControl(PrimaryWidgetsList, _viewModel.Widgets.PrimaryItems, widgetId, out presenter))
+        {
+            return true;
+        }
+
+        if (TryFindInItemsControl(MoreWidgetsList, _viewModel.Widgets.MoreItems, widgetId, out presenter))
+        {
+            return true;
+        }
+
+        if (TryFindInItemsControl(HiddenWidgetsList, _viewModel.Widgets.HiddenItems, widgetId, out presenter))
+        {
+            return true;
+        }
+
+        presenter = null!;
+        return false;
+    }
+
+    private static bool TryFindInItemsControl(
+        ItemsControl list,
+        System.Collections.ObjectModel.ObservableCollection<WidgetLayoutItemViewModel> items,
+        string widgetId,
+        out ContentPresenter presenter)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i].WidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
             {
-                yield return nested;
+                if (list.ItemContainerGenerator.ContainerFromIndex(i) is ContentPresenter cp)
+                {
+                    presenter = cp;
+                    return true;
+                }
+
+                break;
             }
         }
+
+        presenter = null!;
+        return false;
+    }
+
+    private static System.Windows.Controls.Button? ResolveTargetActionButton(
+        ContentPresenter presenter,
+        string? sourceActionName)
+    {
+        var template = presenter.ContentTemplate;
+        if (template is null)
+        {
+            return null;
+        }
+
+        ReadOnlySpan<string> order = sourceActionName switch
+        {
+            "MoveUpButton" => ["MoveUpButton", "MoveDownButton", "MoveToMoreButton", "MoveToPrimaryButton", "RestoreButton"],
+            "MoveDownButton" => ["MoveDownButton", "MoveUpButton", "MoveToMoreButton", "MoveToPrimaryButton", "RestoreButton"],
+            "MoveToMoreButton" => ["MoveToPrimaryButton", "MoveDownButton", "MoveUpButton", "MoveToMoreButton", "RestoreButton"],
+            "MoveToPrimaryButton" => ["MoveToMoreButton", "MoveDownButton", "MoveUpButton", "MoveToPrimaryButton", "RestoreButton"],
+            "HideButton" => ["RestoreButton", "MoveToPrimaryButton", "MoveToMoreButton", "MoveDownButton", "MoveUpButton"],
+            "RestoreButton" => ["MoveToPrimaryButton", "MoveToMoreButton", "MoveDownButton", "MoveUpButton", "RestoreButton"],
+            _ => ["MoveDownButton", "MoveUpButton", "MoveToMoreButton", "MoveToPrimaryButton", "RestoreButton"],
+        };
+
+        for (var i = 0; i < order.Length; i++)
+        {
+            if (template.FindName(order[i], presenter) is System.Windows.Controls.Button btn
+                && btn.Visibility == Visibility.Visible
+                && btn.IsEnabled)
+            {
+                return btn;
+            }
+        }
+
+        return null;
+    }
+
+    private void CancelActiveWidgetDragState()
+    {
+        _widgetDragStart = null;
+        _draggingWidgetId = null;
+        _activeInternalDragWidgetId = null;
+        _activeInternalDragLayoutVersion = 0;
+        ClearInsertionIndicator();
     }
 
     private void OnWidgetQueryContinueDrag(object sender, QueryContinueDragEventArgs e)
     {
-        if (e.EscapePressed)
+        if (e.EscapePressed || _isClosed || !_viewModel.IsWidgetsSelected || _viewModel.IsSearching)
         {
-            ClearInsertionIndicator();
-            _activeInternalDragWidgetId = null;
+            CancelActiveWidgetDragState();
             e.Action = DragAction.Cancel;
             e.Handled = true;
         }
@@ -836,14 +964,14 @@ public partial class SettingsWindow : Window
         if (sender is DependencyObject source)
         {
             _activeInternalDragWidgetId = widgetId;
+            _activeInternalDragLayoutVersion = _viewModel.Widgets.LayoutVersion;
             try
             {
                 _ = DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
             }
             finally
             {
-                ClearInsertionIndicator();
-                _activeInternalDragWidgetId = null;
+                CancelActiveWidgetDragState();
             }
         }
     }
@@ -874,11 +1002,18 @@ public partial class SettingsWindow : Window
     private void OnWidgetRowDragLeave(object sender, DragEventArgs e) => ClearInsertionIndicator();
 
     private bool IsValidInternalWidgetDrag(DragEventArgs e) =>
-        _viewModel.Widgets.CanEdit
+        !_isClosed
+        && _viewModel.IsWidgetsSelected
+        && !_viewModel.IsSearching
+        && _viewModel.Widgets.CanEdit
         && _activeInternalDragWidgetId is not null
-        && e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat)
-        && e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is string id
-        && string.Equals(id, _activeInternalDragWidgetId, StringComparison.OrdinalIgnoreCase);
+        && _activeInternalDragLayoutVersion == _viewModel.Widgets.LayoutVersion
+        && e.Data.GetDataPresent(WidgetsSettingsViewModel.DragDataFormat, autoConvert: false)
+        && e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat, autoConvert: false) is string id
+        && !string.IsNullOrWhiteSpace(id)
+        && string.Equals(id, _activeInternalDragWidgetId, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(id, Moxi.Core.Widgets.WidgetLayoutSettings.HomeWidgetId, StringComparison.OrdinalIgnoreCase)
+        && Moxi.App.ViewModels.NotchNavigationCatalog.FindByWidgetId(id) is not null;
 
     private void AutoScrollDuringWidgetDrag(DragEventArgs e)
     {
@@ -898,7 +1033,8 @@ public partial class SettingsWindow : Window
     {
         if (IsValidInternalWidgetDrag(e)
             && sender is FrameworkElement row
-            && row.DataContext is WidgetLayoutItemViewModel target)
+            && row.DataContext is WidgetLayoutItemViewModel target
+            && target.Placement is Moxi.Core.Widgets.WidgetPlacement.Primary or Moxi.Core.Widgets.WidgetPlacement.More)
         {
             var sourceId = _activeInternalDragWidgetId!;
             var sourceIsPrimary = _viewModel.Widgets.PrimaryItems.Any(i => string.Equals(i.WidgetId, sourceId, StringComparison.OrdinalIgnoreCase));
@@ -966,9 +1102,10 @@ public partial class SettingsWindow : Window
     {
         ClearInsertionIndicator();
         if (!IsValidInternalWidgetDrag(e)
-            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
+            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat, autoConvert: false) is not string sourceId
             || sender is not FrameworkElement row
-            || row.DataContext is not WidgetLayoutItemViewModel target)
+            || row.DataContext is not WidgetLayoutItemViewModel target
+            || target.Placement is not (Moxi.Core.Widgets.WidgetPlacement.Primary or Moxi.Core.Widgets.WidgetPlacement.More))
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;
@@ -1045,6 +1182,7 @@ public partial class SettingsWindow : Window
         }
         else
         {
+            ClearInsertionIndicator();
             e.Effects = DragDropEffects.None;
         }
 
@@ -1053,8 +1191,9 @@ public partial class SettingsWindow : Window
 
     private void OnWidgetGroupDrop(object sender, DragEventArgs e)
     {
+        ClearInsertionIndicator();
         if (!IsValidInternalWidgetDrag(e)
-            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat) is not string sourceId
+            || e.Data.GetData(WidgetsSettingsViewModel.DragDataFormat, autoConvert: false) is not string sourceId
             || sender is not FrameworkElement { Tag: string groupTag })
         {
             e.Effects = DragDropEffects.None;
@@ -1077,6 +1216,8 @@ public partial class SettingsWindow : Window
     {
         _isClosed = true;
         _navigationGeneration++;
+        _widgetFocusGeneration++;
+        CancelActiveWidgetDragState();
         if (_highlightClearTimer is not null)
         {
             _highlightClearTimer.Stop();
@@ -1088,6 +1229,7 @@ public partial class SettingsWindow : Window
         _viewModel.SearchNavigated -= OnSearchNavigated;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.Widgets.WidgetMoved -= OnWidgetMoved;
+        _viewModel.Widgets.AnnouncementRaised -= OnWidgetAnnouncementRaised;
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;

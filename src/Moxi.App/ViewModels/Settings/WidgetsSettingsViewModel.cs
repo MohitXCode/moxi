@@ -36,6 +36,10 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     private Task _activeWrites = Task.CompletedTask;
     private bool _applying;
     private bool _disposed;
+    private bool _lastClipboardHidden;
+    private int _lastPrimaryCount = -1;
+    private int _lastMoreCount = -1;
+    private int _lastHiddenCount = -1;
 
     [ObservableProperty]
     private bool _autoShowActiveMedia = true;
@@ -68,6 +72,10 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     private string? _announcementMessage;
 
     public event EventHandler<string>? WidgetMoved;
+
+    public event EventHandler<string>? AnnouncementRaised;
+
+    public long LayoutVersion { get; private set; }
 
     public WidgetsSettingsViewModel(
         MoxiSettingsService settingsService,
@@ -118,7 +126,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     public bool IsPrimaryFull => PrimaryItems.Count >= WidgetLayoutSettings.MaxPrimaryWidgets;
 
     public string PrimaryFullHint => IsPrimaryFull
-        ? $"Primary is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets}). Move a widget to More or Hide to free a position."
+        ? "Primary is full. Move a widget to More or Hide to free a position."
         : string.Empty;
 
     public bool IsClipboardHidden =>
@@ -205,6 +213,9 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         if (!_applying)
         {
             QueueLayoutUpdate(_layout with { AutoShowActiveMedia = value });
+            Announce(value
+                ? "Automatically show active media enabled."
+                : "Automatically show active media disabled.");
         }
     }
 
@@ -214,6 +225,10 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         {
             var normalized = WidgetLayoutValidator.Normalize(_layout with { DefaultWidgetId = value });
             QueueLayoutUpdate(normalized);
+            var displayName = string.Equals(normalized.DefaultWidgetId, WidgetLayoutSettings.AutomaticDefaultWidget, StringComparison.Ordinal)
+                ? "Automatic"
+                : NotchNavigationCatalog.FindByWidgetId(normalized.DefaultWidgetId)?.DisplayName ?? normalized.DefaultWidgetId;
+            Announce($"Default opening widget set to {displayName}.");
         }
     }
 
@@ -263,7 +278,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         if (outcome == WidgetNavigationPolicy.MoveOutcome.PrimaryFull)
         {
             StatusMessage = $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first.";
-            AnnouncementMessage = StatusMessage;
+            Announce(StatusMessage);
             return;
         }
 
@@ -331,8 +346,50 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     private void NotifyWidgetMoved(string widgetId, string actionDescription)
     {
         var name = NotchNavigationCatalog.FindByWidgetId(widgetId)?.DisplayName ?? widgetId;
-        AnnouncementMessage = $"{name} {actionDescription}.";
+        var message = BuildMovementAnnouncement(name, widgetId, actionDescription);
+        Announce(message);
         WidgetMoved?.Invoke(this, widgetId);
+    }
+
+    private string BuildMovementAnnouncement(string displayName, string widgetId, string actionDescription)
+    {
+        var primaryIndex = FindWidgetIndex(PrimaryItems, widgetId);
+        if (primaryIndex >= 0)
+        {
+            return $"{displayName} {actionDescription}, position {primaryIndex + 1} of {WidgetLayoutSettings.MaxPrimaryWidgets}.";
+        }
+
+        var moreIndex = FindWidgetIndex(MoreItems, widgetId);
+        if (moreIndex >= 0)
+        {
+            if (string.Equals(actionDescription, "restored to More", StringComparison.Ordinal))
+            {
+                return $"{displayName} restored to More.";
+            }
+
+            return $"{displayName} {actionDescription}, position {moreIndex + 1} of {MoreItems.Count} in More.";
+        }
+
+        return $"{displayName} {actionDescription}.";
+    }
+
+    private static int FindWidgetIndex(ObservableCollection<WidgetLayoutItemViewModel> items, string widgetId)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i].WidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void Announce(string message)
+    {
+        AnnouncementMessage = message;
+        AnnouncementRaised?.Invoke(this, message);
     }
 
     public bool TryReorderOrMove(string sourceWidgetId, WidgetPlacement targetPlacement, int? targetIndex = null)
@@ -340,17 +397,28 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         var (outcome, updated) = WidgetNavigationPolicy.TryMoveToPlacement(_layout, sourceWidgetId, targetPlacement, targetIndex);
         if (outcome == WidgetNavigationPolicy.MoveOutcome.PrimaryFull)
         {
-            StatusMessage = $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets}/{WidgetLayoutSettings.MaxPrimaryWidgets}). Move a widget to More or Hide first.";
+            StatusMessage = $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first.";
+            Announce(StatusMessage);
             return false;
         }
 
-        if (outcome != WidgetNavigationPolicy.MoveOutcome.Applied)
+        if (outcome != WidgetNavigationPolicy.MoveOutcome.Applied || updated == _layout)
         {
             return false;
         }
 
+        var previousPlacement = WidgetLayoutValidator.GetPlacement(_layout, sourceWidgetId);
         StatusMessage = null;
         QueueLayoutUpdate(updated);
+        var actionDescription = previousPlacement == targetPlacement
+            ? "reordered"
+            : targetPlacement switch
+            {
+                WidgetPlacement.Primary => "moved to Primary",
+                WidgetPlacement.More => previousPlacement == WidgetPlacement.Hidden ? "restored to More" : "moved to More",
+                _ => "hidden",
+            };
+        NotifyWidgetMoved(sourceWidgetId, actionDescription);
         return true;
     }
 
@@ -375,6 +443,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
         }
 
         ApplySnapshot(new WidgetLayoutSettings());
+        Announce("Widget layout reset to defaults.");
         return await TrackWriteAsync(PersistCoreAsync).ConfigureAwait(false);
     }
 
@@ -483,6 +552,11 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     private void QueueLayoutUpdate(WidgetLayoutSettings next)
     {
         var normalized = WidgetLayoutValidator.Normalize(next);
+        if (normalized == _layout)
+        {
+            return;
+        }
+
         ApplySnapshot(normalized);
 
         lock (_stateSync)
@@ -652,6 +726,7 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
     {
         var normalized = WidgetLayoutValidator.Normalize(settings);
         _layout = normalized;
+        LayoutVersion++;
 
         _applying = true;
         try
@@ -683,12 +758,32 @@ public sealed partial class WidgetsSettingsViewModel : ObservableObject, IDispos
                 OnPropertyChanged(nameof(HasHiddenItems));
             }
 
-            OnPropertyChanged(nameof(PrimaryCapacityText));
-            OnPropertyChanged(nameof(MoreCountText));
-            OnPropertyChanged(nameof(HiddenCountText));
-            OnPropertyChanged(nameof(IsPrimaryFull));
-            OnPropertyChanged(nameof(PrimaryFullHint));
-            NotifyClipboardStateChanged();
+            if (_lastPrimaryCount != PrimaryItems.Count)
+            {
+                _lastPrimaryCount = PrimaryItems.Count;
+                OnPropertyChanged(nameof(PrimaryCapacityText));
+                OnPropertyChanged(nameof(IsPrimaryFull));
+                OnPropertyChanged(nameof(PrimaryFullHint));
+            }
+
+            if (_lastMoreCount != MoreItems.Count)
+            {
+                _lastMoreCount = MoreItems.Count;
+                OnPropertyChanged(nameof(MoreCountText));
+            }
+
+            if (_lastHiddenCount != HiddenItems.Count)
+            {
+                _lastHiddenCount = HiddenItems.Count;
+                OnPropertyChanged(nameof(HiddenCountText));
+            }
+
+            var clipboardHidden = IsClipboardHidden;
+            if (_lastClipboardHidden != clipboardHidden)
+            {
+                _lastClipboardHidden = clipboardHidden;
+                NotifyClipboardStateChanged();
+            }
         }
         finally
         {

@@ -44,7 +44,7 @@ public static class NotchNavigationCatalog
             NotchTab.Media,
             WidgetLayoutSettings.MediaWidgetId,
             "Media",
-            "System-wide playback via Windows GSMTC.",
+            "Control your current media playback.",
             "Media widget",
             "M9,4.5V13.2A2.8,2.8 0 1,1 7.5,10.8V5.5L16,3.5V11.2A2.8,2.8 0 1,1 14.5,8.8V5.6L9,6.9Z",
             WidgetPlacement.Primary,
@@ -77,7 +77,7 @@ public static class NotchNavigationCatalog
             NotchTab.Clipboard,
             WidgetLayoutSettings.ClipboardWidgetId,
             "Clipboard",
-            "Opt-in memory-only text history.",
+            "Optional memory-only text history.",
             "Clipboard widget",
             "M7.5,3A2,2 0 0,1 12.5,3H14.5A1.5,1.5 0 0,1 16,4.5V16.5A1.5,1.5 0 0,1 14.5,18H5.5A1.5,1.5 0 0,1 4,16.5V4.5A1.5,1.5 0 0,1 5.5,3H7.5M8.5,3.5A1.5,1.5 0 0,0 11.5,3.5H8.5M6.5,7.5V15.5H13.5V7.5H6.5Z",
             WidgetPlacement.More,
@@ -89,7 +89,7 @@ public static class NotchNavigationCatalog
             NotchTab.Shelf,
             WidgetLayoutSettings.ShelfWidgetId,
             "File Shelf",
-            "Temporary memory-only file references.",
+            "Temporary file drop shelf.",
             "File Shelf widget",
             "M3.5,4.5H8.5L10.2,6.2H16.5A1.5,1.5 0 0,1 18,7.7V15.5A1.5,1.5 0 0,1 16.5,17H3.5A1.5,1.5 0 0,1 2,15.5V6A1.5,1.5 0 0,1 3.5,4.5Z",
             WidgetPlacement.More,
@@ -100,7 +100,7 @@ public static class NotchNavigationCatalog
             NotchTab.Calendar,
             WidgetLayoutSettings.CalendarWidgetId,
             "Calendar",
-            "Offline monthly grid with week numbers.",
+            "Monthly calendar with week numbers.",
             "Calendar widget",
             "M6,2.5H7.5V4H12.5V2.5H14V4H15.5A1.5,1.5 0 0,1 17,5.5V16.5A1.5,1.5 0 0,1 15.5,18H4.5A1.5,1.5 0 0,1 3,16.5V5.5A1.5,1.5 0 0,1 4.5,4H6V2.5M4.5,7.5V16.5H15.5V7.5H4.5Z",
             WidgetPlacement.More,
@@ -121,12 +121,24 @@ public static class NotchNavigationCatalog
     ];
 
     private static readonly Dictionary<string, Geometry> CachedGeometries = BuildGeometryCache();
+    private static readonly Dictionary<string, NotchNavigationItem> ItemsByWidgetId = BuildWidgetIdMap();
+
+    private static Dictionary<string, NotchNavigationItem> BuildWidgetIdMap()
+    {
+        var map = new Dictionary<string, NotchNavigationItem>(Items.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < Items.Count; i++)
+        {
+            map[Items[i].WidgetId] = Items[i];
+        }
+
+        return map;
+    }
 
     public static NotchNavigationItem Get(NotchTab tab) =>
         Items.FirstOrDefault(item => item.Tab == tab) ?? Items[0];
 
     public static NotchNavigationItem? FindByWidgetId(string widgetId) =>
-        Items.FirstOrDefault(item => string.Equals(item.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase));
+        !string.IsNullOrEmpty(widgetId) && ItemsByWidgetId.TryGetValue(widgetId, out var item) ? item : null;
 
     public static Geometry GetFrozenIconGeometry(string widgetId) =>
         CachedGeometries.TryGetValue(widgetId, out var geom)

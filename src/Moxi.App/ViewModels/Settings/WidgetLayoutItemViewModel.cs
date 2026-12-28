@@ -8,6 +8,10 @@ namespace Moxi.App.ViewModels.Settings;
 /// </summary>
 public sealed partial class WidgetLayoutItemViewModel : ObservableObject
 {
+    private static readonly string PrimaryFullHelpMessage =
+        $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first.";
+    private const string MoveToPrimaryDefaultHelpMessage = "Move to Primary navigation";
+
     public WidgetLayoutItemViewModel(
         string widgetId,
         string displayName,
@@ -36,8 +40,8 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
         IsInMore = placement == WidgetPlacement.More;
         IsHidden = placement == WidgetPlacement.Hidden;
         MoveToPrimaryHelpText = isPrimaryFull && placement != WidgetPlacement.Primary
-            ? $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first."
-            : "Move to Primary navigation";
+            ? PrimaryFullHelpMessage
+            : MoveToPrimaryDefaultHelpMessage;
     }
 
     public string WidgetId { get; }
@@ -145,8 +149,8 @@ public sealed partial class WidgetLayoutItemViewModel : ObservableObject
         }
 
         var nextHelp = isPrimaryFull && placement != WidgetPlacement.Primary
-            ? $"Primary navigation is full ({WidgetLayoutSettings.MaxPrimaryWidgets} of {WidgetLayoutSettings.MaxPrimaryWidgets} positions used). Move a widget to More or Hide first."
-            : "Move to Primary navigation";
+            ? PrimaryFullHelpMessage
+            : MoveToPrimaryDefaultHelpMessage;
         if (!string.Equals(MoveToPrimaryHelpText, nextHelp, StringComparison.Ordinal))
         {
             MoveToPrimaryHelpText = nextHelp;
