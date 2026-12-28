@@ -10,31 +10,78 @@
           Background="{DynamicResource SettingsElevatedSurfaceBrush}"
           BorderBrush="{DynamicResource SettingsBorderBrush}"
           BorderThickness="1"
-          Padding="16,14">
+          Padding="14,12">
     <StackPanel>
       <DockPanel Margin="0,0,0,10">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="{Binding PrimaryCapacityText}"
+                     FontSize="10.5"
+                     Foreground="{DynamicResource SettingsSecondaryTextBrush}"
+                     VerticalAlignment="Center"
+                     Margin="0,0,8,0" />
+          <ToggleButton Content="More menu"
+                        IsChecked="{Binding IsMorePreviewOpen, Mode=TwoWay}"
+                        Padding="8,2"
+                        FontSize="10.5"
+                        Cursor="Hand"
+                        AutomationProperties.Name="Preview More menu"
+                        ToolTip="Preview widgets currently placed in More">
+            <ToggleButton.Style>
+              <Style TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource SettingsSecondaryTextBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SettingsBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border x:Name="Bd"
+                              Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}"
+                              CornerRadius="5"
+                              Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsHoverSurfaceBrush}" />
+                          <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SettingsAccentBrush}" />
+                          <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+                          <Setter Property="Foreground" Value="{DynamicResource SettingsAccentInkBrush}" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ToggleButton.Style>
+          </ToggleButton>
+        </StackPanel>
         <TextBlock Text="NAVIGATION PREVIEW"
                    FontSize="10"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource SettingsMutedTextBrush}"
                    VerticalAlignment="Center" />
-        <TextBlock DockPanel.Dock="Right"
-                   Text="{Binding PrimaryCapacityText, StringFormat='Primary {0}'}"
-                   FontSize="10.5"
-                   Foreground="{DynamicResource SettingsSecondaryTextBrush}"
-                   HorizontalAlignment="Right" />
       </DockPanel>
 
-      <!-- Simulated notch header bar -->
-      <Border Background="#050505"
+      <!-- Simulated notch header bar using theme-aware Moxi surface tokens -->
+      <Border Background="{DynamicResource MoxiBackgroundBrush}"
               CornerRadius="12"
-              Padding="14,9"
-              BorderBrush="#24FFFFFF"
+              Padding="12,8"
+              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
               BorderThickness="1">
         <DockPanel>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse Width="6" Height="6" Fill="{DynamicResource SettingsAccentBrush}" Margin="0,0,7,0" />
-            <TextBlock Text="Moxi" FontSize="12" FontWeight="SemiBold" Foreground="#B8B8C2" VerticalAlignment="Center" />
+            <Ellipse Width="6" Height="6" Fill="{DynamicResource MoxiAccentBrush}" Margin="0,0,7,0" />
+            <TextBlock Text="Moxi"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                       VerticalAlignment="Center" />
           </StackPanel>
 
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -56,8 +103,8 @@
                         <Setter Property="Background" Value="Transparent" />
                         <Style.Triggers>
                           <DataTrigger Binding="{Binding IsHome}" Value="True">
-                            <Setter Property="Background" Value="#2E8B9CFF" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource SettingsAccentBrush}" />
+                            <Setter Property="Background" Value="{DynamicResource MoxiAccentSubtleBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource MoxiAccentBrush}" />
                             <Setter Property="BorderThickness" Value="1" />
                           </DataTrigger>
                         </Style.Triggers>
@@ -67,7 +114,7 @@
                           Height="12"
                           Stretch="Uniform"
                           Data="{Binding IconData}"
-                          Fill="#F5F5F7"
+                          Fill="{DynamicResource MoxiPrimaryTextBrush}"
                           HorizontalAlignment="Center"
                           VerticalAlignment="Center" />
                   </Border>
@@ -85,7 +132,7 @@
               <Path Width="13"
                     Height="13"
                     Stretch="Uniform"
-                    Fill="#B8B8C2"
+                    Fill="{DynamicResource MoxiSecondaryTextBrush}"
                     Data="M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center" />
@@ -96,13 +143,66 @@
               <Path Width="12"
                     Height="12"
                     Stretch="Uniform"
-                    Fill="#B8B8C2"
+                    Fill="{DynamicResource MoxiSecondaryTextBrush}"
                     Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center" />
             </Border>
           </StackPanel>
         </DockPanel>
+      </Border>
+
+      <!-- Optional synthetic More menu preview -->
+      <Border Margin="0,8,0,0"
+              Padding="10,8"
+              CornerRadius="8"
+              Background="{DynamicResource MoxiBackgroundBrush}"
+              BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+              BorderThickness="1"
+              Visibility="{Binding IsMorePreviewOpen, Converter={StaticResource BoolToVis}}">
+        <StackPanel>
+          <WrapPanel>
+            <ItemsControl ItemsSource="{Binding MoreItems}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border CornerRadius="6"
+                          Background="{DynamicResource MoxiElevatedSurfaceBrush}"
+                          Padding="8,4"
+                          Margin="0,0,6,4">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Width="11"
+                            Height="11"
+                            Stretch="Uniform"
+                            Data="{Binding IconData}"
+                            Fill="{DynamicResource MoxiPrimaryTextBrush}"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding DisplayName}"
+                                 FontSize="11"
+                                 Foreground="{DynamicResource MoxiPrimaryTextBrush}"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Border CornerRadius="6"
+                    BorderBrush="{DynamicResource MoxiSubtleBorderBrush}"
+                    BorderThickness="1"
+                    Padding="8,4"
+                    Margin="0,0,0,4">
+              <TextBlock Text="Settings (always available)"
+                         FontSize="11"
+                         Foreground="{DynamicResource MoxiSecondaryTextBrush}"
+                         VerticalAlignment="Center" />
+            </Border>
+          </WrapPanel>
+        </StackPanel>
       </Border>
     </StackPanel>
   </Border>
