@@ -2,12 +2,15 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
 using Moxi.App.Views;
+using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
 using Moxi.Core.Motion;
+using Moxi.Core.Platform;
 using Moxi.Core.Shortcuts;
 using Xunit;
 
@@ -365,6 +368,271 @@ public sealed class SettingsShellAndSearchTests
             w3.ForceCloseWithoutPrompt();
             PumpDispatcher(w3.Dispatcher);
         });
+    }
+
+    [Theory]
+    [InlineData("motion")]
+    [InlineData("reset")]
+    [InlineData("display")]
+    [InlineData("startup")]
+    [InlineData("default")]
+    [InlineData("settings")]
+    [InlineData("shortcut")]
+    [InlineData("privacy")]
+    [InlineData("media")]
+    [InlineData("animation")]
+    public async Task Search_KeyboardOrder_MatchesExactGroupedVisualOrder(string query)
+    {
+        var store = new InMemorySettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(20), uiDispatch: static a => a());
+
+        vm.SearchText = query;
+        Assert.True(vm.HasSearchResults);
+
+        var flattenedGrouped = vm.GroupedSearchResults.SelectMany(g => g.Items).ToList();
+        Assert.Equal(flattenedGrouped.Count, vm.SearchResults.Count);
+        for (var i = 0; i < flattenedGrouped.Count; i++)
+        {
+            Assert.Same(flattenedGrouped[i], vm.SearchResults[i]);
+            Assert.Equal(i, vm.SelectedSearchIndex);
+            Assert.Same(flattenedGrouped[i], vm.SelectedSearchResult);
+            vm.MoveSearchSelection(1);
+        }
+
+        // Rapid query change clears stale index
+        vm.SearchText = "zzzzz_none";
+        Assert.Equal(-1, vm.SelectedSearchIndex);
+        Assert.Null(vm.SelectedSearchResult);
+    }
+
+    [Fact]
+    public void SettingsWindow_PendingDestinationNavigation_CancelledBySectionSwitchOrClose()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            var store = new InMemorySettingsStore();
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(20), uiDispatch: static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Show();
+                PumpDispatcher(window.Dispatcher);
+
+                // Trigger search navigation, then immediately switch section before Loaded runs.
+                vm.SearchText = "Reset appearance";
+                var item = vm.SearchResults[0];
+                vm.OpenSearchResult(item);
+                vm.SelectedSection = SettingsSectionId.About;
+                PumpDispatcher(window.Dispatcher);
+
+                Assert.Equal(SettingsSectionId.About, vm.SelectedSection);
+                var dest = SettingsNavigation.FindDestinationElement(window.ContentScrollViewer, "appearance-reset");
+                Assert.Null(dest); // Collapsed because About is active, not Appearance!
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                PumpDispatcher(window.Dispatcher);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_GenuineRollbackFailures_AndMultiFailureAcknowledgment()
+    {
+        var store = new InMemorySettingsStore();
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var startup = new FailingRollbackStartupService();
+        var windowSvc = new FakePlatformWindowService();
+        using var shortcuts = new FailingRollbackShortcutService();
+
+        using var vm = new SettingsViewModel(
+            service,
+            debounceDelay: TimeSpan.FromMilliseconds(20),
+            uiDispatch: static a => a(),
+            startupService: startup,
+            windowService: windowSvc,
+            shortcutRegistrationService: shortcuts);
+
+        // 1. Trigger genuine Startup rollback failure:
+        //    OS registration succeeds on edit, disk save fails, then OS rollback fails!
+        store.FailNextSave = true;
+        startup.FailNextDisable = true;
+        vm.Behavior!.LaunchAtStartup = true;
+        _ = await vm.Behavior.FlushPendingAsync();
+        var discardBehavior = await vm.DiscardPendingChangesAsync();
+        Assert.False(discardBehavior.Succeeded);
+        Assert.True(vm.Behavior.HasUnresolvedRollback);
+        Assert.True(vm.CanAcknowledgeShellFeedback);
+        Assert.Contains("startup", vm.ShellFeedbackMessage, StringComparison.OrdinalIgnoreCase);
+
+        // 2. Simultaneously trigger genuine Shortcut rollback failure:
+        shortcuts.FailNextRollback = true;
+        _ = await vm.Shortcuts.ToggleEnabledAsync(ShortcutAction.ToggleExpand);
+        var discardBoth = await vm.DiscardPendingChangesAsync();
+        Assert.False(discardBoth.Succeeded);
+        Assert.True(vm.Shortcuts.HasUnresolvedRollback);
+        Assert.True(vm.Behavior.HasUnresolvedRollback);
+
+        // Both distinct messages are surfaced together
+        Assert.Contains("startup", vm.ShellFeedbackMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("shortcut", vm.ShellFeedbackMessage, StringComparison.OrdinalIgnoreCase);
+
+        // 3. Acknowledging one issue (Shortcuts) does NOT silently suppress Behavior's unresolved rollback!
+        vm.AcknowledgeShellFeedbackCommand.Execute(null);
+        Assert.False(vm.Shortcuts.HasUnresolvedRollback);
+        Assert.True(vm.Behavior.HasUnresolvedRollback);
+        Assert.True(vm.CanAcknowledgeShellFeedback);
+
+        // 4. Second acknowledge clears Behavior's unresolved rollback
+        vm.AcknowledgeShellFeedbackCommand.Execute(null);
+        Assert.False(vm.Behavior.HasUnresolvedRollback);
+        Assert.False(vm.CanAcknowledgeShellFeedback);
+    }
+
+    [Fact]
+    public void SettingsWindow_SidebarAndContentScrollbars_UseSharedThemeAwareStyle()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            var store = new InMemorySettingsStore();
+            using var service = new MoxiSettingsService(store);
+            service.LoadAsync().GetAwaiter().GetResult();
+            using var vm = new SettingsViewModel(service, debounceDelay: TimeSpan.FromMilliseconds(20), uiDispatch: static a => a());
+
+            var window = new SettingsWindow(vm, _ => { });
+            try
+            {
+                window.Height = 460;
+                window.Show();
+                PumpDispatcher(window.Dispatcher);
+
+                var expectedStyle = Application.Current.Resources["SettingsSlimScrollBarStyle"] as Style;
+                Assert.NotNull(expectedStyle);
+
+                var windowScrollBarStyle = window.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] as Style;
+                Assert.NotNull(windowScrollBarStyle);
+                Assert.Same(expectedStyle, windowScrollBarStyle!.BasedOn);
+            }
+            finally
+            {
+                window.ForceCloseWithoutPrompt();
+                PumpDispatcher(window.Dispatcher);
+            }
+        });
+    }
+
+    private static readonly string[] ContrastThemes = ["Dark", "Light"];
+
+    [Fact]
+    public void ThemeService_SettingsEffectiveContrast_MeetsWcagAa()
+    {
+        AccessibilityTests.RunSta(() =>
+        {
+            EnsureAppResourcesLoaded();
+            using var themeService = new ThemeService();
+
+            foreach (var theme in ContrastThemes)
+            {
+                themeService.Apply(new MoxiSettings { Theme = theme });
+                var contentBg = ((SolidColorBrush)Application.Current.Resources["SettingsContentSurfaceBrush"]).Color;
+                var sidebarBg = ((SolidColorBrush)Application.Current.Resources["SettingsSidebarBgBrush"]).Color;
+                var primary = ((SolidColorBrush)Application.Current.Resources["SettingsPrimaryTextBrush"]).Color;
+                var secondary = ((SolidColorBrush)Application.Current.Resources["SettingsSecondaryTextBrush"]).Color;
+                var warning = ((SolidColorBrush)Application.Current.Resources["SettingsWarningBrush"]).Color;
+                var error = ((SolidColorBrush)Application.Current.Resources["SettingsErrorBrush"]).Color;
+                var accentText = ((SolidColorBrush)Application.Current.Resources["SettingsAccentTextBrush"]).Color;
+
+                Assert.True(ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), (contentBg.R, contentBg.G, contentBg.B)) >= 4.5);
+                Assert.True(ColorContrast.GetContrastRatio((secondary.R, secondary.G, secondary.B), (contentBg.R, contentBg.G, contentBg.B)) >= 4.5);
+                Assert.True(ColorContrast.GetContrastRatio((primary.R, primary.G, primary.B), (sidebarBg.R, sidebarBg.G, sidebarBg.B)) >= 4.5);
+                Assert.True(ColorContrast.GetContrastRatio((warning.R, warning.G, warning.B), (contentBg.R, contentBg.G, contentBg.B)) >= 4.5);
+                Assert.True(ColorContrast.GetContrastRatio((error.R, error.G, error.B), (contentBg.R, contentBg.G, contentBg.B)) >= 4.5);
+                Assert.True(ColorContrast.GetContrastRatio((accentText.R, accentText.G, accentText.B), (contentBg.R, contentBg.G, contentBg.B)) >= 4.5);
+            }
+        });
+    }
+
+    private sealed class FailingRollbackStartupService : IStartupService
+    {
+        private bool _enabled;
+        public bool FailNextDisable { get; set; }
+
+        public StartupRegistrationResult GetState() =>
+            new(true, _enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "Ok");
+
+        public StartupRegistrationResult SetEnabled(bool enabled)
+        {
+            if (!enabled && FailNextDisable)
+            {
+                return new StartupRegistrationResult(false, StartupRegistrationState.Enabled, "Simulated registry rollback failure.");
+            }
+
+            _enabled = enabled;
+            return new StartupRegistrationResult(true, enabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, "Ok");
+        }
+    }
+
+    private sealed class FailingRollbackShortcutService : IShortcutRegistrationService
+    {
+        public bool FailNextRollback { get; set; }
+        private int _calls;
+
+        public event EventHandler<ShortcutAction>? ShortcutPressed { add { } remove { } }
+        public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses { get; } = new Dictionary<ShortcutAction, ShortcutRegistrationStatus>();
+
+        public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding)
+        {
+            _calls++;
+            if (_calls >= 2 && FailNextRollback)
+            {
+                return new ShortcutRegistrationStatus(binding.Action, false, false, null, binding.Gesture, 1409, "Simulated hotkey rollback failure.");
+            }
+
+            return new ShortcutRegistrationStatus(binding.Action, true, binding.IsEnabled && binding.Gesture is not null, binding.Gesture, binding.Gesture);
+        }
+
+        public IReadOnlyList<ShortcutRegistrationStatus> ApplyAll(ShortcutSettings settings)
+        {
+            if (FailNextRollback)
+            {
+                return
+                [
+                    new ShortcutRegistrationStatus(
+                        ShortcutAction.ToggleExpand,
+                        false,
+                        false,
+                        null,
+                        settings.GetBinding(ShortcutAction.ToggleExpand).Gesture,
+                        1409,
+                        "Simulated hotkey rollback failure."),
+                ];
+            }
+
+            return [];
+        }
+        public string GetDisplayGesture(ShortcutAction action) => "Ctrl + Alt + Space";
+        public void Dispose() { }
+    }
+
+    private sealed class FakePlatformWindowService : IPlatformWindowService
+    {
+        public event EventHandler? DisplaySettingsChanged { add { } remove { } }
+        public event EventHandler? SystemSuspended { add { } remove { } }
+        public event EventHandler? SystemResumed { add { } remove { } }
+        public event EventHandler? SessionLocked { add { } remove { } }
+        public event EventHandler? SessionUnlocked { add { } remove { } }
+        public IReadOnlyList<DisplayInfo> GetDisplays() => [new DisplayInfo(@"\\.\DISPLAY1", true, 1920, 1080, 1920, 1040, 1.0)];
+        public bool ShouldReduceMotion() => false;
     }
 
     private static void EnsureAppResourcesLoaded()
