@@ -4,60 +4,126 @@
              AutomationProperties.Name="Live notch preview">
   <UserControl.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    <LinearGradientBrush x:Key="DarkPreviewBackdropBrush" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#272C42" Offset="0" />
+      <GradientStop Color="#1C2033" Offset="0.55" />
+      <GradientStop Color="#141724" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LightPreviewBackdropBrush" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#ECEFF6" Offset="0" />
+      <GradientStop Color="#DFE5F0" Offset="0.55" />
+      <GradientStop Color="#D2D9E8" Offset="1" />
+    </LinearGradientBrush>
   </UserControl.Resources>
 
   <Border CornerRadius="10"
           BorderBrush="{DynamicResource SettingsBorderBrush}"
           BorderThickness="1"
           ClipToBounds="True">
-    <Border.Background>
-      <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#2B3048" Offset="0" />
-        <GradientStop Color="#1F2438" Offset="0.55" />
-        <GradientStop Color="#161926" Offset="1" />
-      </LinearGradientBrush>
-    </Border.Background>
+    <Border.Style>
+      <Style TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource DarkPreviewBackdropBrush}" />
+        <Style.Triggers>
+          <DataTrigger Binding="{Binding IsPreviewLightBackdrop}" Value="True">
+            <Setter Property="Background" Value="{StaticResource LightPreviewBackdropBrush}" />
+          </DataTrigger>
+        </Style.Triggers>
+      </Style>
+    </Border.Style>
 
-    <Grid Height="156">
+    <Grid Height="142">
       <!-- Subtle top bezel line -->
-      <Rectangle Height="1"
-                 VerticalAlignment="Top"
-                 Fill="#33FFFFFF" />
+      <Rectangle Height="1" VerticalAlignment="Top">
+        <Rectangle.Style>
+          <Style TargetType="Rectangle">
+            <Setter Property="Fill" Value="#33FFFFFF" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsPreviewLightBackdrop}" Value="True">
+                <Setter Property="Fill" Value="#33000000" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Rectangle.Style>
+      </Rectangle>
 
-      <!-- COLLAPSED PREVIEW (uses shared ColorContrast palette + clamped radius) -->
+      <!-- COLLAPSED & COLLAPSED-MEDIA PREVIEW (uses shared ColorContrast + CollapsedPresentationPolicy) -->
       <Border VerticalAlignment="Top"
               HorizontalAlignment="Center"
-              Width="{Binding CollapsedWidth}"
+              Width="{Binding PreviewCollapsedWidth}"
               Height="{Binding CollapsedHeight}"
               Background="{Binding PreviewBackgroundBrush}"
               CornerRadius="{Binding PreviewCollapsedCornerRadius}"
               BorderBrush="{Binding PreviewSubtleBorderBrush}"
               BorderThickness="1,0,1,1"
-              ClipToBounds="True">
-        <Border.Style>
-          <Style TargetType="Border">
-            <Setter Property="Visibility" Value="Visible" />
-            <Style.Triggers>
-              <DataTrigger Binding="{Binding IsPreviewExpanded}" Value="True">
-                <Setter Property="Visibility" Value="Collapsed" />
-              </DataTrigger>
-            </Style.Triggers>
-          </Style>
-        </Border.Style>
-        <Grid Margin="12,0">
-          <Ellipse Width="5.5"
+              ClipToBounds="True"
+              Visibility="{Binding IsPreviewCollapsedOrMedia, Converter={StaticResource BoolToVis}}">
+        <Grid Margin="11,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <!-- Idle accent indicator (shown when not in Media mode) -->
+          <Ellipse Grid.Column="0"
+                   Width="5.5"
                    Height="5.5"
                    Fill="{Binding PreviewAccentBrush}"
-                   HorizontalAlignment="Left"
-                   VerticalAlignment="Center" />
-          <TextBlock Text="09:41"
+                   VerticalAlignment="Center">
+            <Ellipse.Style>
+              <Style TargetType="Ellipse">
+                <Setter Property="Visibility" Value="Visible" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsPreviewMedia}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Ellipse.Style>
+          </Ellipse>
+
+          <!-- Media artwork badge (Media mode) -->
+          <Border Grid.Column="0"
+                  Width="18"
+                  Height="18"
+                  CornerRadius="4"
+                  Margin="0,0,7,0"
+                  Background="{Binding PreviewSecondarySurfaceBrush}"
+                  Visibility="{Binding PreviewCollapsedShowArtwork, Converter={StaticResource BoolToVis}}">
+            <Ellipse Width="7" Height="7" Fill="{Binding PreviewAccentBrush}" />
+          </Border>
+
+          <!-- Safe media title (hidden when ShowCollapsedMediaTitle is false) -->
+          <TextBlock Grid.Column="1"
+                     Text="{Binding PreviewCollapsedSafeMediaTitle}"
                      FontFamily="{StaticResource MoxiFontFamily}"
-                     FontSize="12"
-                     FontWeight="SemiBold"
+                     FontSize="11.5"
+                     FontWeight="Medium"
                      Foreground="{Binding PreviewPrimaryTextBrush}"
-                     Typography.NumeralAlignment="Tabular"
-                     HorizontalAlignment="Right"
-                     VerticalAlignment="Center" />
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center"
+                     Margin="0,0,8,0"
+                     Visibility="{Binding PreviewCollapsedShowTitle, Converter={StaticResource BoolToVis}}" />
+
+          <!-- Right-side clock or playback bars -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="09:41"
+                       FontFamily="{StaticResource MoxiFontFamily}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Foreground="{Binding PreviewPrimaryTextBrush}"
+                       Typography.NumeralAlignment="Tabular"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding PreviewCollapsedShowClock, Converter={StaticResource BoolToVis}}" />
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="6,0,0,0"
+                        Visibility="{Binding PreviewCollapsedShowPlaybackBars, Converter={StaticResource BoolToVis}}">
+              <Border Width="2" Height="7" CornerRadius="1" Background="{Binding PreviewAccentBrush}" Margin="0,0,2,0" VerticalAlignment="Bottom" />
+              <Border Width="2" Height="11" CornerRadius="1" Background="{Binding PreviewAccentBrush}" Margin="0,0,2,0" VerticalAlignment="Bottom" />
+              <Border Width="2" Height="8" CornerRadius="1" Background="{Binding PreviewAccentBrush}" VerticalAlignment="Bottom" />
+            </StackPanel>
+          </StackPanel>
         </Grid>
       </Border>
 
@@ -65,12 +131,12 @@
       <Border VerticalAlignment="Top"
               HorizontalAlignment="Center"
               Width="332"
-              Height="104"
+              Height="96"
               Background="{Binding PreviewBackgroundBrush}"
               CornerRadius="{Binding PreviewExpandedCornerRadius}"
               BorderBrush="{Binding PreviewSubtleBorderBrush}"
               BorderThickness="1,0,1,1"
-              Padding="14,12"
+              Padding="14,10"
               ClipToBounds="True"
               Visibility="{Binding IsPreviewExpanded, Converter={StaticResource BoolToVis}}">
         <Grid>
@@ -80,28 +146,28 @@
             <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
 
-          <!-- Mock header -->
-          <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <TextBlock Text="MEDIA PREVIEW"
+          <!-- Header -->
+          <DockPanel Grid.Row="0" Margin="0,0,0,6">
+            <TextBlock Text="Now playing"
                        FontFamily="{StaticResource MoxiFontFamily}"
-                       FontSize="9.5"
+                       FontSize="10"
                        FontWeight="SemiBold"
                        Foreground="{Binding PreviewMutedTextBrush}"
                        VerticalAlignment="Center" />
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-              <Border Width="6" Height="6" CornerRadius="3" Background="{Binding PreviewAccentBrush}" Margin="0,0,4,0" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Border Width="6" Height="6" CornerRadius="3" Background="{Binding PreviewAccentBrush}" Margin="0,0,5,0" />
               <TextBlock Text="09:41"
                          FontFamily="{StaticResource MoxiFontFamily}"
-                         FontSize="10"
+                         FontSize="10.5"
                          Foreground="{Binding PreviewSecondaryTextBrush}"
                          Typography.NumeralAlignment="Tabular" />
             </StackPanel>
           </DockPanel>
 
-          <!-- Mock track row -->
+          <!-- Track row -->
           <DockPanel Grid.Row="1" VerticalAlignment="Center">
-            <Border Width="34"
-                    Height="34"
+            <Border Width="32"
+                    Height="32"
                     CornerRadius="8"
                     Background="{Binding PreviewSecondarySurfaceBrush}"
                     Margin="0,0,10,0">
@@ -112,51 +178,71 @@
                          FontFamily="{StaticResource MoxiFontFamily}"
                          FontSize="12.5"
                          FontWeight="SemiBold"
-                         Foreground="{Binding PreviewPrimaryTextBrush}" />
+                         Foreground="{Binding PreviewPrimaryTextBrush}"
+                         TextTrimming="CharacterEllipsis" />
               <TextBlock Text="Synthwave Echo"
                          FontFamily="{StaticResource MoxiFontFamily}"
                          FontSize="10.5"
-                         Foreground="{Binding PreviewSecondaryTextBrush}" />
+                         Foreground="{Binding PreviewSecondaryTextBrush}"
+                         TextTrimming="CharacterEllipsis" />
             </StackPanel>
           </DockPanel>
 
-          <!-- Mock progress bar -->
-          <Grid Grid.Row="2" Margin="0,8,0,0">
+          <!-- Progress bar -->
+          <Grid Grid.Row="2" Margin="0,6,0,0">
             <Border Height="3" CornerRadius="1.5" Background="{Binding PreviewSubtleBorderBrush}" />
             <Border Height="3" Width="138" HorizontalAlignment="Left" CornerRadius="1.5" Background="{Binding PreviewAccentBrush}" />
           </Grid>
         </Grid>
       </Border>
 
-      <!-- Bottom-right Collapsed / Expanded switcher -->
-      <StackPanel Orientation="Horizontal"
-                  HorizontalAlignment="Right"
-                  VerticalAlignment="Bottom"
-                  Margin="10">
-        <RadioButton Content="Collapsed"
-                     GroupName="PreviewMode"
-                     Style="{StaticResource SettingsPillOptionStyle}"
-                     IsChecked="{Binding IsPreviewCollapsed}"
-                     Padding="9,3"
-                     FontSize="11"
-                     AutomationProperties.Name="Preview collapsed notch" />
-        <RadioButton Content="Expanded"
-                     GroupName="PreviewMode"
-                     Style="{StaticResource SettingsPillOptionStyle}"
-                     IsChecked="{Binding IsPreviewExpanded}"
-                     Padding="9,3"
-                     FontSize="11"
-                     AutomationProperties.Name="Preview expanded notch" />
-      </StackPanel>
+      <!-- Bottom toolbar: Desktop backdrop switcher (left) + Preview state switcher (right) -->
+      <DockPanel VerticalAlignment="Bottom" Margin="10,0,10,8">
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+          <RadioButton Content="Dark bg"
+                       GroupName="PreviewBackdrop"
+                       Style="{StaticResource SettingsPillOptionStyle}"
+                       IsChecked="{Binding IsPreviewDarkBackdrop}"
+                       Padding="8,3"
+                       Margin="0"
+                       FontSize="10.5"
+                       ToolTip="Preview over a dark desktop background"
+                       AutomationProperties.Name="Dark desktop backdrop" />
+          <RadioButton Content="Light bg"
+                       GroupName="PreviewBackdrop"
+                       Style="{StaticResource SettingsPillOptionStyle}"
+                       IsChecked="{Binding IsPreviewLightBackdrop}"
+                       Padding="8,3"
+                       FontSize="10.5"
+                       ToolTip="Preview over a light desktop background"
+                       AutomationProperties.Name="Light desktop backdrop" />
+        </StackPanel>
 
-      <!-- Subtle synthetic label -->
-      <TextBlock Text="Live preview · synthetic sample"
-                 FontFamily="{StaticResource MoxiFontFamily}"
-                 FontSize="10"
-                 Foreground="#CCFFFFFF"
-                 HorizontalAlignment="Left"
-                 VerticalAlignment="Bottom"
-                 Margin="12,0,0,13" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <RadioButton Content="Collapsed"
+                       GroupName="PreviewMode"
+                       Style="{StaticResource SettingsPillOptionStyle}"
+                       IsChecked="{Binding IsPreviewCollapsed}"
+                       Padding="9,3"
+                       Margin="0"
+                       FontSize="11"
+                       AutomationProperties.Name="Preview collapsed notch" />
+          <RadioButton Content="Media"
+                       GroupName="PreviewMode"
+                       Style="{StaticResource SettingsPillOptionStyle}"
+                       IsChecked="{Binding IsPreviewMedia}"
+                       Padding="9,3"
+                       FontSize="11"
+                       AutomationProperties.Name="Preview collapsed media" />
+          <RadioButton Content="Expanded"
+                       GroupName="PreviewMode"
+                       Style="{StaticResource SettingsPillOptionStyle}"
+                       IsChecked="{Binding IsPreviewExpanded}"
+                       Padding="9,3"
+                       FontSize="11"
+                       AutomationProperties.Name="Preview expanded notch" />
+        </StackPanel>
+      </DockPanel>
     </Grid>
   </Border>
 </UserControl>
