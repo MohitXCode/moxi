@@ -5,16 +5,30 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.App.Services;
 using Moxi.Core.Configuration;
+using Moxi.Core.Notch;
 
 namespace Moxi.App.ViewModels.Settings;
 
+public enum NotchPreviewMode
+{
+    Collapsed = 0,
+    Media = 1,
+    Expanded = 2,
+}
+
 public sealed partial class AccentPresetOption : ObservableObject
 {
-    public AccentPresetOption(string name, string hex, Brush swatchBrush)
+    private readonly Action<string>? _onSelected;
+    private bool _isSelected;
+    private bool _updatingFromModel;
+
+    public AccentPresetOption(string name, string hex, Brush swatchBrush, Brush checkmarkBrush, Action<string>? onSelected = null)
     {
         Name = name;
         Hex = hex;
         SwatchBrush = swatchBrush;
+        CheckmarkBrush = checkmarkBrush;
+        _onSelected = onSelected;
     }
 
     public string Name { get; }
@@ -23,8 +37,38 @@ public sealed partial class AccentPresetOption : ObservableObject
 
     public Brush SwatchBrush { get; }
 
-    [ObservableProperty]
-    private bool _isSelected;
+    public Brush CheckmarkBrush { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value) && value && !_updatingFromModel)
+            {
+                _onSelected?.Invoke(Hex);
+            }
+        }
+    }
+
+    internal void SetSelectedFromModel(bool selected)
+    {
+        if (_isSelected == selected)
+        {
+            return;
+        }
+
+        _updatingFromModel = true;
+        try
+        {
+            _isSelected = selected;
+            OnPropertyChanged(nameof(IsSelected));
+        }
+        finally
+        {
+            _updatingFromModel = false;
+        }
+    }
 }
 
 /// <summary>
@@ -107,10 +151,27 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private bool _showCollapsedMediaTitle;
 
     [ObservableProperty]
-    private bool _isPreviewExpanded;
+    private NotchPreviewMode _previewMode = NotchPreviewMode.Collapsed;
+
+    [ObservableProperty]
+    private bool _isPreviewLightBackdrop;
+
+    [ObservableProperty]
+    private bool _isCompactHeight;
 
     [ObservableProperty]
     private bool _isResetConfirmationVisible;
+
+    private CollapsedPresentationSpec _previewMediaSpec;
+    private Brush _accentColorPreviewBrush = Brushes.Transparent;
+    private Brush _backgroundColorPreviewBrush = Brushes.Transparent;
+    private Brush _previewBackgroundBrush = Brushes.Transparent;
+    private Brush _previewAccentBrush = Brushes.Transparent;
+    private Brush _previewPrimaryTextBrush = Brushes.Transparent;
+    private Brush _previewSecondaryTextBrush = Brushes.Transparent;
+    private Brush _previewMutedTextBrush = Brushes.Transparent;
+    private Brush _previewSecondarySurfaceBrush = Brushes.Transparent;
+    private Brush _previewSubtleBorderBrush = Brushes.Transparent;
 
     [ObservableProperty]
     private string? _saveError;
@@ -134,13 +195,20 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         CuratedAccents = AppearanceSettings.CuratedAccents
             .Select(p =>
             {
-                var brush = new SolidColorBrush(ThemeService.CreateColorFromHex(p.Hex, Color.FromRgb(0x8B, 0x9C, 0xFF)));
-                brush.Freeze();
-                return new AccentPresetOption(p.Name, p.Hex, brush);
+                var color = ThemeService.CreateColorFromHex(p.Hex, Color.FromRgb(0x8B, 0x9C, 0xFF));
+                var brush = FreezeBrush(color);
+                var checkmarkColor = ColorContrast.ShouldUseDarkForeground((color.R, color.G, color.B))
+                    ? Color.FromRgb(0x07, 0x08, 0x0A)
+                    : Color.FromRgb(0xFF, 0xFF, 0xFF);
+                var checkmarkBrush = FreezeBrush(checkmarkColor);
+                return new AccentPresetOption(p.Name, p.Hex, brush, checkmarkBrush, hex => SelectAccentPreset(hex));
             })
             .ToArray();
 
         ApplySnapshot(_settingsService.Current);
+        UpdateSelectedAccentSwatch(AccentColorHex);
+        RefreshPreviewMediaSpec();
+        RefreshAllPreviewBrushes();
         ApplyLoadState(_settingsService.LoadState);
         _settingsService.SettingsChanged += OnSettingsChanged;
         _settingsService.LoadStateChanged += OnLoadStateChanged;
@@ -243,15 +311,70 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     public bool IsPreviewCollapsed
     {
-        get => !IsPreviewExpanded;
+        get => PreviewMode == NotchPreviewMode.Collapsed;
         set
         {
             if (value)
             {
-                IsPreviewExpanded = false;
+                PreviewMode = NotchPreviewMode.Collapsed;
             }
         }
     }
+
+    public bool IsPreviewMedia
+    {
+        get => PreviewMode == NotchPreviewMode.Media;
+        set
+        {
+            if (value)
+            {
+                PreviewMode = NotchPreviewMode.Media;
+            }
+        }
+    }
+
+    public bool IsPreviewExpanded
+    {
+        get => PreviewMode == NotchPreviewMode.Expanded;
+        set
+        {
+            if (value)
+            {
+                PreviewMode = NotchPreviewMode.Expanded;
+            }
+            else if (PreviewMode == NotchPreviewMode.Expanded)
+            {
+                PreviewMode = NotchPreviewMode.Collapsed;
+            }
+        }
+    }
+
+    public bool IsPreviewCollapsedOrMedia => PreviewMode != NotchPreviewMode.Expanded;
+
+    public bool IsPreviewDarkBackdrop
+    {
+        get => !IsPreviewLightBackdrop;
+        set
+        {
+            if (value)
+            {
+                IsPreviewLightBackdrop = false;
+            }
+        }
+    }
+
+    public double PreviewCollapsedWidth =>
+        IsPreviewMedia ? _previewMediaSpec.TargetWidth : CollapsedWidth;
+
+    public bool PreviewCollapsedShowArtwork => IsPreviewMedia && _previewMediaSpec.ShowMediaArtwork;
+
+    public bool PreviewCollapsedShowTitle => IsPreviewMedia && _previewMediaSpec.ShowMediaTitle;
+
+    public bool PreviewCollapsedShowPlaybackBars => IsPreviewMedia && _previewMediaSpec.ShowPlaybackBars;
+
+    public bool PreviewCollapsedShowClock => !IsPreviewMedia || _previewMediaSpec.ShowClock;
+
+    public string PreviewCollapsedSafeMediaTitle => IsPreviewMedia ? _previewMediaSpec.SafeMediaTitle : string.Empty;
 
     public string OpacityText => $"{Math.Round(NotchBackgroundOpacity * 100.0):0}%";
 
@@ -264,80 +387,37 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     public string ExpandedRadiusText => $"{ExpandedCornerRadius} px";
 
     public double EffectiveCollapsedCornerRadius =>
-        Math.Max(4.0, Math.Min(CollapsedCornerRadius, Math.Min(CollapsedHeight - 4.0, CollapsedWidth / 2.0)));
+        NotchGeometrySpec.CalculateSignatureGeometry(CollapsedWidth, CollapsedHeight, CollapsedCornerRadius).CornerRadius;
+
+    public bool IsCollapsedRadiusClamped => EffectiveCollapsedCornerRadius < CollapsedCornerRadius - 0.1;
+
+    public string CollapsedRadiusEffectiveNote =>
+        IsCollapsedRadiusClamped ? $"Effective radius: {EffectiveCollapsedCornerRadius:0} px for current size" : string.Empty;
 
     public double EffectiveExpandedCornerRadius =>
-        Math.Max(4.0, Math.Min(ExpandedCornerRadius, Math.Min(104.0 - 16.0, 332.0 / 2.0)));
+        NotchGeometrySpec.CalculateSignatureGeometry(332.0, 96.0, ExpandedCornerRadius).CornerRadius;
 
     public CornerRadius PreviewCollapsedCornerRadius => new(0, 0, EffectiveCollapsedCornerRadius, EffectiveCollapsedCornerRadius);
 
     public CornerRadius PreviewExpandedCornerRadius => new(0, 0, EffectiveExpandedCornerRadius, EffectiveExpandedCornerRadius);
 
-    private NotchColorPalette CurrentPreviewPalette =>
-        ColorContrast.DeriveNotchPalette(NotchBackgroundHex, AccentColorHex);
+    public Brush AccentColorPreviewBrush => _accentColorPreviewBrush;
 
-    public Brush PreviewBackgroundBrush
-    {
-        get
-        {
-            var alpha = (byte)Math.Clamp(Math.Round(NotchBackgroundOpacity * 255.0), 0, 255);
-            return FreezeBrush(ThemeService.CreateColorFromHex(NotchBackgroundHex, Color.FromRgb(0x05, 0x05, 0x05), alpha));
-        }
-    }
+    public Brush BackgroundColorPreviewBrush => _backgroundColorPreviewBrush;
 
-    public Brush PreviewAccentBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.AccentOnSurface;
-            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewBackgroundBrush => _previewBackgroundBrush;
 
-    public Brush PreviewPrimaryTextBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.PrimaryText;
-            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewAccentBrush => _previewAccentBrush;
 
-    public Brush PreviewSecondaryTextBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.SecondaryText;
-            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewPrimaryTextBrush => _previewPrimaryTextBrush;
 
-    public Brush PreviewMutedTextBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.MutedText;
-            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewSecondaryTextBrush => _previewSecondaryTextBrush;
 
-    public Brush PreviewSecondarySurfaceBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.SecondarySurface;
-            return FreezeBrush(Color.FromRgb(c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewMutedTextBrush => _previewMutedTextBrush;
 
-    public Brush PreviewSubtleBorderBrush
-    {
-        get
-        {
-            var c = CurrentPreviewPalette.SubtleBorder;
-            return FreezeBrush(Color.FromArgb(c.A, c.R, c.G, c.B));
-        }
-    }
+    public Brush PreviewSecondarySurfaceBrush => _previewSecondarySurfaceBrush;
+
+    public Brush PreviewSubtleBorderBrush => _previewSubtleBorderBrush;
 
     partial void OnSaveErrorChanged(string? value) => OnPropertyChanged(nameof(HasSaveError));
 
@@ -349,7 +429,16 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     partial void OnIsReadOnlyChanged(bool value) => OnPropertyChanged(nameof(CanEdit));
 
-    partial void OnIsPreviewExpandedChanged(bool value) => OnPropertyChanged(nameof(IsPreviewCollapsed));
+    partial void OnPreviewModeChanged(NotchPreviewMode value)
+    {
+        OnPropertyChanged(nameof(IsPreviewCollapsed));
+        OnPropertyChanged(nameof(IsPreviewMedia));
+        OnPropertyChanged(nameof(IsPreviewExpanded));
+        OnPropertyChanged(nameof(IsPreviewCollapsedOrMedia));
+        NotifyPreviewCollapsedPresentationChanged();
+    }
+
+    partial void OnIsPreviewLightBackdropChanged(bool value) => OnPropertyChanged(nameof(IsPreviewDarkBackdrop));
 
     partial void OnThemeChanged(string value)
     {
@@ -366,6 +455,9 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     partial void OnAccentColorHexChanged(string value)
     {
         UpdateSelectedAccentSwatch(value);
+        _accentColorPreviewBrush = FreezeBrush(ThemeService.CreateColorFromHex(value, Color.FromRgb(0x7A, 0x97, 0xFF)));
+        RefreshPreviewPaletteBrushes();
+        OnPropertyChanged(nameof(AccentColorPreviewBrush));
         OnPropertyChanged(nameof(PreviewAccentBrush));
         if (!_applyingFromService)
         {
@@ -392,12 +484,16 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
         else
         {
-            AccentHexError = "Enter a 6-digit hex color (e.g. #8B9CFF).";
+            AccentHexError = "Enter a 6-digit hex color (e.g. #7A97FF).";
         }
     }
 
     partial void OnNotchBackgroundHexChanged(string value)
     {
+        _backgroundColorPreviewBrush = FreezeBrush(ThemeService.CreateColorFromHex(value, Color.FromRgb(0x07, 0x08, 0x0A)));
+        RefreshPreviewBackgroundBrush();
+        RefreshPreviewPaletteBrushes();
+        OnPropertyChanged(nameof(BackgroundColorPreviewBrush));
         NotifyPreviewPaletteChanged();
         if (!_applyingFromService)
         {
@@ -424,12 +520,13 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
         else
         {
-            BackgroundHexError = "Enter a 6-digit hex color (e.g. #050505).";
+            BackgroundHexError = "Enter a 6-digit hex color (e.g. #07080A).";
         }
     }
 
     partial void OnNotchBackgroundOpacityChanged(double value)
     {
+        RefreshPreviewBackgroundBrush();
         OnPropertyChanged(nameof(OpacityText));
         OnPropertyChanged(nameof(PreviewBackgroundBrush));
         if (!_applyingFromService)
@@ -450,9 +547,13 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     partial void OnCollapsedWidthChanged(int value)
     {
+        RefreshPreviewMediaSpec();
         OnPropertyChanged(nameof(CollapsedWidthText));
         OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
+        OnPropertyChanged(nameof(IsCollapsedRadiusClamped));
+        OnPropertyChanged(nameof(CollapsedRadiusEffectiveNote));
         OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
+        NotifyPreviewCollapsedPresentationChanged();
         if (!_applyingFromService)
         {
             var clamped = Math.Clamp(value, AppearanceSettings.MinCollapsedWidth, AppearanceSettings.MaxCollapsedWidth);
@@ -470,6 +571,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     {
         OnPropertyChanged(nameof(CollapsedHeightText));
         OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
+        OnPropertyChanged(nameof(IsCollapsedRadiusClamped));
+        OnPropertyChanged(nameof(CollapsedRadiusEffectiveNote));
         OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
         if (!_applyingFromService)
         {
@@ -488,6 +591,8 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     {
         OnPropertyChanged(nameof(CollapsedRadiusText));
         OnPropertyChanged(nameof(EffectiveCollapsedCornerRadius));
+        OnPropertyChanged(nameof(IsCollapsedRadiusClamped));
+        OnPropertyChanged(nameof(CollapsedRadiusEffectiveNote));
         OnPropertyChanged(nameof(PreviewCollapsedCornerRadius));
         if (!_applyingFromService)
         {
@@ -534,10 +639,22 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
 
     partial void OnShowCollapsedMediaTitleChanged(bool value)
     {
+        RefreshPreviewMediaSpec();
+        NotifyPreviewCollapsedPresentationChanged();
         if (!_applyingFromService)
         {
             QueueDiscretePersist(nameof(ShowCollapsedMediaTitle), s => s with { Appearance = s.Appearance with { ShowCollapsedMediaTitle = value } });
         }
+    }
+
+    private void NotifyPreviewCollapsedPresentationChanged()
+    {
+        OnPropertyChanged(nameof(PreviewCollapsedWidth));
+        OnPropertyChanged(nameof(PreviewCollapsedShowArtwork));
+        OnPropertyChanged(nameof(PreviewCollapsedShowTitle));
+        OnPropertyChanged(nameof(PreviewCollapsedShowPlaybackBars));
+        OnPropertyChanged(nameof(PreviewCollapsedShowClock));
+        OnPropertyChanged(nameof(PreviewCollapsedSafeMediaTitle));
     }
 
     [RelayCommand]
@@ -1227,6 +1344,46 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
     }
 
+    private void RefreshPreviewMediaSpec()
+    {
+        _previewMediaSpec = CollapsedPresentationPolicy.Resolve(
+            new CollapsedPresentationInput(
+                BaseCollapsedWidth: CollapsedWidth,
+                MaxDisplayWidth: NotchGeometrySpec.AdaptiveCombinedMaxWidth,
+                HasActiveMedia: true,
+                IsMediaPlaying: true,
+                ShowMediaTitle: ShowCollapsedMediaTitle,
+                MediaTitle: "Midnight Drive",
+                HasActiveTimer: false,
+                IsTimerRunning: false,
+                IsTimerBreak: false));
+    }
+
+    private void RefreshAllPreviewBrushes()
+    {
+        _accentColorPreviewBrush = FreezeBrush(ThemeService.CreateColorFromHex(AccentColorHex, Color.FromRgb(0x7A, 0x97, 0xFF)));
+        _backgroundColorPreviewBrush = FreezeBrush(ThemeService.CreateColorFromHex(NotchBackgroundHex, Color.FromRgb(0x07, 0x08, 0x0A)));
+        RefreshPreviewBackgroundBrush();
+        RefreshPreviewPaletteBrushes();
+    }
+
+    private void RefreshPreviewBackgroundBrush()
+    {
+        var alpha = (byte)Math.Clamp(Math.Round(NotchBackgroundOpacity * 255.0), 0, 255);
+        _previewBackgroundBrush = FreezeBrush(ThemeService.CreateColorFromHex(NotchBackgroundHex, Color.FromRgb(0x05, 0x05, 0x05), alpha));
+    }
+
+    private void RefreshPreviewPaletteBrushes()
+    {
+        var palette = ColorContrast.DeriveNotchPalette(NotchBackgroundHex, AccentColorHex);
+        _previewAccentBrush = FreezeBrush(Color.FromRgb(palette.AccentOnSurface.R, palette.AccentOnSurface.G, palette.AccentOnSurface.B));
+        _previewPrimaryTextBrush = FreezeBrush(Color.FromRgb(palette.PrimaryText.R, palette.PrimaryText.G, palette.PrimaryText.B));
+        _previewSecondaryTextBrush = FreezeBrush(Color.FromRgb(palette.SecondaryText.R, palette.SecondaryText.G, palette.SecondaryText.B));
+        _previewMutedTextBrush = FreezeBrush(Color.FromRgb(palette.MutedText.R, palette.MutedText.G, palette.MutedText.B));
+        _previewSecondarySurfaceBrush = FreezeBrush(Color.FromRgb(palette.SecondarySurface.R, palette.SecondarySurface.G, palette.SecondarySurface.B));
+        _previewSubtleBorderBrush = FreezeBrush(Color.FromArgb(palette.SubtleBorder.A, palette.SubtleBorder.R, palette.SubtleBorder.G, palette.SubtleBorder.B));
+    }
+
     private void NotifyPreviewPaletteChanged()
     {
         OnPropertyChanged(nameof(PreviewBackgroundBrush));
@@ -1242,7 +1399,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     {
         foreach (var preset in CuratedAccents)
         {
-            preset.IsSelected = string.Equals(preset.Hex, normalizedHex, StringComparison.OrdinalIgnoreCase);
+            preset.SetSelectedFromModel(string.Equals(preset.Hex, normalizedHex, StringComparison.OrdinalIgnoreCase));
         }
     }
 

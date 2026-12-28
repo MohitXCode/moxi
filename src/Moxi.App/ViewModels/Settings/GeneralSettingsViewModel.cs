@@ -76,6 +76,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
 
     public bool CanEdit => !IsReadOnly;
 
+    public bool IsHoverDelayDisabled => !HoverToExpand;
+
     public bool HasPendingSliderChanges
     {
         get
@@ -149,6 +151,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject, IDispos
 
     partial void OnHoverToExpandChanged(bool value)
     {
+        OnPropertyChanged(nameof(IsHoverDelayDisabled));
         if (!_applyingFromService)
         {
             QueueDiscretePersist(nameof(HoverToExpand), s => s with { HoverToExpand = value });
