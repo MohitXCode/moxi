@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Moxi.App.Services;
 using Moxi.App.ViewModels.Settings;
 using Moxi.Core.Behavior;
@@ -12,6 +15,10 @@ namespace Moxi.App.Views;
 
 public partial class SettingsWindow : Window
 {
+    private const double CompactCollapseThresholdDip = 696.0;
+    private const double CompactExpandThresholdDip = 704.0;
+    private const double InitialCompactThresholdDip = 700.0;
+
     private readonly SettingsViewModel _viewModel;
     private readonly Action<SettingsWindow> _onClosedCallback;
     private readonly ThemeService? _themeService;
@@ -20,6 +27,11 @@ public partial class SettingsWindow : Window
     private bool _isFlushingOnClose;
     private bool _isClamping;
     private bool _isClosed;
+    private bool _pendingKeyboardSearchNavigation;
+    private bool _searchSelectionUpdatePending;
+    private int _navigationGeneration;
+    private FrameworkElement? _highlightedDestination;
+    private DispatcherTimer? _highlightClearTimer;
     private Point? _widgetDragStart;
     private string? _draggingWidgetId;
     private string? _activeInternalDragWidgetId;
@@ -45,7 +57,11 @@ public partial class SettingsWindow : Window
         Closing += OnWindowClosing;
         Deactivated += (_, _) => _viewModel.Shortcuts.CancelRecording();
         SearchBox.GotKeyboardFocus += (_, _) => _viewModel.Shortcuts.CancelRecording();
+        CompactSearchBox.GotKeyboardFocus += (_, _) => _viewModel.Shortcuts.CancelRecording();
+        _viewModel.SearchNavigated += OnSearchNavigated;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         SourceInitialized += OnWindowSourceInitialized;
+        Loaded += (_, _) => UpdateResponsiveNavigation(ActualWidth > 0 ? ActualWidth : Width, isInitial: true);
         if (_themeService is not null)
         {
             _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
@@ -260,25 +276,328 @@ public partial class SettingsWindow : Window
 
         if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            FocusActiveSearchBox();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Escape && _viewModel.IsSearching)
+        if (e.Key == Key.Escape && (_viewModel.IsSearching || _viewModel.IsCompactSearchOpen))
         {
             _viewModel.SearchText = string.Empty;
+            _viewModel.IsCompactSearchOpen = false;
+            if (_viewModel.IsCompactNavigation && CompactSearchBox.IsKeyboardFocusWithin)
+            {
+                CompactSearchButton.Focus();
+            }
+
             e.Handled = true;
+        }
+    }
+
+    private void FocusActiveSearchBox()
+    {
+        if (_viewModel.IsCompactNavigation)
+        {
+            _viewModel.IsCompactSearchOpen = true;
+            UpdateLayout();
+            CompactSearchBox.Focus();
+            CompactSearchBox.SelectAll();
+        }
+        else
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        }
+    }
+
+    private void OnCompactSearchButtonClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.IsCompactSearchOpen = true;
+        UpdateLayout();
+        CompactSearchBox.Focus();
+        CompactSearchBox.SelectAll();
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateResponsiveNavigation(e.NewSize.Width, isInitial: false);
+    }
+
+    private void UpdateResponsiveNavigation(double widthDip, bool isInitial)
+    {
+        if (widthDip <= 0 || double.IsNaN(widthDip))
+        {
+            return;
+        }
+
+        var wasCompact = _viewModel.IsCompactNavigation;
+        bool nextCompact;
+        if (isInitial)
+        {
+            nextCompact = widthDip < InitialCompactThresholdDip;
+        }
+        else if (wasCompact)
+        {
+            nextCompact = widthDip < CompactExpandThresholdDip;
+        }
+        else
+        {
+            nextCompact = widthDip < CompactCollapseThresholdDip;
+        }
+
+        if (nextCompact == wasCompact)
+        {
+            return;
+        }
+
+        var hadSearchFocus = SearchBox.IsKeyboardFocusWithin || CompactSearchBox.IsKeyboardFocusWithin;
+        _viewModel.IsCompactNavigation = nextCompact;
+        if (hadSearchFocus)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
+
+                if (_viewModel.IsCompactNavigation)
+                {
+                    _viewModel.IsCompactSearchOpen = true;
+                    UpdateLayout();
+                    CompactSearchBox.Focus();
+                    CompactSearchBox.CaretIndex = CompactSearchBox.Text.Length;
+                }
+                else
+                {
+                    SearchBox.Focus();
+                    SearchBox.CaretIndex = SearchBox.Text.Length;
+                }
+            }));
         }
     }
 
     private void OnSearchBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        switch (e.Key)
         {
-            _viewModel.SelectFirstSearchResult();
+            case Key.Down:
+                _viewModel.MoveSearchSelection(1);
+                e.Handled = true;
+                break;
+            case Key.Up:
+                _viewModel.MoveSearchSelection(-1);
+                e.Handled = true;
+                break;
+            case Key.Enter:
+                if (_viewModel.SearchResults.Count > 0)
+                {
+                    _pendingKeyboardSearchNavigation = true;
+                    _viewModel.OpenSelectedSearchResult();
+                }
+
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnSidebarNavPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        HandleSidebarArrowNavigation(sender, e, ExpandedNavList, NavAboutButton);
+    }
+
+    private void OnCompactSidebarNavPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        HandleSidebarArrowNavigation(sender, e, CompactNavList, CompactNavAboutButton);
+    }
+
+    private static void HandleSidebarArrowNavigation(
+        object sender,
+        KeyEventArgs e,
+        Panel primaryList,
+        RadioButton aboutButton)
+    {
+        if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End))
+        {
+            return;
+        }
+
+        var navButtons = new List<RadioButton>(7);
+        foreach (var child in primaryList.Children)
+        {
+            if (child is RadioButton rb && rb.Visibility == Visibility.Visible)
+            {
+                navButtons.Add(rb);
+            }
+        }
+
+        if (aboutButton.Visibility == Visibility.Visible)
+        {
+            navButtons.Add(aboutButton);
+        }
+
+        if (navButtons.Count == 0)
+        {
+            return;
+        }
+
+        var currentIndex = sender is RadioButton current ? navButtons.IndexOf(current) : -1;
+        var nextIndex = e.Key switch
+        {
+            Key.Home => 0,
+            Key.End => navButtons.Count - 1,
+            Key.Up => currentIndex <= 0 ? navButtons.Count - 1 : currentIndex - 1,
+            Key.Down => currentIndex < 0 || currentIndex >= navButtons.Count - 1 ? 0 : currentIndex + 1,
+            _ => currentIndex,
+        };
+
+        if (nextIndex >= 0 && nextIndex < navButtons.Count)
+        {
+            var target = navButtons[nextIndex];
+            target.IsChecked = true;
+            target.Focus();
+            target.BringIntoView();
             e.Handled = true;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SettingsViewModel.SelectedSection))
+        {
+            _navigationGeneration++;
+            _pendingKeyboardSearchNavigation = false;
+        }
+        else if (e.PropertyName is nameof(SettingsViewModel.SearchText))
+        {
+            if (_viewModel.IsSearching)
+            {
+                _navigationGeneration++;
+                _pendingKeyboardSearchNavigation = false;
+            }
+
+            QueueSearchResultSelectionVisualsUpdate();
+        }
+        else if (e.PropertyName is nameof(SettingsViewModel.SelectedSearchIndex))
+        {
+            QueueSearchResultSelectionVisualsUpdate();
+        }
+    }
+
+    private void QueueSearchResultSelectionVisualsUpdate()
+    {
+        if (_searchSelectionUpdatePending || _isClosed)
+        {
+            return;
+        }
+
+        _searchSelectionUpdatePending = true;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            _searchSelectionUpdatePending = false;
+            UpdateSearchResultSelectionVisuals();
+        }));
+    }
+
+    private void UpdateSearchResultSelectionVisuals()
+    {
+        if (_isClosed || !_viewModel.IsSearching)
+        {
+            return;
+        }
+
+        var selectedItem = _viewModel.SelectedSearchResult;
+        var buttons = new List<Button>();
+        CollectSearchResultButtons(GroupedSearchResultsControl, buttons);
+        foreach (var button in buttons)
+        {
+            var isSelected = selectedItem is not null && ReferenceEquals(button.CommandParameter, selectedItem);
+            SettingsNavigation.SetIsHighlighted(button, isSelected);
+            if (isSelected)
+            {
+                button.BringIntoView();
+            }
+        }
+    }
+
+    private static void CollectSearchResultButtons(DependencyObject root, List<Button> results)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Button { CommandParameter: SettingsSearchItem } btn)
+            {
+                results.Add(btn);
+            }
+            else
+            {
+                CollectSearchResultButtons(child, results);
+            }
+        }
+    }
+
+    private void OnSearchNavigated(object? sender, SettingsSearchNavigationEventArgs e)
+    {
+        var moveFocus = _pendingKeyboardSearchNavigation;
+        _pendingKeyboardSearchNavigation = false;
+        var generation = ++_navigationGeneration;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (_isClosed
+                || generation != _navigationGeneration
+                || _viewModel.IsSearching
+                || _viewModel.SelectedSection != e.Item.Section)
+            {
+                return;
+            }
+
+            UpdateLayout();
+            var destination = SettingsNavigation.FindDestinationElement(ContentScrollViewer, e.Item.Id);
+            if (destination is null)
+            {
+                return;
+            }
+
+            destination.BringIntoView();
+            ApplyTemporaryDestinationHighlight(destination);
+
+            if (moveFocus)
+            {
+                _ = SettingsNavigation.FocusDestinationControl(destination);
+            }
+        }));
+    }
+
+    private void ApplyTemporaryDestinationHighlight(FrameworkElement destination)
+    {
+        ClearDestinationHighlight();
+        _highlightedDestination = destination;
+        SettingsNavigation.SetIsHighlighted(destination, true);
+
+        _highlightClearTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(1500),
+        };
+        _highlightClearTimer.Tick -= OnHighlightClearTick;
+        _highlightClearTimer.Tick += OnHighlightClearTick;
+        _highlightClearTimer.Stop();
+        _highlightClearTimer.Start();
+    }
+
+    private void OnHighlightClearTick(object? sender, EventArgs e)
+    {
+        _highlightClearTimer?.Stop();
+        ClearDestinationHighlight();
+    }
+
+    private void ClearDestinationHighlight()
+    {
+        if (_highlightedDestination is not null)
+        {
+            SettingsNavigation.SetIsHighlighted(_highlightedDestination, false);
+            _highlightedDestination = null;
         }
     }
 
@@ -671,6 +990,17 @@ public partial class SettingsWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosed = true;
+        _navigationGeneration++;
+        if (_highlightClearTimer is not null)
+        {
+            _highlightClearTimer.Stop();
+            _highlightClearTimer.Tick -= OnHighlightClearTick;
+            _highlightClearTimer = null;
+        }
+
+        ClearDestinationHighlight();
+        _viewModel.SearchNavigated -= OnSearchNavigated;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;

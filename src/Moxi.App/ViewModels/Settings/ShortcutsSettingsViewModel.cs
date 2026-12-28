@@ -38,6 +38,15 @@ public sealed partial class ShortcutItemViewModel : ObservableObject
 
     public ShortcutAction Action { get; }
 
+    public string SearchId => Action switch
+    {
+        ShortcutAction.ToggleExpand => "shortcuts-toggle",
+        ShortcutAction.ToggleVisibility => "shortcuts-visibility",
+        ShortcutAction.TogglePin => "shortcuts-pin",
+        ShortcutAction.OpenSettings => "shortcuts-settings",
+        _ => string.Empty,
+    };
+
     public string Title { get; }
 
     public string Description { get; }
@@ -141,6 +150,17 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     public bool HasSaveError => !string.IsNullOrEmpty(SaveError);
 
     public bool HasRecoveryBanner => !string.IsNullOrEmpty(RecoveryMessage);
+
+    public bool HasUnresolvedRollback
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                return _hasUnresolvedRollback;
+            }
+        }
+    }
 
     public bool HasPendingChanges
     {
@@ -598,6 +618,9 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                         item.IsUnavailable = false;
                     }
                 }
+
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
             }
         });
 
@@ -612,6 +635,16 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             _hasUnresolvedRollback = false;
         }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                SaveError = null;
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
+            }
+        });
     }
 
     public void SyncRegistrationStatuses()

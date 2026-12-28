@@ -201,12 +201,14 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "MoxiInfoBrush", highlight);
 
         SetFrozenBrush(resources, "SettingsAccentBrush", highlight);
+        SetFrozenBrush(resources, "SettingsAccentTextBrush", hcAccentText);
         SetFrozenBrush(resources, "SettingsAccentInkBrush", highlightText);
         SetFrozenBrush(resources, "SettingsWindowBgBrush", windowBg);
         SetFrozenBrush(resources, "SettingsSidebarBgBrush", controlBg);
         SetFrozenBrush(resources, "SettingsContentSurfaceBrush", windowBg);
         SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", controlBg);
         SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", highlight);
+        SetFrozenBrush(resources, "SettingsKeycapBgBrush", controlBg);
         SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", controlBg);
         SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", windowText);
         SetFrozenBrush(resources, "SettingsPrimaryTextBrush", windowText);
@@ -216,6 +218,8 @@ public sealed class ThemeService : IDisposable
         SetFrozenBrush(resources, "SettingsScrollThumbBrush", windowText);
         SetFrozenBrush(resources, "SettingsErrorBrush", hotTrack);
         SetFrozenBrush(resources, "SettingsErrorBgBrush", controlBg);
+        SetFrozenBrush(resources, "SettingsWarningBrush", hotTrack);
+        SetFrozenBrush(resources, "SettingsWarningBgBrush", controlBg);
         SetFrozenBrush(resources, "SettingsSuccessBrush", highlight);
     }
 
@@ -281,7 +285,15 @@ public sealed class ThemeService : IDisposable
             ? Color.FromRgb(0x07, 0x08, 0x0A)
             : Color.FromRgb(0xFF, 0xFF, 0xFF);
 
+        var settingsAccentTextFallback = isDark ? (R: (byte)0x9E, G: (byte)0xAD, B: (byte)0xFF) : (R: (byte)0x3B, G: (byte)0x56, B: (byte)0xD8);
+        var settingsAccentTextRgb = ColorContrast.EnsureContrast(
+            (settingsAccent.R, settingsAccent.G, settingsAccent.B),
+            settingsBg,
+            ColorContrast.NormalTextAaRatio,
+            settingsAccentTextFallback);
+
         SetFrozenBrush(resources, "SettingsAccentBrush", settingsAccent);
+        SetFrozenBrush(resources, "SettingsAccentTextBrush", Color.FromRgb(settingsAccentTextRgb.R, settingsAccentTextRgb.G, settingsAccentTextRgb.B));
         SetFrozenBrush(resources, "SettingsAccentInkBrush", settingsAccentInk);
 
         if (isDark)
@@ -291,6 +303,7 @@ public sealed class ThemeService : IDisposable
             SetFrozenBrush(resources, "SettingsContentSurfaceBrush", Color.FromRgb(0x16, 0x18, 0x20));
             SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0x20, 0x24, 0x2F));
             SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0x28, 0x2D, 0x3B));
+            SetFrozenBrush(resources, "SettingsKeycapBgBrush", Color.FromRgb(0x25, 0x2A, 0x36));
             SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", Color.FromRgb(0x2A, 0x2F, 0x3D));
             SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", Color.FromRgb(0xB4, 0xBB, 0xCB));
             SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0xF5, 0xF6, 0xFA));
@@ -300,6 +313,8 @@ public sealed class ThemeService : IDisposable
             SetFrozenBrush(resources, "SettingsScrollThumbBrush", Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
             SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xFB, 0x71, 0x85));
             SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x26, 0xFB, 0x71, 0x85));
+            SetFrozenBrush(resources, "SettingsWarningBrush", Color.FromRgb(0xFB, 0xBF, 0x24));
+            SetFrozenBrush(resources, "SettingsWarningBgBrush", Color.FromArgb(0x24, 0xFB, 0xBF, 0x24));
             SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x4A, 0xDE, 0x80));
         }
         else
@@ -309,6 +324,7 @@ public sealed class ThemeService : IDisposable
             SetFrozenBrush(resources, "SettingsContentSurfaceBrush", Color.FromRgb(0xFF, 0xFF, 0xFF));
             SetFrozenBrush(resources, "SettingsElevatedSurfaceBrush", Color.FromRgb(0xF0, 0xF2, 0xF7));
             SetFrozenBrush(resources, "SettingsHoverSurfaceBrush", Color.FromRgb(0xE3, 0xE7, 0xF0));
+            SetFrozenBrush(resources, "SettingsKeycapBgBrush", Color.FromRgb(0xE4, 0xE8, 0xF1));
             SetFrozenBrush(resources, "SettingsToggleOffTrackBrush", Color.FromRgb(0xCB, 0xD2, 0xE0));
             SetFrozenBrush(resources, "SettingsToggleOffThumbBrush", Color.FromRgb(0x4A, 0x51, 0x62));
             SetFrozenBrush(resources, "SettingsPrimaryTextBrush", Color.FromRgb(0x14, 0x16, 0x1F));
@@ -318,6 +334,8 @@ public sealed class ThemeService : IDisposable
             SetFrozenBrush(resources, "SettingsScrollThumbBrush", Color.FromArgb(0x3D, 0x00, 0x00, 0x00));
             SetFrozenBrush(resources, "SettingsErrorBrush", Color.FromRgb(0xC9, 0x2A, 0x2A));
             SetFrozenBrush(resources, "SettingsErrorBgBrush", Color.FromArgb(0x1E, 0xC9, 0x2A, 0x2A));
+            SetFrozenBrush(resources, "SettingsWarningBrush", Color.FromRgb(0x9A, 0x5B, 0x00));
+            SetFrozenBrush(resources, "SettingsWarningBgBrush", Color.FromArgb(0x1E, 0xD9, 0x77, 0x06));
             SetFrozenBrush(resources, "SettingsSuccessBrush", Color.FromRgb(0x12, 0x73, 0x47));
         }
     }
