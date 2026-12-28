@@ -28,69 +28,66 @@ public sealed record SettingsSearchItem(
         ? SectionLabel
         : $"{SectionLabel} · {GroupLabel}";
 
-    public bool Matches(string query) => ScoreMatch(query) > 0;
-
-    internal int ScoreMatch(string? query)
+    public bool Matches(string query)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
-            return 0;
+            return false;
         }
 
         var trimmed = query.Trim();
         var terms = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (terms.Length == 0)
-        {
-            return 0;
-        }
+        return terms.Length > 0 && ScoreMatch(trimmed, terms) > 0;
+    }
 
-        foreach (var term in terms)
+    internal int ScoreMatch(string trimmedQuery, string[] terms)
+    {
+        for (var i = 0; i < terms.Length; i++)
         {
-            if (!MatchesSingleTerm(term))
+            if (!MatchesSingleTerm(terms[i]))
             {
                 return 0;
             }
         }
 
         // Deterministic relevance ranking: exact > prefix > substring title > keyword > section/description.
-        if (Title.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+        if (Title.Equals(trimmedQuery, StringComparison.OrdinalIgnoreCase))
         {
             return 1000;
         }
 
-        if (Title.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
+        if (Title.StartsWith(trimmedQuery, StringComparison.OrdinalIgnoreCase))
         {
             return 800;
         }
 
-        if (Title.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+        if (Title.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase))
         {
             return 600;
         }
 
-        if (Keywords.Any(k => k.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
+        if (ContainsExactKeyword(trimmedQuery))
         {
             return 500;
         }
 
-        if (Keywords.Any(k => k.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)))
+        if (ContainsPrefixKeyword(trimmedQuery))
         {
             return 400;
         }
 
-        if (terms.All(t => Title.Contains(t, StringComparison.OrdinalIgnoreCase)))
+        if (AllTermsInTitle(terms))
         {
             return 350;
         }
 
-        if (Keywords.Any(k => k.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
-            || terms.All(t => Keywords.Any(k => k.Contains(t, StringComparison.OrdinalIgnoreCase))))
+        if (ContainsSubstringKeyword(trimmedQuery) || AllTermsInKeywords(terms))
         {
             return 250;
         }
 
-        if (SectionLabel.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
-            || GroupLabel.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+        if (SectionLabel.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase)
+            || GroupLabel.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase))
         {
             return 150;
         }
@@ -98,12 +95,83 @@ public sealed record SettingsSearchItem(
         return 100;
     }
 
-    private bool MatchesSingleTerm(string term) =>
-        Title.Contains(term, StringComparison.OrdinalIgnoreCase)
-        || Description.Contains(term, StringComparison.OrdinalIgnoreCase)
-        || SectionLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
-        || (!string.IsNullOrWhiteSpace(GroupLabel) && GroupLabel.Contains(term, StringComparison.OrdinalIgnoreCase))
-        || Keywords.Any(k => k.Contains(term, StringComparison.OrdinalIgnoreCase));
+    private bool ContainsExactKeyword(string query)
+    {
+        for (var i = 0; i < Keywords.Count; i++)
+        {
+            if (Keywords[i].Equals(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool ContainsPrefixKeyword(string query)
+    {
+        for (var i = 0; i < Keywords.Count; i++)
+        {
+            if (Keywords[i].StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool ContainsSubstringKeyword(string query)
+    {
+        for (var i = 0; i < Keywords.Count; i++)
+        {
+            if (Keywords[i].Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool AllTermsInTitle(string[] terms)
+    {
+        for (var i = 0; i < terms.Length; i++)
+        {
+            if (!Title.Contains(terms[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool AllTermsInKeywords(string[] terms)
+    {
+        for (var i = 0; i < terms.Length; i++)
+        {
+            if (!ContainsSubstringKeyword(terms[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool MatchesSingleTerm(string term)
+    {
+        if (Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || Description.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || SectionLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(GroupLabel) && GroupLabel.Contains(term, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return ContainsSubstringKeyword(term);
+    }
 }
 
 public static class SettingsSearchCatalog
@@ -166,12 +234,41 @@ public static class SettingsSearchCatalog
             return [];
         }
 
-        return Items
-            .Select((item, index) => (Item: item, Score: item.ScoreMatch(query), Index: index))
-            .Where(x => x.Score > 0)
-            .OrderByDescending(x => x.Score)
-            .ThenBy(x => x.Index)
-            .Select(x => x.Item)
-            .ToArray();
+        var trimmed = query.Trim();
+        var terms = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (terms.Length == 0)
+        {
+            return [];
+        }
+
+        var scored = new List<(SettingsSearchItem Item, int Score, int Index)>(Items.Count);
+        for (var i = 0; i < Items.Count; i++)
+        {
+            var item = Items[i];
+            var score = item.ScoreMatch(trimmed, terms);
+            if (score > 0)
+            {
+                scored.Add((item, score, i));
+            }
+        }
+
+        if (scored.Count == 0)
+        {
+            return [];
+        }
+
+        scored.Sort(static (a, b) =>
+        {
+            var cmp = b.Score.CompareTo(a.Score);
+            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+        });
+
+        var result = new SettingsSearchItem[scored.Count];
+        for (var i = 0; i < scored.Count; i++)
+        {
+            result[i] = scored[i].Item;
+        }
+
+        return result;
     }
 }

@@ -61,6 +61,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isCompactSearchOpen;
 
+    [ObservableProperty]
+    private bool _isShellFeedbackBusy;
+
     public SettingsViewModel(
         MoxiSettingsService settingsService,
         TimeSpan? debounceDelay = null,
@@ -148,27 +151,41 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (Privacy is { HasUnresolvedReconciliation: true } privacy && !string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage))
+            var messages = new List<string>(4);
+            if (Privacy is { HasUnresolvedReconciliation: true } privacy)
             {
-                return privacy.ReconciliationErrorMessage;
+                var msg = string.IsNullOrWhiteSpace(privacy.ReconciliationErrorMessage)
+                    ? "Preferences reset reconciliation is unresolved."
+                    : privacy.ReconciliationErrorMessage;
+                AddDistinctMessage(messages, msg);
             }
 
-            var saveErr = GetFirstSaveErrorMessage();
-            if (!string.IsNullOrEmpty(saveErr))
+            AddDistinctMessage(messages, General.SaveError);
+            AddDistinctMessage(messages, Appearance.SaveError);
+            AddDistinctMessage(messages, Widgets.SaveError);
+            AddDistinctMessage(messages, Behavior?.SaveError);
+            AddDistinctMessage(messages, Shortcuts.SaveError);
+
+            var recovery = GetActiveRecoveryMessage();
+            if (!string.IsNullOrWhiteSpace(recovery))
             {
-                return saveErr;
+                AddDistinctMessage(messages, recovery);
             }
 
-            return GetActiveRecoveryMessage() ?? string.Empty;
+            return messages.Count == 0 ? string.Empty : string.Join("\n", messages);
         }
     }
 
-    public bool CanRetryShellFeedback => HasShellFeedbackBanner;
+    public bool HasAnyUnresolvedRollback =>
+        (Behavior?.HasUnresolvedRollback ?? false)
+        || Shortcuts.HasUnresolvedRollback
+        || (Privacy?.HasUnresolvedReconciliation ?? false);
 
-    public bool CanDiscardShellFeedback => HasSaveError && HasPendingChanges;
+    public bool CanRetryShellFeedback => HasShellFeedbackBanner && !IsShellFeedbackBusy;
 
-    public bool CanAcknowledgeShellFeedback =>
-        Privacy is { HasUnresolvedReconciliation: true };
+    public bool CanDiscardShellFeedback => HasSaveError && HasPendingChanges && !IsShellFeedbackBusy;
+
+    public bool CanAcknowledgeShellFeedback => HasAnyUnresolvedRollback && !IsShellFeedbackBusy;
 
     public ObservableCollection<SettingsSearchItem> SearchResults { get; } = [];
 
@@ -295,20 +312,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         GroupedSearchResults.Clear();
 
         var matches = SettingsSearchCatalog.Search(value);
-        foreach (var match in matches)
-        {
-            SearchResults.Add(match);
-        }
-
         if (matches.Count > 0)
         {
-            var seenSections = new List<SettingsSectionId>();
-            var bySection = new Dictionary<SettingsSectionId, List<SettingsSearchItem>>();
-            foreach (var match in matches)
+            // Group by section in order of first appearance (highest-scoring match),
+            // then derive SearchResults directly from GroupedSearchResults so keyboard
+            // navigation always matches the exact rendered top-to-bottom row order.
+            var seenSections = new List<SettingsSectionId>(7);
+            var bySection = new Dictionary<SettingsSectionId, List<SettingsSearchItem>>(7);
+            for (var i = 0; i < matches.Count; i++)
             {
+                var match = matches[i];
                 if (!bySection.TryGetValue(match.Section, out var list))
                 {
-                    list = [];
+                    list = new List<SettingsSearchItem>(4);
                     bySection[match.Section] = list;
                     seenSections.Add(match.Section);
                 }
@@ -316,12 +332,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 list.Add(match);
             }
 
-            foreach (var section in seenSections)
+            for (var s = 0; s < seenSections.Count; s++)
             {
+                var section = seenSections[s];
+                var groupItems = bySection[section];
                 GroupedSearchResults.Add(new SettingsSearchGroup(
                     section,
                     SettingsSearchCatalog.GetSectionLabel(section),
-                    bySection[section]));
+                    groupItems));
+
+                for (var j = 0; j < groupItems.Count; j++)
+                {
+                    SearchResults.Add(groupItems[j]);
+                }
             }
         }
 
@@ -420,33 +443,74 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRetryShellFeedback))]
     private async Task RetryShellFeedbackAsync()
     {
-        if (HasShellRecoveryBanner)
+        if (IsShellFeedbackBusy)
         {
-            await General.RetryLoadCommand.ExecuteAsync(null).ConfigureAwait(false);
+            return;
         }
 
-        if (HasSaveError)
-        {
-            _ = await FlushPendingAsync().ConfigureAwait(false);
-        }
-
+        IsShellFeedbackBusy = true;
         RaiseFeedbackPropertiesChanged();
+        try
+        {
+            if (HasShellRecoveryBanner)
+            {
+                await General.RetryLoadCommand.ExecuteAsync(null).ConfigureAwait(false);
+            }
+
+            if (HasSaveError)
+            {
+                _ = await FlushPendingAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            IsShellFeedbackBusy = false;
+            RaiseFeedbackPropertiesChanged();
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanDiscardShellFeedback))]
     private async Task DiscardShellFeedbackAsync()
     {
-        _ = await DiscardPendingChangesAsync().ConfigureAwait(false);
+        if (IsShellFeedbackBusy)
+        {
+            return;
+        }
+
+        IsShellFeedbackBusy = true;
         RaiseFeedbackPropertiesChanged();
+        try
+        {
+            _ = await DiscardPendingChangesAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            IsShellFeedbackBusy = false;
+            RaiseFeedbackPropertiesChanged();
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanAcknowledgeShellFeedback))]
     private void AcknowledgeShellFeedback()
     {
-        AcknowledgeRollbackFailure();
+        // Acknowledge one unresolved rollback issue at a time so acknowledging one
+        // cannot silently suppress another unrelated unresolved issue.
+        if (Privacy is { HasUnresolvedReconciliation: true })
+        {
+            Privacy.AcknowledgeReconciliationFailure();
+        }
+        else if (Shortcuts.HasUnresolvedRollback)
+        {
+            Shortcuts.AcknowledgeRollbackFailure();
+        }
+        else if (Behavior is { HasUnresolvedRollback: true })
+        {
+            Behavior.AcknowledgeRollbackFailure();
+        }
+
         RaiseFeedbackPropertiesChanged();
     }
 
@@ -578,6 +642,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             or nameof(GeneralSettingsViewModel.HasRecoveryBanner)
             or nameof(GeneralSettingsViewModel.RecoveryMessage)
             or nameof(GeneralSettingsViewModel.HasPendingChanges)
+            or nameof(BehaviorSettingsViewModel.HasUnresolvedRollback)
             or nameof(PrivacySettingsViewModel.HasUnresolvedReconciliation)
             or nameof(PrivacySettingsViewModel.ReconciliationErrorMessage))
         {
@@ -594,9 +659,21 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsShellFeedbackWarning));
         OnPropertyChanged(nameof(IsShellFeedbackError));
         OnPropertyChanged(nameof(ShellFeedbackMessage));
+        OnPropertyChanged(nameof(HasAnyUnresolvedRollback));
         OnPropertyChanged(nameof(CanRetryShellFeedback));
         OnPropertyChanged(nameof(CanDiscardShellFeedback));
         OnPropertyChanged(nameof(CanAcknowledgeShellFeedback));
+        RetryShellFeedbackCommand.NotifyCanExecuteChanged();
+        DiscardShellFeedbackCommand.NotifyCanExecuteChanged();
+        AcknowledgeShellFeedbackCommand.NotifyCanExecuteChanged();
+    }
+
+    private static void AddDistinctMessage(List<string> messages, string? message)
+    {
+        if (!string.IsNullOrWhiteSpace(message) && !messages.Contains(message, StringComparer.Ordinal))
+        {
+            messages.Add(message);
+        }
     }
 
     private string? GetActiveRecoveryMessage()

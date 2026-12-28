@@ -151,6 +151,17 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     public bool HasRecoveryBanner => !string.IsNullOrEmpty(RecoveryMessage);
 
+    public bool HasUnresolvedRollback
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                return _hasUnresolvedRollback;
+            }
+        }
+    }
+
     public bool HasPendingChanges
     {
         get
@@ -607,6 +618,9 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                         item.IsUnavailable = false;
                     }
                 }
+
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
             }
         });
 
@@ -621,6 +635,16 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             _hasUnresolvedRollback = false;
         }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                SaveError = null;
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
+            }
+        });
     }
 
     public void SyncRegistrationStatuses()

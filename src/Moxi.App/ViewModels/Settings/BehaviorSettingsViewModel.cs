@@ -180,6 +180,17 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         }
     }
 
+    public bool HasUnresolvedRollback
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                return _hasUnresolvedRollback;
+            }
+        }
+    }
+
     public bool HasPendingChanges
     {
         get
@@ -532,6 +543,9 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                     HasStartupError = true;
                     StartupStatusMessage = rollbackResult.Message;
                 }
+
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
             }
         });
 
@@ -547,6 +561,16 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _hasUnresolvedRollback = false;
             _rollbackStartupOsState = null;
         }
+
+        _uiDispatch(() =>
+        {
+            if (!_disposed)
+            {
+                SaveError = null;
+                OnPropertyChanged(nameof(HasUnresolvedRollback));
+                OnPropertyChanged(nameof(HasPendingChanges));
+            }
+        });
     }
 
     private void QueueUpdate(

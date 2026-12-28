@@ -28,6 +28,8 @@ public partial class SettingsWindow : Window
     private bool _isClamping;
     private bool _isClosed;
     private bool _pendingKeyboardSearchNavigation;
+    private bool _searchSelectionUpdatePending;
+    private int _navigationGeneration;
     private FrameworkElement? _highlightedDestination;
     private DispatcherTimer? _highlightClearTimer;
     private Point? _widgetDragStart;
@@ -388,8 +390,12 @@ public partial class SettingsWindow : Window
                 e.Handled = true;
                 break;
             case Key.Enter:
-                _pendingKeyboardSearchNavigation = true;
-                _viewModel.OpenSelectedSearchResult();
+                if (_viewModel.SearchResults.Count > 0)
+                {
+                    _pendingKeyboardSearchNavigation = true;
+                    _viewModel.OpenSelectedSearchResult();
+                }
+
                 e.Handled = true;
                 break;
         }
@@ -457,11 +463,40 @@ public partial class SettingsWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SettingsViewModel.SelectedSearchIndex)
-            or nameof(SettingsViewModel.SearchText))
+        if (e.PropertyName is nameof(SettingsViewModel.SelectedSection))
         {
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateSearchResultSelectionVisuals));
+            _navigationGeneration++;
+            _pendingKeyboardSearchNavigation = false;
         }
+        else if (e.PropertyName is nameof(SettingsViewModel.SearchText))
+        {
+            if (_viewModel.IsSearching)
+            {
+                _navigationGeneration++;
+                _pendingKeyboardSearchNavigation = false;
+            }
+
+            QueueSearchResultSelectionVisualsUpdate();
+        }
+        else if (e.PropertyName is nameof(SettingsViewModel.SelectedSearchIndex))
+        {
+            QueueSearchResultSelectionVisualsUpdate();
+        }
+    }
+
+    private void QueueSearchResultSelectionVisualsUpdate()
+    {
+        if (_searchSelectionUpdatePending || _isClosed)
+        {
+            return;
+        }
+
+        _searchSelectionUpdatePending = true;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            _searchSelectionUpdatePending = false;
+            UpdateSearchResultSelectionVisuals();
+        }));
     }
 
     private void UpdateSearchResultSelectionVisuals()
@@ -506,10 +541,14 @@ public partial class SettingsWindow : Window
     {
         var moveFocus = _pendingKeyboardSearchNavigation;
         _pendingKeyboardSearchNavigation = false;
+        var generation = ++_navigationGeneration;
 
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (_isClosed)
+            if (_isClosed
+                || generation != _navigationGeneration
+                || _viewModel.IsSearching
+                || _viewModel.SelectedSection != e.Item.Section)
             {
                 return;
             }
@@ -951,6 +990,7 @@ public partial class SettingsWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosed = true;
+        _navigationGeneration++;
         if (_highlightClearTimer is not null)
         {
             _highlightClearTimer.Stop();
