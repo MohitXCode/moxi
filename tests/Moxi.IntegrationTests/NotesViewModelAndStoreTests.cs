@@ -876,11 +876,26 @@ public sealed class NotesViewModelAndStoreTests : IDisposable
         Assert.True(vm.IsEditing);
         Assert.Equal("Draft before cancelled delete-all", vm.EditorText);
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (store.SaveCount == 0 && sw.ElapsedMilliseconds < 2000)
+        var savedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (vm.SaveState == NoteSaveState.Saved && store.SaveCount > 0)
         {
-            await Task.Delay(20);
+            savedSignal.TrySetResult();
         }
+        else
+        {
+            vm.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(NotesViewModel.SaveState)
+                    && vm.SaveState == NoteSaveState.Saved
+                    && store.SaveCount > 0)
+                {
+                    savedSignal.TrySetResult();
+                }
+            };
+        }
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await savedSignal.Task.WaitAsync(waitCts.Token);
 
         Assert.Equal(1, store.SaveCount);
         Assert.Single(store.SavedNotes);
