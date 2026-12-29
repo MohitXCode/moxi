@@ -60,6 +60,7 @@ public partial class MainWindow : Window
     private string? _lastPositionSignature;
     private bool _moreMenuDirty = true;
     private Task? _initializationTask;
+    private CancellationTokenSource? _lifetimeCts;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -220,7 +221,24 @@ public partial class MainWindow : Window
 
     private async Task InitializeCoreAsync()
     {
-        await _viewModel.LoadSettingsAsync();
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _lifetimeCts ??= new CancellationTokenSource();
+        var ct = _lifetimeCts.Token;
+        if (ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.LoadSettingsAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
         _themeService.StartListening();
         _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
         _themeService.Apply(_viewModel.CurrentSettings);
@@ -287,9 +305,19 @@ public partial class MainWindow : Window
         SyncMenuLabels();
         ScheduleNextMinuteTick();
         SyncMediaPresentation();
-        await _viewModel.Notes.InitializeAsync();
-        await _viewModel.Timer.InitializeAsync();
-        await _viewModel.Media.InitializeAsync();
+        await _viewModel.Notes.InitializeAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.Timer.InitializeAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.Media.InitializeAsync(ct);
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -355,6 +383,9 @@ public partial class MainWindow : Window
 
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
+        _lifetimeCts?.Cancel();
+        _lifetimeCts?.Dispose();
+        _lifetimeCts = null;
     }
 
     private void OnNotchMouseEnter(object sender, MouseEventArgs e)
@@ -747,28 +778,40 @@ public partial class MainWindow : Window
 
     private void OnAppSettingsChanged(object? sender, MoxiSettings settings)
     {
-        _themeService.Apply(settings);
-        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
-        _viewModel.Media.SetNotchBackgroundHex(settings.Appearance.NotchBackgroundHex);
-        _viewModel.Timer.RefreshThemeBrushes();
-        void ApplyNav()
+        if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
         {
-            var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
+            return;
+        }
+
+        void ApplyOnDispatcher()
+        {
+            if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            var latest = _settingsService.IsLoaded ? _settingsService.Current : settings;
+            _themeService.Apply(latest);
+            _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+            _viewModel.Media.SetNotchBackgroundHex(latest.Appearance.NotchBackgroundHex);
+            _viewModel.Timer.RefreshThemeBrushes();
+
+            var primaryItems = NotchNavigationCatalog.GetGroup(latest.Widgets, WidgetPlacement.Primary);
             var signature = string.Join("|", primaryItems.Select(i => i.WidgetId));
             if (!string.Equals(signature, _lastPrimaryLayoutSignature, StringComparison.Ordinal))
             {
-                RebuildWidgetNavigation(settings.Widgets);
+                RebuildWidgetNavigation(latest.Widgets);
             }
 
             _moreMenuDirty = true;
 
-            if (!NotchNavigationCoordinator.CanAcceptFileDrop(settings.Widgets) && _dragSession.IsActive)
+            if (!NotchNavigationCoordinator.CanAcceptFileDrop(latest.Widgets) && _dragSession.IsActive)
             {
                 ClearFileDragState(restoreTab: true);
             }
 
             var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
-            var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(settings.Widgets, activeId);
+            var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(latest.Widgets, activeId);
             if (!string.Equals(fallbackId, activeId, StringComparison.OrdinalIgnoreCase))
             {
                 if (_viewModel.ActiveTab == NotchTab.Notes)
@@ -783,16 +826,16 @@ public partial class MainWindow : Window
             }
 
             SyncShortcutHint();
-            var posSignature = $"{settings.MonitorMode}|{settings.PreferredMonitorDeviceName}|{settings.Behavior.HorizontalPosition}|{settings.Behavior.HorizontalOffsetDip}";
+            var posSignature = $"{latest.MonitorMode}|{latest.PreferredMonitorDeviceName}|{latest.Behavior.HorizontalPosition}|{latest.Behavior.HorizontalOffsetDip}";
             if (!string.Equals(posSignature, _lastPositionSignature, StringComparison.Ordinal))
             {
                 _lastPositionSignature = posSignature;
                 RepositionOnSelectedMonitor();
             }
 
-            if (_fullscreenService is not null && settings.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
+            if (_fullscreenService is not null && latest.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
             {
-                if (settings.Behavior.HideInFullscreen)
+                if (latest.Behavior.HideInFullscreen)
                 {
                     var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
                     _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
@@ -811,11 +854,11 @@ public partial class MainWindow : Window
 
         if (Dispatcher.CheckAccess())
         {
-            ApplyNav();
+            ApplyOnDispatcher();
         }
         else
         {
-            _ = Dispatcher.BeginInvoke(ApplyNav);
+            _ = Dispatcher.BeginInvoke(ApplyOnDispatcher);
         }
     }
 
@@ -1636,13 +1679,35 @@ public partial class MainWindow : Window
         UpdateMonitorSampling();
     }
 
-    private void OnEffectiveThemeChanged(object? sender, bool _)
+    private void OnEffectiveThemeChanged(object? sender, bool isDark)
     {
-        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
-        _viewModel.Timer.RefreshThemeBrushes();
-        if (IsInitialized)
+        if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
         {
-            SyncMediaPresentation();
+            return;
+        }
+
+        void Apply()
+        {
+            if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+            _viewModel.Timer.RefreshThemeBrushes();
+            if (IsInitialized)
+            {
+                SyncMediaPresentation();
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            Apply();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(Apply);
         }
     }
 
@@ -2460,6 +2525,7 @@ public partial class MainWindow : Window
             }
 
             _isExiting = true;
+            _lifetimeCts?.Cancel();
             Close();
             if (shutdownApplication)
             {
