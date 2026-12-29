@@ -220,6 +220,7 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
         try
         {
             var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(true);
+            _isLoaded = true;
 
             if (loaded.WasCorrupted)
             {
@@ -253,9 +254,10 @@ public sealed partial class TimerViewModel : ObservableObject, IDisposable
                 SyncFromEngine();
             }
         }
-        finally
+        catch
         {
-            _isLoaded = true;
+            _isInitialized = false;
+            throw;
         }
     }
 

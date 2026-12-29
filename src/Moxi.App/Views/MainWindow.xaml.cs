@@ -60,6 +60,8 @@ public partial class MainWindow : Window
     private string? _lastPositionSignature;
     private bool _moreMenuDirty = true;
     private Task? _initializationTask;
+    private CancellationTokenSource? _lifetimeCts;
+    private bool _windowServicesAttached;
 
     private readonly DispatcherTimer _hoverIntentTimer;
     private readonly DispatcherTimer _mouseLeaveTimer;
@@ -204,6 +206,8 @@ public partial class MainWindow : Window
         UpdateNotchGeometry(_currentWidth, _currentHeight, _currentRadius);
     }
 
+    internal bool IsExiting => _isExiting;
+
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         await EnsureInitializedAsync();
@@ -215,81 +219,139 @@ public partial class MainWindow : Window
     /// </summary>
     public Task EnsureInitializedAsync()
     {
+        if (_initializationTask is { IsFaulted: true } or { IsCanceled: true } && !_isExiting)
+        {
+            _initializationTask = null;
+        }
+
         return _initializationTask ??= InitializeCoreAsync();
     }
 
     private async Task InitializeCoreAsync()
     {
-        await _viewModel.LoadSettingsAsync();
-        _themeService.StartListening();
-        _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
-        _themeService.Apply(_viewModel.CurrentSettings);
-        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
-        _viewModel.Media.SetNotchBackgroundHex(_viewModel.CurrentSettings.Appearance.NotchBackgroundHex);
-        ApplyCurrentNotchGeometry();
-        RebuildWidgetNavigation(_viewModel.CurrentSettings.Widgets);
-        _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
-        _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
-
-        OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
-        RepositionOnSelectedMonitor();
-
-        _displayPowerMonitor.Attach(this);
-        _displayPowerMonitor.DisplayStateChanged += OnDisplayPowerChanged;
-
-        var mainHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        if (mainHwnd != IntPtr.Zero)
+        if (_isExiting)
         {
-            _taskbarCreatedMessage = WindowsPlatformWindowService.RegisterTaskbarCreatedMessage();
-            _mainHwndSource = System.Windows.Interop.HwndSource.FromHwnd(mainHwnd);
-            _mainHwndSource?.AddHook(OnMainWindowMessage);
+            return;
         }
 
-        if (_clipboardService is WindowsClipboardService winClipboard)
+        _lifetimeCts ??= new CancellationTokenSource();
+        var ct = _lifetimeCts.Token;
+        if (ct.IsCancellationRequested)
         {
-            winClipboard.Attach(this);
+            return;
         }
 
-        if (_shortcutService is WindowsHotkeyService winHotkeys)
+        try
         {
-            winHotkeys.AttachWindow(this);
-            _ = winHotkeys.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
-            SyncShortcutHint();
+            await InitializeServicesAndViewsAsync(ct);
         }
-        else if (_shortcutService is not null)
+        catch (OperationCanceledException) when (_isExiting || ct.IsCancellationRequested)
         {
-            _ = _shortcutService.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
-            SyncShortcutHint();
+            // Expected lifetime cancellation from accepted application shutdown completes cleanly.
         }
-        else
+        catch
         {
-            var registered = _hotkeyService.Register(this);
-            _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
+            if (!_isExiting)
+            {
+                _initializationTask = null;
+            }
+
+            throw;
         }
+    }
 
-        var trayAvailable = _trayIconService.Initialize(
-            isVisible: IsVisible,
-            isPinned: _viewModel.StateMachine.IsPinned,
-            hoverToExpand: _viewModel.HoverToExpand);
+    private async Task InitializeServicesAndViewsAsync(CancellationToken ct)
+    {
 
-        // Apply StartHiddenInTray only after confirming the real tray recovery path is available.
-        _visibilityPolicy.InitializeStartup(
-            _viewModel.CurrentSettings.Behavior.StartHiddenInTray,
-            trayAvailable: trayAvailable);
-        ApplyEffectiveVisibility();
-
-        if (_fullscreenService is not null && _viewModel.CurrentSettings.Behavior.HideInFullscreen)
+        await _viewModel.LoadSettingsAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
         {
-            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+            return;
         }
 
-        SyncMenuLabels();
-        ScheduleNextMinuteTick();
-        SyncMediaPresentation();
-        await _viewModel.Notes.InitializeAsync();
-        await _viewModel.Timer.InitializeAsync();
-        await _viewModel.Media.InitializeAsync();
+        if (!_windowServicesAttached)
+        {
+            _windowServicesAttached = true;
+            _themeService.StartListening();
+            _themeService.EffectiveThemeChanged += OnEffectiveThemeChanged;
+            _themeService.Apply(_viewModel.CurrentSettings);
+            _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+            _viewModel.Media.SetNotchBackgroundHex(_viewModel.CurrentSettings.Appearance.NotchBackgroundHex);
+            ApplyCurrentNotchGeometry();
+            RebuildWidgetNavigation(_viewModel.CurrentSettings.Widgets);
+            _hoverIntentTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.HoverDelayMs);
+            _mouseLeaveTimer.Interval = TimeSpan.FromMilliseconds(_viewModel.CollapseDelayMs);
+
+            OverlayWindowHelper.ApplyOverlayStyles(this, noActivate: true);
+            RepositionOnSelectedMonitor();
+
+            _displayPowerMonitor.Attach(this);
+            _displayPowerMonitor.DisplayStateChanged += OnDisplayPowerChanged;
+
+            var mainHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (mainHwnd != IntPtr.Zero)
+            {
+                _taskbarCreatedMessage = WindowsPlatformWindowService.RegisterTaskbarCreatedMessage();
+                _mainHwndSource = System.Windows.Interop.HwndSource.FromHwnd(mainHwnd);
+                _mainHwndSource?.AddHook(OnMainWindowMessage);
+            }
+
+            if (_clipboardService is WindowsClipboardService winClipboard)
+            {
+                winClipboard.Attach(this);
+            }
+
+            if (_shortcutService is WindowsHotkeyService winHotkeys)
+            {
+                winHotkeys.AttachWindow(this);
+                _ = winHotkeys.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+                SyncShortcutHint();
+            }
+            else if (_shortcutService is not null)
+            {
+                _ = _shortcutService.ApplyAll(_viewModel.CurrentSettings.Shortcuts);
+                SyncShortcutHint();
+            }
+            else
+            {
+                var registered = _hotkeyService.Register(this);
+                _viewModel.ShortcutHintText = registered ? _hotkeyService.DisplayGesture : "Shortcut unavailable";
+            }
+
+            var trayAvailable = _trayIconService.Initialize(
+                isVisible: IsVisible,
+                isPinned: _viewModel.StateMachine.IsPinned,
+                hoverToExpand: _viewModel.HoverToExpand);
+
+            // Apply StartHiddenInTray only after confirming the real tray recovery path is available.
+            _visibilityPolicy.InitializeStartup(
+                _viewModel.CurrentSettings.Behavior.StartHiddenInTray,
+                trayAvailable: trayAvailable);
+            ApplyEffectiveVisibility();
+
+            if (_fullscreenService is not null && _viewModel.CurrentSettings.Behavior.HideInFullscreen)
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
+            }
+
+            SyncMenuLabels();
+            ScheduleNextMinuteTick();
+            SyncMediaPresentation();
+        }
+        await _viewModel.Notes.InitializeAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.Timer.InitializeAsync(ct);
+        if (_isExiting || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.Media.InitializeAsync(ct);
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -355,6 +417,26 @@ public partial class MainWindow : Window
 
         _hotkeyService.Dispose();
         _trayIconService.Dispose();
+        var lifetimeCts = _lifetimeCts;
+        _lifetimeCts = null;
+        if (lifetimeCts is not null)
+        {
+            lifetimeCts.Cancel();
+            var initTask = _initializationTask;
+            if (initTask is null || initTask.IsCompleted)
+            {
+                lifetimeCts.Dispose();
+            }
+            else
+            {
+                _ = initTask.ContinueWith(
+                    static (_, state) => ((CancellationTokenSource)state!).Dispose(),
+                    lifetimeCts,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
     }
 
     private void OnNotchMouseEnter(object sender, MouseEventArgs e)
@@ -747,28 +829,40 @@ public partial class MainWindow : Window
 
     private void OnAppSettingsChanged(object? sender, MoxiSettings settings)
     {
-        _themeService.Apply(settings);
-        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
-        _viewModel.Media.SetNotchBackgroundHex(settings.Appearance.NotchBackgroundHex);
-        _viewModel.Timer.RefreshThemeBrushes();
-        void ApplyNav()
+        if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
         {
-            var primaryItems = NotchNavigationCatalog.GetGroup(settings.Widgets, WidgetPlacement.Primary);
+            return;
+        }
+
+        void ApplyOnDispatcher()
+        {
+            if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            var latest = _settingsService.IsLoaded ? _settingsService.Current : settings;
+            _themeService.Apply(latest);
+            _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+            _viewModel.Media.SetNotchBackgroundHex(latest.Appearance.NotchBackgroundHex);
+            _viewModel.Timer.RefreshThemeBrushes();
+
+            var primaryItems = NotchNavigationCatalog.GetGroup(latest.Widgets, WidgetPlacement.Primary);
             var signature = string.Join("|", primaryItems.Select(i => i.WidgetId));
             if (!string.Equals(signature, _lastPrimaryLayoutSignature, StringComparison.Ordinal))
             {
-                RebuildWidgetNavigation(settings.Widgets);
+                RebuildWidgetNavigation(latest.Widgets);
             }
 
             _moreMenuDirty = true;
 
-            if (!NotchNavigationCoordinator.CanAcceptFileDrop(settings.Widgets) && _dragSession.IsActive)
+            if (!NotchNavigationCoordinator.CanAcceptFileDrop(latest.Widgets) && _dragSession.IsActive)
             {
                 ClearFileDragState(restoreTab: true);
             }
 
             var activeId = NotchNavigationCatalog.Get(_viewModel.ActiveTab).WidgetId;
-            var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(settings.Widgets, activeId);
+            var fallbackId = WidgetNavigationPolicy.ResolveFallbackWhenHidden(latest.Widgets, activeId);
             if (!string.Equals(fallbackId, activeId, StringComparison.OrdinalIgnoreCase))
             {
                 if (_viewModel.ActiveTab == NotchTab.Notes)
@@ -783,16 +877,16 @@ public partial class MainWindow : Window
             }
 
             SyncShortcutHint();
-            var posSignature = $"{settings.MonitorMode}|{settings.PreferredMonitorDeviceName}|{settings.Behavior.HorizontalPosition}|{settings.Behavior.HorizontalOffsetDip}";
+            var posSignature = $"{latest.MonitorMode}|{latest.PreferredMonitorDeviceName}|{latest.Behavior.HorizontalPosition}|{latest.Behavior.HorizontalOffsetDip}";
             if (!string.Equals(posSignature, _lastPositionSignature, StringComparison.Ordinal))
             {
                 _lastPositionSignature = posSignature;
                 RepositionOnSelectedMonitor();
             }
 
-            if (_fullscreenService is not null && settings.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
+            if (_fullscreenService is not null && latest.Behavior.HideInFullscreen != _fullscreenMonitoringEnabled)
             {
-                if (settings.Behavior.HideInFullscreen)
+                if (latest.Behavior.HideInFullscreen)
                 {
                     var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
                     _fullscreenMonitoringEnabled = _fullscreenService.Start(_lastMonitorDeviceName, hwnd);
@@ -811,11 +905,11 @@ public partial class MainWindow : Window
 
         if (Dispatcher.CheckAccess())
         {
-            ApplyNav();
+            ApplyOnDispatcher();
         }
         else
         {
-            _ = Dispatcher.BeginInvoke(ApplyNav);
+            _ = Dispatcher.BeginInvoke(ApplyOnDispatcher);
         }
     }
 
@@ -1636,13 +1730,35 @@ public partial class MainWindow : Window
         UpdateMonitorSampling();
     }
 
-    private void OnEffectiveThemeChanged(object? sender, bool _)
+    private void OnEffectiveThemeChanged(object? sender, bool isDark)
     {
-        _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
-        _viewModel.Timer.RefreshThemeBrushes();
-        if (IsInitialized)
+        if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
         {
-            SyncMediaPresentation();
+            return;
+        }
+
+        void Apply()
+        {
+            if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            _viewModel.Media.SetHighContrast(_themeService.IsHighContrastActive);
+            _viewModel.Timer.RefreshThemeBrushes();
+            if (IsInitialized)
+            {
+                SyncMediaPresentation();
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            Apply();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(Apply);
         }
     }
 
@@ -2460,6 +2576,7 @@ public partial class MainWindow : Window
             }
 
             _isExiting = true;
+            _lifetimeCts?.Cancel();
             Close();
             if (shutdownApplication)
             {

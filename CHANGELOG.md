@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Startup Threading & Graceful Shutdown Reliability (Phase 12F.4.2)** (`Program`, `MainWindow`, `ThemeService`, `NotchViewModel`, `StartupAndShutdownTests`):
+  - Fixed a cross-thread `System.InvalidOperationException` during packaged normal and hidden startup caused by `Program.Main` calling `MoxiSettingsService.LoadAsync()` after `MainWindow` construction, where asynchronous file I/O resumption (`ConfigureAwait(false)`) invoked `SettingsChanged` on a ThreadPool thread and `MainWindow.OnAppSettingsChanged` mutated WPF UI state (`MediaViewModel.SetNotchBackgroundHex` -> `SyncMediaPresentation`, `TimerViewModel.RefreshThemeBrushes`) outside the `Dispatcher`.
+  - Moved initial `EnsureLoadedAsync()` before `MainWindow` resolution in `Program.cs` (preserving single disk read and zero-flash `StartHiddenInTray` handle creation).
+  - Marshaled all UI/ViewModel updates in `MainWindow.OnAppSettingsChanged` and `MainWindow.OnEffectiveThemeChanged` onto the owning `Dispatcher`, guarded against window exit and dispatcher shutdown, and read the latest authoritative `MoxiSettingsService.Current` snapshot so older queued callbacks cannot overwrite newer settings.
+  - Updated `ThemeService.Apply` to deliver `EffectiveThemeChanged` on the UI `Dispatcher` after resource updates and skip work after dispatcher shutdown, and hardened `NotchViewModel` against shutdown races and stale queued snapshots.
+  - Added `_lifetimeCts` cancellation in `MainWindow.InitializeCoreAsync` and `ExitApplicationCoreAsync` so accepted shutdown cancels pending initialization and prevents post-exit service resurrection.
+  - Added 6 deterministic WPF integration tests in `StartupAndShutdownTests` (**735 total passing tests**).
+
 ### Added
 
 - **Premium Widget Management (Phase 12F.4)** (`SettingsWindow`, `SettingsWindow.xaml.cs`, `WidgetNavigationPreview`, `WidgetsSettingsViewModel`, `WidgetLayoutItemViewModel`, `SettingsSearchItem`, `WidgetsSettingsViewModelTests`):

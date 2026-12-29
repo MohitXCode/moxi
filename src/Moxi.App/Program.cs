@@ -91,31 +91,17 @@ public static class Program
         {
             var app = host.Services.GetRequiredService<App>();
             app.InitializeComponent();
+            var settingsSvcEarly = host.Services.GetRequiredService<MoxiSettingsService>();
+            var initialSettings = settingsSvcEarly.EnsureLoadedAsync().GetAwaiter().GetResult();
             var mainWindow = host.Services.GetRequiredService<MainWindow>();
             app.MainWindow = mainWindow;
-            var settingsSvcEarly = host.Services.GetRequiredService<MoxiSettingsService>();
-            var initialSettings = settingsSvcEarly.LoadAsync().GetAwaiter().GetResult();
             if (!isPreview && initialSettings.Behavior.StartHiddenInTray)
             {
                 // Create the native window handle and schedule async initialization on the WPF dispatcher
                 // so app.Run() pumps immediately without blocking or deadlocking on async I/O.
                 _ = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
                 _ = mainWindow.Dispatcher.InvokeAsync(
-                    async () =>
-                    {
-                        try
-                        {
-                            await mainWindow.EnsureInitializedAsync();
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            System.Diagnostics.Trace.TraceError($"Hidden startup initialization failed: {ex.GetType().Name}");
-                            if (!mainWindow.IsVisible)
-                            {
-                                mainWindow.Show();
-                            }
-                        }
-                    },
+                    () => _ = InitializeHiddenStartupAsync(mainWindow),
                     System.Windows.Threading.DispatcherPriority.Normal);
             }
             else
@@ -769,6 +755,22 @@ public static class Program
 
         public void Dispose()
         {
+        }
+    }
+
+    internal static async Task InitializeHiddenStartupAsync(MainWindow mainWindow)
+    {
+        try
+        {
+            await mainWindow.EnsureInitializedAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"Hidden startup initialization failed: {ex.GetType().Name}");
+            if (!mainWindow.IsVisible && !mainWindow.IsExiting)
+            {
+                mainWindow.Show();
+            }
         }
     }
 }

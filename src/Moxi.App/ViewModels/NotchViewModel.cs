@@ -81,10 +81,16 @@ public sealed partial class NotchViewModel : ObservableObject
         _settingsService.SettingsChanged += (_, settings) =>
         {
             var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is { HasShutdownStarted: true } or { HasShutdownFinished: true })
+            {
+                return;
+            }
+
             void Apply()
             {
-                HoverToExpand = settings.HoverToExpand;
-                Calendar.ApplySettings(settings);
+                var latest = _settingsService.IsLoaded ? _settingsService.Current : settings;
+                HoverToExpand = latest.HoverToExpand;
+                Calendar.ApplySettings(latest);
                 OnPropertyChanged(nameof(HoverDelayMs));
                 OnPropertyChanged(nameof(CollapseDelayMs));
                 OnPropertyChanged(nameof(ReduceMotion));
@@ -116,6 +122,11 @@ public sealed partial class NotchViewModel : ObservableObject
         _windowService.ReducedMotionChanged += (_, _) =>
         {
             var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is { HasShutdownStarted: true } or { HasShutdownFinished: true })
+            {
+                return;
+            }
+
             void Notify()
             {
                 OnPropertyChanged(nameof(ReduceMotion));
