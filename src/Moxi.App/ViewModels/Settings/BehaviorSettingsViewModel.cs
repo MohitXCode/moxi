@@ -23,6 +23,16 @@ public sealed record HorizontalPositionOption(HorizontalNotchPosition Position, 
     public override string ToString() => DisplayLabel;
 }
 
+public sealed record PreviewMonitorItem(
+    string DeviceName,
+    string Label,
+    double Left,
+    double Top,
+    double Width,
+    double Height,
+    bool IsSelected,
+    bool IsPrimary);
+
 /// <summary>
 /// Manages startup registration reconciliation, startup visibility, display selection,
 /// horizontal positioning, and fullscreen suppression bound to <see cref="MoxiSettingsService"/>.
@@ -33,12 +43,15 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     private readonly IStartupService _startupService;
     private readonly IPlatformWindowService _windowService;
     private readonly Action<Action> _uiDispatch;
+    private readonly TimeSpan _debounceDelay;
     private readonly object _stateSync = new();
 
     private BehaviorSettings _pendingBehavior;
     private string _pendingMonitorMode;
     private string? _pendingPreferredMonitor;
     private bool _pendingLaunchAtStartup;
+    private int? _pendingDebouncedOffset;
+    private CancellationTokenSource? _debounceCts;
     private bool _hasPending;
     private long _changeSeq;
     private Task _activeWrites = Task.CompletedTask;
@@ -56,6 +69,9 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     [ObservableProperty]
     private bool _hasStartupError;
+
+    [ObservableProperty]
+    private bool _isStartupWarning;
 
     [ObservableProperty]
     private bool _startHiddenInTray;
@@ -94,7 +110,8 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         MoxiSettingsService settingsService,
         IStartupService startupService,
         IPlatformWindowService windowService,
-        Action<Action>? uiDispatch = null)
+        Action<Action>? uiDispatch = null,
+        TimeSpan? debounceDelay = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         ArgumentNullException.ThrowIfNull(startupService);
@@ -104,6 +121,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         _startupService = startupService;
         _windowService = windowService;
         _uiDispatch = uiDispatch ?? DefaultUiDispatch;
+        _debounceDelay = debounceDelay ?? TimeSpan.FromMilliseconds(250);
 
         var current = _settingsService.Current;
         _pendingBehavior = current.Behavior;
@@ -141,8 +159,50 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public ObservableCollection<MonitorOptionItem> MonitorOptions { get; } = [];
 
+    public ObservableCollection<PreviewMonitorItem> PreviewMonitors { get; } = [];
+
+    public bool HasMultipleMonitors => PreviewMonitors.Count > 1;
+
     public bool IsSpecificMonitorSelected =>
         string.Equals(MonitorMode, DisplaySelectionPolicy.ModeSpecific, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsLeftPositionSelected
+    {
+        get => HorizontalPosition == HorizontalNotchPosition.Left;
+        set
+        {
+            if (value)
+            {
+                HorizontalPosition = HorizontalNotchPosition.Left;
+            }
+        }
+    }
+
+    public bool IsCenterPositionSelected
+    {
+        get => HorizontalPosition == HorizontalNotchPosition.Center;
+        set
+        {
+            if (value)
+            {
+                HorizontalPosition = HorizontalNotchPosition.Center;
+            }
+        }
+    }
+
+    public bool IsRightPositionSelected
+    {
+        get => HorizontalPosition == HorizontalNotchPosition.Right;
+        set
+        {
+            if (value)
+            {
+                HorizontalPosition = HorizontalNotchPosition.Right;
+            }
+        }
+    }
+
+    public bool CanResetPosition => HorizontalPosition != HorizontalNotchPosition.Center || HorizontalOffsetDip != 0;
 
     public bool CanEdit => !IsReadOnly;
 
@@ -158,24 +218,78 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public string HorizontalOffsetDisplay => HorizontalOffsetDip == 0 ? "0 DIP" : $"{HorizontalOffsetDip:+0;-0;0} DIP";
 
+    public string PreviewPositionSummary
+    {
+        get
+        {
+            var align = HorizontalPosition switch
+            {
+                HorizontalNotchPosition.Left => "Left",
+                HorizontalNotchPosition.Right => "Right",
+                _ => "Center",
+            };
+            return $"{align} · {HorizontalOffsetDisplay}";
+        }
+    }
+
+    public string PreviewDisplaySummary
+    {
+        get
+        {
+            var displays = _windowService.GetDisplays();
+            var resolved = ResolvePreviewDisplay(displays);
+            var index = -1;
+            for (var i = 0; i < displays.Count; i++)
+            {
+                if (string.Equals(displays[i].DeviceName, resolved.DeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            var scale = (int)Math.Round(resolved.EffectiveDpiScaleX * 100);
+            var label = index >= 0
+                ? $"Display {index + 1}{(resolved.IsPrimary ? " (Primary)" : string.Empty)}"
+                : "Synthetic display";
+            var suffix = IsPreferredMonitorMissing ? " · Fallback" : string.Empty;
+            return $"{label} — {(int)resolved.Width} × {(int)resolved.Height} · {scale}%{suffix}";
+        }
+    }
+
     /// <summary>
     /// Computes the horizontal preview coordinate using the shared <see cref="DisplaySelectionPolicy.CalculatePlacement"/>
-    /// formula mapped linearly onto the synthetic preview track width.
+    /// formula mapped linearly onto the synthetic preview track width for the resolved display.
     /// </summary>
     public double PreviewOffsetX
     {
         get
         {
-            var syntheticMonitor = new DisplayInfo("PREVIEW", IsPrimary: true, 1920, 1080, 1.0, 1.0, 0, 0);
+            var resolved = ResolvePreviewDisplay(_windowService.GetDisplays());
             const double hostWidth = 440.0;
             var placement = DisplaySelectionPolicy.CalculatePlacement(
-                syntheticMonitor,
+                resolved,
                 hostWidth,
                 hostHeightDip: 340.0,
                 HorizontalPosition,
                 HorizontalOffsetDip);
-            var usableHostRange = syntheticMonitor.DipWidth - hostWidth;
-            var ratio = usableHostRange > 0 ? Math.Clamp(placement.Left / usableHostRange, 0.0, 1.0) : 0.5;
+
+            if (resolved.DipWidth > 0 && resolved.DipWidth < hostWidth)
+            {
+                var centerRatio = Math.Clamp(
+                    ((placement.Left + (hostWidth / 2.0)) - resolved.DipLeft) / resolved.DipWidth,
+                    0.0,
+                    1.0);
+                return Math.Round(Math.Clamp(
+                    (centerRatio * PreviewTrackWidthDip) - (PreviewNotchWidthDip / 2.0),
+                    0.0,
+                    PreviewTrackWidthDip - PreviewNotchWidthDip), 2);
+            }
+
+            var usableHostRange = resolved.DipWidth - hostWidth;
+            var ratio = usableHostRange > 0
+                ? Math.Clamp((placement.Left - resolved.DipLeft) / usableHostRange, 0.0, 1.0)
+                : 0.5;
             return Math.Round(ratio * (PreviewTrackWidthDip - PreviewNotchWidthDip), 2);
         }
     }
@@ -197,7 +311,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         {
             lock (_stateSync)
             {
-                return _hasPending || _hasUnresolvedRollback || !_activeWrites.IsCompleted;
+                return _hasPending || _pendingDebouncedOffset.HasValue || _hasUnresolvedRollback || !_activeWrites.IsCompleted;
             }
         }
     }
@@ -212,6 +326,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         OnPropertyChanged(nameof(IsSpecificMonitorSelected));
         UpdateMissingMonitorFlag();
+        RefreshPreviewState();
         if (!_applying)
         {
             QueueUpdate(b => b, monitorMode: value);
@@ -221,6 +336,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     partial void OnPreferredMonitorDeviceNameChanged(string? value)
     {
         UpdateMissingMonitorFlag();
+        RefreshPreviewState();
         if (!_applying)
         {
             QueueUpdate(b => b, preferredMonitor: value);
@@ -245,6 +361,11 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     partial void OnHorizontalPositionChanged(HorizontalNotchPosition value)
     {
+        OnPropertyChanged(nameof(IsLeftPositionSelected));
+        OnPropertyChanged(nameof(IsCenterPositionSelected));
+        OnPropertyChanged(nameof(IsRightPositionSelected));
+        OnPropertyChanged(nameof(CanResetPosition));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
         if (!_applying)
         {
@@ -255,11 +376,13 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     partial void OnHorizontalOffsetDipChanged(int value)
     {
         OnPropertyChanged(nameof(HorizontalOffsetDisplay));
+        OnPropertyChanged(nameof(CanResetPosition));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
         if (!_applying)
         {
             var clamped = Math.Clamp(value, BehaviorSettings.MinHorizontalOffsetDip, BehaviorSettings.MaxHorizontalOffsetDip);
-            QueueUpdate(b => b with { HorizontalOffsetDip = clamped });
+            ScheduleDebouncedOffsetPersist(clamped);
         }
     }
 
@@ -274,6 +397,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         var result = _startupService.SetEnabled(value);
         StartupState = result.State;
         StartupStatusMessage = result.Message;
+        IsStartupWarning = result.State is StartupRegistrationState.OwnershipConflict or StartupRegistrationState.DisabledByUser or StartupRegistrationState.Stale;
         HasStartupError = !result.Succeeded;
 
         if (!result.Succeeded)
@@ -305,6 +429,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         var result = _startupService.GetState();
         StartupState = result.State;
         StartupStatusMessage = result.Message;
+        IsStartupWarning = result.State is StartupRegistrationState.OwnershipConflict or StartupRegistrationState.DisabledByUser or StartupRegistrationState.Stale;
         HasStartupError = !result.Succeeded || result.State is StartupRegistrationState.Stale or StartupRegistrationState.MissingExecutable;
 
         _applying = true;
@@ -343,11 +468,18 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         }
 
         UpdateMissingMonitorFlag();
+        RefreshPreviewState();
     }
 
     [RelayCommand]
     private void ResetPosition()
     {
+        CancelDebounce();
+        lock (_stateSync)
+        {
+            _pendingDebouncedOffset = null;
+        }
+
         _applying = true;
         try
         {
@@ -359,7 +491,12 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _applying = false;
         }
 
+        OnPropertyChanged(nameof(IsLeftPositionSelected));
+        OnPropertyChanged(nameof(IsCenterPositionSelected));
+        OnPropertyChanged(nameof(IsRightPositionSelected));
+        OnPropertyChanged(nameof(CanResetPosition));
         OnPropertyChanged(nameof(HorizontalOffsetDisplay));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
         QueueUpdate(b => b with
         {
@@ -378,6 +515,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     public async Task<bool> ConfirmResetBehaviorAsync()
     {
         IsResetConfirmationVisible = false;
+        CancelDebounce();
 
         // Capture prior owned OS state before removing startup registration.
         var priorOsEnabled = _startupService.GetState().State == StartupRegistrationState.Enabled;
@@ -386,6 +524,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         StartupStatusMessage = startupResult.Succeeded
             ? "Startup registration is off."
             : startupResult.Message;
+        IsStartupWarning = startupResult.State is StartupRegistrationState.OwnershipConflict or StartupRegistrationState.DisabledByUser or StartupRegistrationState.Stale;
         HasStartupError = !startupResult.Succeeded;
 
         if (startupResult.Succeeded)
@@ -412,12 +551,19 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         }
 
         OnPropertyChanged(nameof(IsSpecificMonitorSelected));
+        OnPropertyChanged(nameof(IsLeftPositionSelected));
+        OnPropertyChanged(nameof(IsCenterPositionSelected));
+        OnPropertyChanged(nameof(IsRightPositionSelected));
+        OnPropertyChanged(nameof(CanResetPosition));
         OnPropertyChanged(nameof(HorizontalOffsetDisplay));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
         UpdateMissingMonitorFlag();
+        RefreshPreviewState();
 
         lock (_stateSync)
         {
+            _pendingDebouncedOffset = null;
             _pendingBehavior = new BehaviorSettings { StartupOptInConfirmed = keepStartup };
             _pendingMonitorMode = DisplaySelectionPolicy.ModePrimary;
             _pendingPreferredMonitor = null;
@@ -431,9 +577,21 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public async Task<bool> FlushPendingAsync()
     {
+        CancelDebounce();
+
+        int? debouncedOffset;
         Task prior;
         lock (_stateSync)
         {
+            debouncedOffset = _pendingDebouncedOffset;
+            _pendingDebouncedOffset = null;
+            if (debouncedOffset.HasValue)
+            {
+                _pendingBehavior = BehaviorValidator.Normalize(_pendingBehavior with { HorizontalOffsetDip = debouncedOffset.Value });
+                _hasPending = true;
+                _changeSeq++;
+            }
+
             prior = _activeWrites;
         }
 
@@ -485,6 +643,8 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     public SettingsReconciliationResult DiscardPendingChanges()
     {
+        CancelDebounce();
+
         bool? osToRestore;
         lock (_stateSync)
         {
@@ -493,6 +653,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _pendingMonitorMode = authoritative.MonitorMode;
             _pendingPreferredMonitor = authoritative.PreferredMonitorDeviceName;
             _pendingLaunchAtStartup = authoritative.LaunchAtStartup;
+            _pendingDebouncedOffset = null;
             _hasPending = false;
             _changeSeq++;
             osToRestore = _rollbackStartupOsState;
@@ -571,6 +732,115 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                 OnPropertyChanged(nameof(HasPendingChanges));
             }
         });
+    }
+
+    private void ScheduleDebouncedOffsetPersist(int offsetDip)
+    {
+        CancellationToken token;
+        lock (_stateSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _pendingDebouncedOffset = offsetDip;
+            _debounceCts?.Cancel();
+            _debounceCts?.Dispose();
+            _debounceCts = new CancellationTokenSource();
+            token = _debounceCts.Token;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(_debounceDelay, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                int? offsetToCommit;
+                lock (_stateSync)
+                {
+                    if (_disposed || !_pendingDebouncedOffset.HasValue)
+                    {
+                        return;
+                    }
+
+                    offsetToCommit = _pendingDebouncedOffset;
+                    _pendingDebouncedOffset = null;
+                    _pendingBehavior = BehaviorValidator.Normalize(_pendingBehavior with { HorizontalOffsetDip = offsetToCommit.Value });
+                    _hasPending = true;
+                    _changeSeq++;
+                }
+
+                await TrackWriteAsync(PersistCoreAsync).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer slider tick, FlushPendingAsync, DiscardPendingChanges, or Dispose.
+            }
+        });
+    }
+
+    private void CancelDebounce()
+    {
+        lock (_stateSync)
+        {
+            _debounceCts?.Cancel();
+            _debounceCts?.Dispose();
+            _debounceCts = null;
+        }
+    }
+
+    private DisplayInfo ResolvePreviewDisplay(IReadOnlyList<DisplayInfo> displays)
+    {
+        var resolved = DisplaySelectionPolicy.ResolveDisplay(displays, MonitorMode, PreferredMonitorDeviceName);
+        return resolved ?? new DisplayInfo("PREVIEW", IsPrimary: true, 1920, 1080, 1.0, 1.0, 0, 0);
+    }
+
+    private void RefreshPreviewState()
+    {
+        var displays = _windowService.GetDisplays();
+        var resolved = ResolvePreviewDisplay(displays);
+
+        PreviewMonitors.Clear();
+        if (displays.Count > 1)
+        {
+            double minX = displays.Min(d => d.DipLeft);
+            double minY = displays.Min(d => d.DipTop);
+            double maxX = displays.Max(d => d.DipLeft + d.DipWidth);
+            double maxY = displays.Max(d => d.DipTop + d.DipHeight);
+            var spanX = Math.Max(1.0, maxX - minX);
+            var spanY = Math.Max(1.0, maxY - minY);
+            const double stripW = 240.0;
+            const double stripH = 34.0;
+            var scale = Math.Min(stripW / spanX, stripH / spanY);
+            var offsetX = (stripW - (spanX * scale)) / 2.0;
+            var offsetY = (stripH - (spanY * scale)) / 2.0;
+
+            for (var i = 0; i < displays.Count; i++)
+            {
+                var d = displays[i];
+                var isSelected = string.Equals(d.DeviceName, resolved.DeviceName, StringComparison.OrdinalIgnoreCase);
+                PreviewMonitors.Add(new PreviewMonitorItem(
+                    d.DeviceName,
+                    $"{i + 1}",
+                    Math.Round(offsetX + ((d.DipLeft - minX) * scale), 1),
+                    Math.Round(offsetY + ((d.DipTop - minY) * scale), 1),
+                    Math.Max(16.0, Math.Round((d.DipWidth * scale) - 2.0, 1)),
+                    Math.Max(10.0, Math.Round((d.DipHeight * scale) - 2.0, 1)),
+                    isSelected,
+                    d.IsPrimary));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasMultipleMonitors));
+        OnPropertyChanged(nameof(PreviewDisplaySummary));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
+        OnPropertyChanged(nameof(PreviewOffsetX));
     }
 
     private void QueueUpdate(
@@ -786,9 +1056,15 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         }
 
         OnPropertyChanged(nameof(IsSpecificMonitorSelected));
+        OnPropertyChanged(nameof(IsLeftPositionSelected));
+        OnPropertyChanged(nameof(IsCenterPositionSelected));
+        OnPropertyChanged(nameof(IsRightPositionSelected));
+        OnPropertyChanged(nameof(CanResetPosition));
         OnPropertyChanged(nameof(HorizontalOffsetDisplay));
+        OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
         UpdateMissingMonitorFlag();
+        RefreshPreviewState();
     }
 
     public void Dispose()
@@ -801,6 +1077,9 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             }
 
             _disposed = true;
+            _debounceCts?.Cancel();
+            _debounceCts?.Dispose();
+            _debounceCts = null;
         }
 
         _settingsService.SettingsChanged -= OnSettingsChanged;
