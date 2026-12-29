@@ -426,6 +426,166 @@ public sealed class BehaviorAndShortcutsViewModelTests
         Assert.Equal(ShortcutGesture.DefaultToggleExpand, reg.LastApplied?.Gesture);
     }
 
+    [Fact]
+    public async Task BehaviorViewModel_HorizontalOffsetSlider_DebouncesRapidUpdatesAndPersistsFinalValue()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new BehaviorSettingsViewModel(
+            service,
+            new FakeStartupService(),
+            new FakeWindowService(),
+            a => a(),
+            debounceDelay: TimeSpan.FromMilliseconds(40));
+
+        vm.HorizontalOffsetDip = 20;
+        vm.HorizontalOffsetDip = 40;
+        vm.HorizontalOffsetDip = 80;
+        vm.HorizontalOffsetDip = 120;
+
+        Assert.True(vm.HasPendingChanges);
+        Assert.Equal("+120 DIP", vm.HorizontalOffsetDisplay);
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal(120, service.Current.Behavior.HorizontalOffsetDip);
+        Assert.Equal(1, store.SaveCount);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_SegmentedPositionSelection_UpdatesPreviewAndAlignment()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new BehaviorSettingsViewModel(service, new FakeStartupService(), new FakeWindowService(), a => a());
+
+        Assert.True(vm.IsCenterPositionSelected);
+        Assert.False(vm.CanResetPosition);
+
+        vm.IsLeftPositionSelected = true;
+        Assert.Equal(HorizontalNotchPosition.Left, vm.HorizontalPosition);
+        Assert.True(vm.CanResetPosition);
+        Assert.Equal("Left · 0 DIP", vm.PreviewPositionSummary);
+        Assert.Equal(0.0, vm.PreviewOffsetX);
+
+        vm.IsRightPositionSelected = true;
+        Assert.Equal(HorizontalNotchPosition.Right, vm.HorizontalPosition);
+        Assert.Equal("Right · 0 DIP", vm.PreviewPositionSummary);
+        Assert.Equal(BehaviorSettingsViewModel.PreviewTrackWidthDip - BehaviorSettingsViewModel.PreviewNotchWidthDip, vm.PreviewOffsetX);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_MultiMonitorAndReconnection_ReflectsResolvedDisplayInPreview()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings
+        {
+            MonitorMode = DisplaySelectionPolicy.ModeSpecific,
+            PreferredMonitorDeviceName = @"\\.\DISPLAY2",
+        });
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var windowSvc = new MutableWindowService(
+        [
+            new(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0, 0, 0),
+        ]);
+        using var vm = new BehaviorSettingsViewModel(service, new FakeStartupService(), windowSvc, a => a());
+
+        Assert.False(vm.HasMultipleMonitors);
+        Assert.True(vm.IsPreferredMonitorMissing);
+        Assert.Contains("Fallback", vm.PreviewDisplaySummary);
+
+        windowSvc.SetDisplays(
+        [
+            new(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0, 0, 0),
+            new(@"\\.\DISPLAY2", false, 1280, 720, 1.25, 1.25, -1280, 0),
+        ]);
+        vm.RefreshMonitors();
+
+        Assert.True(vm.HasMultipleMonitors);
+        Assert.False(vm.IsPreferredMonitorMissing);
+        Assert.Equal(2, vm.PreviewMonitors.Count);
+        Assert.True(vm.PreviewMonitors[1].IsSelected);
+        Assert.Contains("Display 2", vm.PreviewDisplaySummary);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_LiveRecordingModifiers_UpdatesAndClearsOnCancel()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new ShortcutsSettingsViewModel(service, new FakeShortcutService(), a => a());
+
+        vm.BeginRecording(ShortcutAction.TogglePin);
+        Assert.True(vm.IsRecording);
+        Assert.Equal("Toggle pin", vm.RecordingActionTitle);
+
+        vm.UpdateRecordingModifiers(ShortcutModifiers.Control | ShortcutModifiers.Shift);
+        Assert.True(vm.HasRecordingModifiers);
+        Assert.Equal("Ctrl + Shift + …", vm.RecordingModifiersText);
+
+        vm.CancelRecording();
+        Assert.False(vm.IsRecording);
+        Assert.False(vm.HasRecordingModifiers);
+        Assert.Equal(string.Empty, vm.RecordingModifiersText);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_AccessibleStatusAndStateLabels_ReflectBindingState()
+    {
+        var store = new FakeSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+        using var vm = new ShortcutsSettingsViewModel(service, new FakeShortcutService(), a => a());
+
+        var toggle = vm.Items.First(i => i.Action == ShortcutAction.ToggleExpand);
+        Assert.True(toggle.IsActive);
+        Assert.Equal("Active", toggle.StateLabel);
+        Assert.Contains("Ctrl+Alt+Space, active", toggle.AccessibleStatus);
+
+        var visibility = vm.Items.First(i => i.Action == ShortcutAction.ToggleVisibility);
+        Assert.True(visibility.IsUnassigned);
+        Assert.Equal("Not assigned", visibility.StateLabel);
+        Assert.Contains("Not assigned", visibility.AccessibleStatus);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_ConfirmResetShortcuts_PartialFailure_PreservesPreviousBindings()
+    {
+        var custom = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Shift, 0x4B);
+        var initial = new MoxiSettings
+        {
+            Shortcuts = new ShortcutSettings
+            {
+                Bindings =
+                [
+                    new(ShortcutAction.ToggleExpand, custom, IsEnabled: true),
+                    new(ShortcutAction.ToggleVisibility, null, IsEnabled: true),
+                    new(ShortcutAction.TogglePin, null, IsEnabled: true),
+                    new(ShortcutAction.OpenSettings, null, IsEnabled: true),
+                ],
+            },
+        };
+        var store = new FakeSettingsStore(initial);
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var reg = new FakeShortcutService();
+        _ = reg.ApplyAll(initial.Shortcuts);
+        reg.RejectAction = ShortcutAction.ToggleExpand;
+        using var vm = new ShortcutsSettingsViewModel(service, reg, a => a());
+
+        var ok = await vm.ConfirmResetShortcutsAsync();
+
+        Assert.False(ok);
+        var toggle = vm.Items.First(i => i.Action == ShortcutAction.ToggleExpand);
+        Assert.Equal(custom, toggle.Gesture);
+        Assert.True(toggle.HasError);
+        Assert.Equal(custom, reg.AppliedByAction[ShortcutAction.ToggleExpand].Gesture);
+    }
+
     private sealed class InMemoryStartupRegistry : IStartupRegistryStore
     {
         public StartupRegistryEntry? RunEntry { get; set; }
@@ -492,6 +652,7 @@ public sealed class BehaviorAndShortcutsViewModelTests
         public bool RejectNext { get; set; }
         public ShortcutAction? RejectAction { get; set; }
         public ShortcutBinding? LastApplied { get; private set; }
+        public Dictionary<ShortcutAction, ShortcutBinding> AppliedByAction { get; } = [];
         public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses { get; } = new Dictionary<ShortcutAction, ShortcutRegistrationStatus>();
 
         public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding)
@@ -509,6 +670,7 @@ public sealed class BehaviorAndShortcutsViewModelTests
             }
 
             LastApplied = binding;
+            AppliedByAction[binding.Action] = binding;
             return new ShortcutRegistrationStatus(
                 binding.Action,
                 OperationSucceeded: true,
@@ -524,5 +686,31 @@ public sealed class BehaviorAndShortcutsViewModelTests
 
         public string GetDisplayGesture(ShortcutAction action) => LastApplied?.Gesture?.DisplayText ?? string.Empty;
         public void Dispose() { }
+    }
+
+    private sealed class CountingSettingsStore(MoxiSettings initial) : ISettingsStore
+    {
+        private MoxiSettings _settings = initial;
+        public int SaveCount { get; private set; }
+        public Task<MoxiSettings> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(_settings);
+        public Task SaveAsync(MoxiSettings settings, CancellationToken cancellationToken = default)
+        {
+            SaveCount++;
+            _settings = settings;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MutableWindowService(IReadOnlyList<DisplayInfo> displays) : IPlatformWindowService
+    {
+        private IReadOnlyList<DisplayInfo> _displays = displays;
+        public event EventHandler? DisplaySettingsChanged { add { } remove { } }
+        public event EventHandler? SystemSuspended { add { } remove { } }
+        public event EventHandler? SystemResumed { add { } remove { } }
+        public event EventHandler? SessionLocked { add { } remove { } }
+        public event EventHandler? SessionUnlocked { add { } remove { } }
+        public void SetDisplays(IReadOnlyList<DisplayInfo> displays) => _displays = displays;
+        public IReadOnlyList<DisplayInfo> GetDisplays() => _displays;
+        public bool ShouldReduceMotion() => false;
     }
 }
