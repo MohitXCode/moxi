@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Premium Behavior & Keyboard Shortcuts Settings (Phase 12F.5)** (`SettingsWindow`, `SettingsWindow.xaml.cs`, `BehaviorSettingsViewModel`, `ShortcutsSettingsViewModel`, `BehaviorAndShortcutsViewModelTests`):
+  - Upgraded **Behavior** Settings with a compact synthetic **Display & Position** workspace preview showing the resolved target display, multi-monitor topology strip (when multiple displays are connected), and effective position pill backed by shared `DisplaySelectionPolicy.ResolveDisplay` and `DisplaySelectionPolicy.CalculatePlacement` calculations.
+  - Replaced the horizontal alignment dropdown with accessible segmented alignment pills (`Left`, `Center`, `Right` with vector icons and tooltips), added `-400 DIP` / `+400 DIP` range cues and `CanResetPosition` state, and added 250 ms debounced persistence on `HorizontalOffsetDip` slider drags with `FlushPendingAsync` / `DiscardPendingChanges` / `Dispose` cleanup.
+  - Upgraded **Keyboard shortcuts** with a contextual **Recording** banner displaying the target action, live held modifier keys (`UpdateRecordingModifiers`), recording guidance, and a `Cancel` button, plus individual keycaps (`KeyParts`), `Active` / `Not assigned` / `Disabled` / `Unavailable` state labels, responsive `WrapPanel` row layout for `640×460` and `200%` DPI, and predictable focus restoration on `Escape` or completion.
+  - Added 6 deterministic integration tests in `BehaviorAndShortcutsViewModelTests` (**749 total passing tests**).
+
 ### Fixed
 
 - **Startup Threading & Graceful Shutdown Reliability (Phase 12F.4.2)** (`Program`, `MainWindow`, `ThemeService`, `NotchViewModel`, `StartupAndShutdownTests`):

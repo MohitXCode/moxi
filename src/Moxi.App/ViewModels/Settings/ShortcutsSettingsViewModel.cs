@@ -55,10 +55,34 @@ public sealed partial class ShortcutItemViewModel : ObservableObject
 
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
+    public bool IsActive => IsEnabled && HasGesture && !IsUnavailable && !IsRecording;
+
+    public bool IsUnassigned => !HasGesture && !IsRecording;
+
+    public string StateLabel => IsRecording
+        ? "Recording…"
+        : IsUnavailable
+            ? "Unavailable"
+            : !IsEnabled
+                ? "Disabled"
+                : HasGesture
+                    ? "Active"
+                    : "Not assigned";
+
+    public string AccessibleStatus => IsRecording
+        ? $"{Title}: Recording shortcut. Press a key combination with Ctrl, Alt, Win, or F1 to F24, or press Escape to cancel."
+        : IsUnavailable
+            ? $"{Title}: {(Gesture is not null ? Gesture.DisplayText : "Not assigned")}, unavailable. {ErrorMessage}"
+            : !IsEnabled
+                ? $"{Title}: {(Gesture is not null ? Gesture.DisplayText : "Not assigned")}, disabled."
+                : Gesture is not null
+                    ? $"{Title}: {Gesture.DisplayText}, active."
+                    : $"{Title}: Not assigned.";
+
     public IReadOnlyList<string> KeyParts => Gesture is not null ? Gesture.KeyParts : [];
 
     public string StatusDisplay => IsRecording
-        ? "Press a shortcut…"
+        ? "Press keys…"
         : !IsEnabled
             ? "Disabled"
             : Gesture is not null
@@ -68,15 +92,43 @@ public sealed partial class ShortcutItemViewModel : ObservableObject
     partial void OnGestureChanged(ShortcutGesture? value)
     {
         OnPropertyChanged(nameof(HasGesture));
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(IsUnassigned));
         OnPropertyChanged(nameof(KeyParts));
         OnPropertyChanged(nameof(StatusDisplay));
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(AccessibleStatus));
     }
 
-    partial void OnIsEnabledChanged(bool value) => OnPropertyChanged(nameof(StatusDisplay));
+    partial void OnIsEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(StatusDisplay));
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(AccessibleStatus));
+    }
 
-    partial void OnIsRecordingChanged(bool value) => OnPropertyChanged(nameof(StatusDisplay));
+    partial void OnIsRecordingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(IsUnassigned));
+        OnPropertyChanged(nameof(StatusDisplay));
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(AccessibleStatus));
+    }
 
-    partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnIsUnavailableChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(AccessibleStatus));
+    }
+
+    partial void OnErrorMessageChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(AccessibleStatus));
+    }
 }
 
 /// <summary>
@@ -102,6 +154,9 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     private ShortcutAction? _recordingAction;
 
     [ObservableProperty]
+    private string _recordingModifiersText = string.Empty;
+
+    [ObservableProperty]
     private string? _saveError;
 
     [ObservableProperty]
@@ -112,6 +167,11 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     private bool _isResetConfirmationVisible;
+
+    [ObservableProperty]
+    private string? _announcementMessage;
+
+    public event EventHandler<string>? AnnouncementRaised;
 
     public ShortcutsSettingsViewModel(
         MoxiSettingsService settingsService,
@@ -145,6 +205,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     public bool IsRecording => RecordingAction.HasValue;
 
+    public string RecordingActionTitle => RecordingAction is { } action ? GetItem(action).Title : string.Empty;
+
+    public bool HasRecordingModifiers => !string.IsNullOrEmpty(RecordingModifiersText);
+
     public bool CanEdit => !IsReadOnly;
 
     public bool HasSaveError => !string.IsNullOrEmpty(SaveError);
@@ -173,7 +237,13 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
     }
 
-    partial void OnRecordingActionChanged(ShortcutAction? value) => OnPropertyChanged(nameof(IsRecording));
+    partial void OnRecordingActionChanged(ShortcutAction? value)
+    {
+        OnPropertyChanged(nameof(IsRecording));
+        OnPropertyChanged(nameof(RecordingActionTitle));
+    }
+
+    partial void OnRecordingModifiersTextChanged(string value) => OnPropertyChanged(nameof(HasRecordingModifiers));
 
     partial void OnSaveErrorChanged(string? value) => OnPropertyChanged(nameof(HasSaveError));
 
@@ -198,18 +268,63 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             }
         }
 
+        RecordingModifiersText = string.Empty;
         RecordingAction = action;
+        RaiseAnnouncement($"Recording shortcut for {GetItem(action).Title}. Press a key combination with Ctrl, Alt, Win, or F1 to F24, or press Escape to cancel.");
     }
 
     [RelayCommand]
     public void CancelRecording()
     {
+        var wasRecording = IsRecording;
         foreach (var item in Items)
         {
             item.IsRecording = false;
         }
 
+        RecordingModifiersText = string.Empty;
         RecordingAction = null;
+        if (wasRecording)
+        {
+            RaiseAnnouncement("Shortcut recording cancelled.");
+        }
+    }
+
+    public void UpdateRecordingModifiers(ShortcutModifiers modifiers)
+    {
+        if (!IsRecording)
+        {
+            return;
+        }
+
+        if (modifiers == ShortcutModifiers.None)
+        {
+            RecordingModifiersText = string.Empty;
+            return;
+        }
+
+        var parts = new List<string>(4);
+        if (modifiers.HasFlag(ShortcutModifiers.Control))
+        {
+            parts.Add("Ctrl");
+        }
+
+        if (modifiers.HasFlag(ShortcutModifiers.Alt))
+        {
+            parts.Add("Alt");
+        }
+
+        if (modifiers.HasFlag(ShortcutModifiers.Shift))
+        {
+            parts.Add("Shift");
+        }
+
+        if (modifiers.HasFlag(ShortcutModifiers.Win))
+        {
+            parts.Add("Win");
+        }
+
+        RecordingModifiersText = $"{string.Join(" + ", parts)} + …";
     }
 
     /// <summary>
@@ -232,6 +347,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         if (!validation.IsValid)
         {
             item.ErrorMessage = validation.ErrorMessage;
+            RaiseAnnouncement(validation.ErrorMessage ?? "Invalid shortcut.");
             return false;
         }
 
@@ -247,8 +363,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 {
                     if (!_disposed)
                     {
-                        item.ErrorMessage = status.ErrorMessage ?? "Could not register this shortcut.";
+                        var message = status.ErrorMessage ?? "Could not register this shortcut.";
+                        item.ErrorMessage = message;
                         item.IsUnavailable = !status.IsRegistered;
+                        RaiseAnnouncement(message);
                     }
                 });
                 return false;
@@ -294,6 +412,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 item.ErrorMessage = null;
                 item.IsUnavailable = false;
                 ApplySnapshot(nextSettings);
+                RaiseAnnouncement($"{item.Title} shortcut set to {gesture.DisplayText}.");
             }
         });
         return true;
@@ -806,6 +925,12 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         return tcs.Task;
     }
 
+    private void RaiseAnnouncement(string message)
+    {
+        AnnouncementMessage = message;
+        AnnouncementRaised?.Invoke(this, message);
+    }
+
     private void OnSettingsChanged(object? sender, MoxiSettings settings)
     {
         lock (_stateSync)
@@ -818,10 +943,15 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         _uiDispatch(() =>
         {
-            if (!_disposed)
+            lock (_stateSync)
             {
-                ApplySnapshot(settings.Shortcuts);
+                if (_disposed || _hasPending)
+                {
+                    return;
+                }
             }
+
+            ApplySnapshot(settings.Shortcuts);
         });
     }
 
