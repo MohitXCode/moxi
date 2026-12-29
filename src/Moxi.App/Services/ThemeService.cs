@@ -92,22 +92,38 @@ public sealed class ThemeService : IDisposable
         var app = Application.Current;
         if (app is not null)
         {
+            if (app.Dispatcher.HasShutdownStarted || app.Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
             void ApplyResources()
             {
-                if (isHighContrast)
+                if (_disposed || app.Dispatcher.HasShutdownStarted || app.Dispatcher.HasShutdownFinished)
                 {
-                    ApplyHighContrastBrushes(app.Resources);
                     return;
                 }
 
-                if (notchChanged)
+                if (isHighContrast)
                 {
-                    ApplyNotchBrushes(app.Resources, normalized, bgAlpha);
+                    ApplyHighContrastBrushes(app.Resources);
+                }
+                else
+                {
+                    if (notchChanged)
+                    {
+                        ApplyNotchBrushes(app.Resources, normalized, bgAlpha);
+                    }
+
+                    if (settingsChanged)
+                    {
+                        ApplySettingsBrushes(app.Resources, normalized, isDark);
+                    }
                 }
 
-                if (settingsChanged)
+                if (themeChanged)
                 {
-                    ApplySettingsBrushes(app.Resources, normalized, isDark);
+                    EffectiveThemeChanged?.Invoke(this, isDark);
                 }
             }
 
@@ -120,8 +136,7 @@ public sealed class ThemeService : IDisposable
                 _ = app.Dispatcher.BeginInvoke(ApplyResources);
             }
         }
-
-        if (themeChanged)
+        else if (themeChanged)
         {
             EffectiveThemeChanged?.Invoke(this, isDark);
         }

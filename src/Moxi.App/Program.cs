@@ -91,10 +91,10 @@ public static class Program
         {
             var app = host.Services.GetRequiredService<App>();
             app.InitializeComponent();
+            var settingsSvcEarly = host.Services.GetRequiredService<MoxiSettingsService>();
+            var initialSettings = settingsSvcEarly.EnsureLoadedAsync().GetAwaiter().GetResult();
             var mainWindow = host.Services.GetRequiredService<MainWindow>();
             app.MainWindow = mainWindow;
-            var settingsSvcEarly = host.Services.GetRequiredService<MoxiSettingsService>();
-            var initialSettings = settingsSvcEarly.LoadAsync().GetAwaiter().GetResult();
             if (!isPreview && initialSettings.Behavior.StartHiddenInTray)
             {
                 // Create the native window handle and schedule async initialization on the WPF dispatcher
