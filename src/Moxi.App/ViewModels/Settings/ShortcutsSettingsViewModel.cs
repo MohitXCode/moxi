@@ -147,6 +147,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     private bool _hasPending;
     private bool _hasUnresolvedRollback;
     private long _changeSeq;
+    private long _settingsEventSeq;
     private Task _activeWrites = Task.CompletedTask;
     private bool _disposed;
 
@@ -933,19 +934,27 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     private void OnSettingsChanged(object? sender, MoxiSettings settings)
     {
+        long seqAtQueue;
+        long eventSeq;
         lock (_stateSync)
         {
             if (_hasPending)
             {
                 return;
             }
+
+            seqAtQueue = _changeSeq;
+            eventSeq = ++_settingsEventSeq;
         }
 
         _uiDispatch(() =>
         {
             lock (_stateSync)
             {
-                if (_disposed || _hasPending)
+                if (_disposed
+                    || _hasPending
+                    || _changeSeq != seqAtQueue
+                    || _settingsEventSeq != eventSeq)
                 {
                     return;
                 }

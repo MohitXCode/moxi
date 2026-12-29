@@ -55,6 +55,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     private CancellationTokenSource? _debounceCts;
     private bool _hasPending;
     private long _changeSeq;
+    private long _settingsEventSeq;
     private Task _activeWrites = Task.CompletedTask;
     private IReadOnlyList<DisplayInfo> _cachedDisplays = [];
     private bool _applying;
@@ -750,6 +751,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             }
 
             _pendingDebouncedOffset = offsetDip;
+            _changeSeq++;
             _debounceCts?.Cancel();
             _debounceCts?.Dispose();
             _debounceCts = new CancellationTokenSource();
@@ -811,7 +813,6 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         var displays = _cachedDisplays;
         var resolved = ResolvePreviewDisplay(displays);
 
-        PreviewMonitors.Clear();
         if (displays.Count > 1)
         {
             double minX = displays.Min(d => d.DipLeft);
@@ -826,11 +827,17 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             var offsetX = (stripW - (spanX * scale)) / 2.0;
             var offsetY = (stripH - (spanY * scale)) / 2.0;
 
+            var canUpdateInPlace = PreviewMonitors.Count == displays.Count;
+            if (!canUpdateInPlace)
+            {
+                PreviewMonitors.Clear();
+            }
+
             for (var i = 0; i < displays.Count; i++)
             {
                 var d = displays[i];
                 var isSelected = string.Equals(d.DeviceName, resolved.DeviceName, StringComparison.OrdinalIgnoreCase);
-                PreviewMonitors.Add(new PreviewMonitorItem(
+                var item = new PreviewMonitorItem(
                     d.DeviceName,
                     $"{i + 1}",
                     Math.Round(offsetX + ((d.DipLeft - minX) * scale), 1),
@@ -838,8 +845,24 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                     Math.Max(16.0, Math.Round((d.DipWidth * scale) - 2.0, 1)),
                     Math.Max(10.0, Math.Round((d.DipHeight * scale) - 2.0, 1)),
                     isSelected,
-                    d.IsPrimary));
+                    d.IsPrimary);
+
+                if (canUpdateInPlace)
+                {
+                    if (!Equals(PreviewMonitors[i], item))
+                    {
+                        PreviewMonitors[i] = item;
+                    }
+                }
+                else
+                {
+                    PreviewMonitors.Add(item);
+                }
             }
+        }
+        else if (PreviewMonitors.Count > 0)
+        {
+            PreviewMonitors.Clear();
         }
 
         OnPropertyChanged(nameof(HasMultipleMonitors));
@@ -997,19 +1020,28 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     private void OnSettingsChanged(object? sender, MoxiSettings settings)
     {
+        long seqAtQueue;
+        long eventSeq;
         lock (_stateSync)
         {
             if (_hasPending || _pendingDebouncedOffset.HasValue)
             {
                 return;
             }
+
+            seqAtQueue = _changeSeq;
+            eventSeq = ++_settingsEventSeq;
         }
 
         _uiDispatch(() =>
         {
             lock (_stateSync)
             {
-                if (_disposed || _hasPending || _pendingDebouncedOffset.HasValue)
+                if (_disposed
+                    || _hasPending
+                    || _pendingDebouncedOffset.HasValue
+                    || _changeSeq != seqAtQueue
+                    || _settingsEventSeq != eventSeq)
                 {
                     return;
                 }
