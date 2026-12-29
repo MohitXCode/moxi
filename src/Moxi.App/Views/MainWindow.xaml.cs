@@ -26,8 +26,8 @@ namespace Moxi.App.Views;
 
 public partial class MainWindow : Window
 {
-    private const double HostWidthDip = 440;
-    private const double HostHeightDip = 340;
+    private const double HostWidthDip = NotchGeometrySpec.DefaultHostWidthDip;
+    private const double HostHeightDip = NotchGeometrySpec.DefaultHostHeightDip;
 
     private const double CollapsedWidth = NotchGeometrySpec.DefaultCollapsedWidth;
     private const double CollapsedHeight = NotchGeometrySpec.DefaultCollapsedHeight;

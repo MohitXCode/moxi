@@ -1784,6 +1784,10 @@
 
           <TextBlock Text="Keyboard shortcuts" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
           <TextBlock Text="Customize global Windows shortcuts. Moxi only listens while recording." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap" />
+          <TextBlock x:Name="ShortcutsAnnouncementText"
+                     Text="{Binding AnnouncementMessage}"
+                     AutomationProperties.LiveSetting="Polite"
+                     Width="1" Height="1" Opacity="0" IsHitTestVisible="False" Focusable="False" />
 
           <!-- Contextual recording prompt -->
           <Border Margin="0,0,0,14"

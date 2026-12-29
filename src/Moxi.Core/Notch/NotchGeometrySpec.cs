@@ -29,6 +29,8 @@ public readonly record struct NotchGeometryMetrics(
 /// </summary>
 public static class NotchGeometrySpec
 {
+    public const double DefaultHostWidthDip = 440.0;
+    public const double DefaultHostHeightDip = 340.0;
     public const double DefaultShoulderWidth = 16.0;
     public const double DefaultCollapsedWidth = AppearanceSettings.DefaultCollapsedWidth;
     public const double DefaultCollapsedHeight = AppearanceSettings.DefaultCollapsedHeight;

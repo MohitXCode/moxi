@@ -168,6 +168,11 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     [ObservableProperty]
     private bool _isResetConfirmationVisible;
 
+    [ObservableProperty]
+    private string? _announcementMessage;
+
+    public event EventHandler<string>? AnnouncementRaised;
+
     public ShortcutsSettingsViewModel(
         MoxiSettingsService settingsService,
         IShortcutRegistrationService? registrationService = null,
@@ -265,11 +270,13 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         RecordingModifiersText = string.Empty;
         RecordingAction = action;
+        RaiseAnnouncement($"Recording shortcut for {GetItem(action).Title}. Press a key combination with Ctrl, Alt, Win, or F1 to F24, or press Escape to cancel.");
     }
 
     [RelayCommand]
     public void CancelRecording()
     {
+        var wasRecording = IsRecording;
         foreach (var item in Items)
         {
             item.IsRecording = false;
@@ -277,6 +284,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         RecordingModifiersText = string.Empty;
         RecordingAction = null;
+        if (wasRecording)
+        {
+            RaiseAnnouncement("Shortcut recording cancelled.");
+        }
     }
 
     public void UpdateRecordingModifiers(ShortcutModifiers modifiers)
@@ -336,6 +347,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         if (!validation.IsValid)
         {
             item.ErrorMessage = validation.ErrorMessage;
+            RaiseAnnouncement(validation.ErrorMessage ?? "Invalid shortcut.");
             return false;
         }
 
@@ -351,8 +363,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 {
                     if (!_disposed)
                     {
-                        item.ErrorMessage = status.ErrorMessage ?? "Could not register this shortcut.";
+                        var message = status.ErrorMessage ?? "Could not register this shortcut.";
+                        item.ErrorMessage = message;
                         item.IsUnavailable = !status.IsRegistered;
+                        RaiseAnnouncement(message);
                     }
                 });
                 return false;
@@ -398,6 +412,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 item.ErrorMessage = null;
                 item.IsUnavailable = false;
                 ApplySnapshot(nextSettings);
+                RaiseAnnouncement($"{item.Title} shortcut set to {gesture.DisplayText}.");
             }
         });
         return true;
@@ -910,6 +925,12 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         return tcs.Task;
     }
 
+    private void RaiseAnnouncement(string message)
+    {
+        AnnouncementMessage = message;
+        AnnouncementRaised?.Invoke(this, message);
+    }
+
     private void OnSettingsChanged(object? sender, MoxiSettings settings)
     {
         lock (_stateSync)
@@ -922,10 +943,15 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
         _uiDispatch(() =>
         {
-            if (!_disposed)
+            lock (_stateSync)
             {
-                ApplySnapshot(settings.Shortcuts);
+                if (_disposed || _hasPending)
+                {
+                    return;
+                }
             }
+
+            ApplySnapshot(settings.Shortcuts);
         });
     }
 

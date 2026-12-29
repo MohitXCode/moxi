@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.Core.Behavior;
 using Moxi.Core.Configuration;
+using Moxi.Core.Notch;
 using Moxi.Core.Platform;
 
 namespace Moxi.App.ViewModels.Settings;
@@ -55,6 +56,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     private bool _hasPending;
     private long _changeSeq;
     private Task _activeWrites = Task.CompletedTask;
+    private IReadOnlyList<DisplayInfo> _cachedDisplays = [];
     private bool _applying;
     private bool _disposed;
 
@@ -145,8 +147,8 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
         ApplySnapshot(current);
         ApplyLoadState(_settingsService.LoadState);
-        RefreshStartupState();
         RefreshMonitors();
+        RefreshStartupState();
 
         _settingsService.SettingsChanged += OnSettingsChanged;
         _settingsService.LoadStateChanged += OnLoadStateChanged;
@@ -236,7 +238,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         get
         {
-            var displays = _windowService.GetDisplays();
+            var displays = _cachedDisplays;
             var resolved = ResolvePreviewDisplay(displays);
             var index = -1;
             for (var i = 0; i < displays.Count; i++)
@@ -265,14 +267,16 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         get
         {
-            var resolved = ResolvePreviewDisplay(_windowService.GetDisplays());
-            const double hostWidth = 440.0;
+            var resolved = ResolvePreviewDisplay(_cachedDisplays);
+            const double hostWidth = NotchGeometrySpec.DefaultHostWidthDip;
+            const double visibleWidth = NotchGeometrySpec.DefaultCollapsedWidth + (NotchGeometrySpec.DefaultShoulderWidth * 2.0);
             var placement = DisplaySelectionPolicy.CalculatePlacement(
                 resolved,
                 hostWidth,
-                hostHeightDip: 340.0,
+                hostHeightDip: NotchGeometrySpec.DefaultHostHeightDip,
                 HorizontalPosition,
-                HorizontalOffsetDip);
+                HorizontalOffsetDip,
+                visibleWidthDip: visibleWidth);
 
             if (resolved.DipWidth > 0 && resolved.DipWidth < hostWidth)
             {
@@ -446,6 +450,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     public void RefreshMonitors()
     {
         var displays = _windowService.GetDisplays();
+        _cachedDisplays = displays;
         MonitorOptions.Clear();
 
         for (var i = 0; i < displays.Count; i++)
@@ -764,7 +769,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                 int? offsetToCommit;
                 lock (_stateSync)
                 {
-                    if (_disposed || !_pendingDebouncedOffset.HasValue)
+                    if (_disposed || token.IsCancellationRequested || !_pendingDebouncedOffset.HasValue)
                     {
                         return;
                     }
@@ -803,7 +808,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     private void RefreshPreviewState()
     {
-        var displays = _windowService.GetDisplays();
+        var displays = _cachedDisplays;
         var resolved = ResolvePreviewDisplay(displays);
 
         PreviewMonitors.Clear();
@@ -984,7 +989,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
     private void UpdateMissingMonitorFlag()
     {
-        var displays = _windowService.GetDisplays();
+        var displays = _cachedDisplays;
         IsPreferredMonitorMissing = IsSpecificMonitorSelected
             && !string.IsNullOrWhiteSpace(PreferredMonitorDeviceName)
             && !DisplaySelectionPolicy.IsPreferredDisplayAvailable(displays, PreferredMonitorDeviceName);
@@ -994,7 +999,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         lock (_stateSync)
         {
-            if (_hasPending)
+            if (_hasPending || _pendingDebouncedOffset.HasValue)
             {
                 return;
             }
@@ -1002,10 +1007,21 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
 
         _uiDispatch(() =>
         {
-            if (!_disposed)
+            lock (_stateSync)
             {
-                ApplySnapshot(settings);
+                if (_disposed || _hasPending || _pendingDebouncedOffset.HasValue)
+                {
+                    return;
+                }
+
+                var normalized = BehaviorValidator.Normalize(settings.Behavior);
+                _pendingBehavior = normalized;
+                _pendingMonitorMode = SettingsValidator.NormalizeMonitorMode(settings.MonitorMode);
+                _pendingPreferredMonitor = settings.PreferredMonitorDeviceName;
+                _pendingLaunchAtStartup = settings.LaunchAtStartup;
             }
+
+            ApplySnapshot(settings);
         });
     }
 

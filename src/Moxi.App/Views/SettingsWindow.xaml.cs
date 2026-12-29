@@ -64,6 +64,7 @@ public partial class SettingsWindow : Window
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Widgets.WidgetMoved += OnWidgetMoved;
         _viewModel.Widgets.AnnouncementRaised += OnWidgetAnnouncementRaised;
+        _viewModel.Shortcuts.AnnouncementRaised += OnShortcutAnnouncementRaised;
         SourceInitialized += OnWindowSourceInitialized;
         Loaded += (_, _) =>
         {
@@ -673,6 +674,8 @@ public partial class SettingsWindow : Window
 
     private async void OnWindowClosing(object? sender, CancelEventArgs e)
     {
+        _viewModel.Shortcuts.CancelRecording();
+
         if (_allowClose)
         {
             return;
@@ -794,6 +797,17 @@ public partial class SettingsWindow : Window
         }
 
         var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(WidgetAnnouncementText);
+        peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    }
+
+    private void OnShortcutAnnouncementRaised(object? sender, string message)
+    {
+        if (_isClosed || !_viewModel.IsShortcutsSelected || _viewModel.IsSearching)
+        {
+            return;
+        }
+
+        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(ShortcutsAnnouncementText);
         peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
     }
 
@@ -1270,6 +1284,7 @@ public partial class SettingsWindow : Window
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.Widgets.WidgetMoved -= OnWidgetMoved;
         _viewModel.Widgets.AnnouncementRaised -= OnWidgetAnnouncementRaised;
+        _viewModel.Shortcuts.AnnouncementRaised -= OnShortcutAnnouncementRaised;
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;
