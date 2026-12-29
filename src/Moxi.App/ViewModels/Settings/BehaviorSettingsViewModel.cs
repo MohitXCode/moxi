@@ -47,6 +47,20 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     private readonly TimeSpan _debounceDelay;
     private readonly object _stateSync = new();
 
+    [Flags]
+    private enum PendingFields
+    {
+        None = 0,
+        StartHiddenInTray = 1 << 0,
+        HideInFullscreen = 1 << 1,
+        HorizontalPosition = 1 << 2,
+        HorizontalOffsetDip = 1 << 3,
+        MonitorMode = 1 << 4,
+        PreferredMonitorDeviceName = 1 << 5,
+        LaunchAtStartup = 1 << 6,
+        All = StartHiddenInTray | HideInFullscreen | HorizontalPosition | HorizontalOffsetDip | MonitorMode | PreferredMonitorDeviceName | LaunchAtStartup,
+    }
+
     private BehaviorSettings _pendingBehavior;
     private string _pendingMonitorMode;
     private string? _pendingPreferredMonitor;
@@ -54,6 +68,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     private int? _pendingDebouncedOffset;
     private CancellationTokenSource? _debounceCts;
     private bool _hasPending;
+    private PendingFields _dirtyFields;
     private long _changeSeq;
     private long _settingsEventSeq;
     private Task _activeWrites = Task.CompletedTask;
@@ -334,7 +349,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         RefreshPreviewState();
         if (!_applying)
         {
-            QueueUpdate(b => b, monitorMode: value);
+            QueueUpdate(PendingFields.MonitorMode, b => b, monitorMode: value);
         }
     }
 
@@ -344,7 +359,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         RefreshPreviewState();
         if (!_applying)
         {
-            QueueUpdate(b => b, preferredMonitor: value);
+            QueueUpdate(PendingFields.PreferredMonitorDeviceName, b => b, preferredMonitor: value);
         }
     }
 
@@ -352,7 +367,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         if (!_applying)
         {
-            QueueUpdate(b => b with { StartHiddenInTray = value });
+            QueueUpdate(PendingFields.StartHiddenInTray, b => b with { StartHiddenInTray = value });
         }
     }
 
@@ -360,7 +375,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     {
         if (!_applying)
         {
-            QueueUpdate(b => b with { HideInFullscreen = value });
+            QueueUpdate(PendingFields.HideInFullscreen, b => b with { HideInFullscreen = value });
         }
     }
 
@@ -374,7 +389,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(PreviewOffsetX));
         if (!_applying)
         {
-            QueueUpdate(b => b with { HorizontalPosition = value });
+            QueueUpdate(PendingFields.HorizontalPosition, b => b with { HorizontalPosition = value });
         }
     }
 
@@ -425,6 +440,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         _rollbackStartupOsState ??= priorOsEnabled;
         _hasUnresolvedRollback = false;
         QueueUpdate(
+            PendingFields.LaunchAtStartup,
             b => b with { StartupOptInConfirmed = value },
             launchAtStartup: value);
     }
@@ -504,11 +520,13 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(HorizontalOffsetDisplay));
         OnPropertyChanged(nameof(PreviewPositionSummary));
         OnPropertyChanged(nameof(PreviewOffsetX));
-        QueueUpdate(b => b with
-        {
-            HorizontalPosition = HorizontalNotchPosition.Center,
-            HorizontalOffsetDip = 0,
-        });
+        QueueUpdate(
+            PendingFields.HorizontalPosition | PendingFields.HorizontalOffsetDip,
+            b => b with
+            {
+                HorizontalPosition = HorizontalNotchPosition.Center,
+                HorizontalOffsetDip = 0,
+            });
     }
 
     [RelayCommand]
@@ -574,6 +592,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _pendingMonitorMode = DisplaySelectionPolicy.ModePrimary;
             _pendingPreferredMonitor = null;
             _pendingLaunchAtStartup = keepStartup;
+            _dirtyFields = PendingFields.All;
             _hasPending = true;
             _changeSeq++;
         }
@@ -594,6 +613,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             if (debouncedOffset.HasValue)
             {
                 _pendingBehavior = BehaviorValidator.Normalize(_pendingBehavior with { HorizontalOffsetDip = debouncedOffset.Value });
+                _dirtyFields |= PendingFields.HorizontalOffsetDip;
                 _hasPending = true;
                 _changeSeq++;
             }
@@ -660,6 +680,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             _pendingPreferredMonitor = authoritative.PreferredMonitorDeviceName;
             _pendingLaunchAtStartup = authoritative.LaunchAtStartup;
             _pendingDebouncedOffset = null;
+            _dirtyFields = PendingFields.None;
             _hasPending = false;
             _changeSeq++;
             osToRestore = _rollbackStartupOsState;
@@ -779,6 +800,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                     offsetToCommit = _pendingDebouncedOffset;
                     _pendingDebouncedOffset = null;
                     _pendingBehavior = BehaviorValidator.Normalize(_pendingBehavior with { HorizontalOffsetDip = offsetToCommit.Value });
+                    _dirtyFields |= PendingFields.HorizontalOffsetDip;
                     _hasPending = true;
                     _changeSeq++;
                 }
@@ -872,6 +894,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
     }
 
     private void QueueUpdate(
+        PendingFields fields,
         Func<BehaviorSettings, BehaviorSettings> mutateBehavior,
         string? monitorMode = null,
         string? preferredMonitor = "__unchanged__",
@@ -900,6 +923,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                 _pendingLaunchAtStartup = launchAtStartup.Value;
             }
 
+            _dirtyFields |= fields;
             _hasPending = true;
             _changeSeq++;
         }
@@ -913,6 +937,7 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
         string monitorMode;
         string? preferredMonitor;
         bool launchAtStartup;
+        PendingFields dirty;
         long seq;
 
         lock (_stateSync)
@@ -926,26 +951,66 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
             monitorMode = _pendingMonitorMode;
             preferredMonitor = _pendingPreferredMonitor;
             launchAtStartup = _pendingLaunchAtStartup;
+            dirty = _dirtyFields;
             seq = _changeSeq;
         }
 
         try
         {
-            await _settingsService.UpdateAsync(s => s with
+            var updated = await _settingsService.UpdateAsync(s =>
             {
-                Behavior = behavior,
-                MonitorMode = monitorMode,
-                PreferredMonitorDeviceName = preferredMonitor,
-                LaunchAtStartup = launchAtStartup,
+                var nextBehavior = s.Behavior;
+                if (dirty.HasFlag(PendingFields.StartHiddenInTray))
+                {
+                    nextBehavior = nextBehavior with { StartHiddenInTray = behavior.StartHiddenInTray };
+                }
+
+                if (dirty.HasFlag(PendingFields.HideInFullscreen))
+                {
+                    nextBehavior = nextBehavior with { HideInFullscreen = behavior.HideInFullscreen };
+                }
+
+                if (dirty.HasFlag(PendingFields.HorizontalPosition))
+                {
+                    nextBehavior = nextBehavior with { HorizontalPosition = behavior.HorizontalPosition };
+                }
+
+                if (dirty.HasFlag(PendingFields.HorizontalOffsetDip))
+                {
+                    nextBehavior = nextBehavior with { HorizontalOffsetDip = behavior.HorizontalOffsetDip };
+                }
+
+                if (dirty.HasFlag(PendingFields.LaunchAtStartup))
+                {
+                    nextBehavior = nextBehavior with { StartupOptInConfirmed = behavior.StartupOptInConfirmed };
+                }
+
+                return s with
+                {
+                    Behavior = BehaviorValidator.Normalize(nextBehavior),
+                    MonitorMode = dirty.HasFlag(PendingFields.MonitorMode) ? monitorMode : s.MonitorMode,
+                    PreferredMonitorDeviceName = dirty.HasFlag(PendingFields.PreferredMonitorDeviceName) ? preferredMonitor : s.PreferredMonitorDeviceName,
+                    LaunchAtStartup = dirty.HasFlag(PendingFields.LaunchAtStartup) ? launchAtStartup : s.LaunchAtStartup,
+                };
             }).ConfigureAwait(false);
 
             bool anyRemaining;
+            bool mergedExternal = false;
             lock (_stateSync)
             {
                 if (_changeSeq == seq)
                 {
                     _hasPending = false;
+                    _dirtyFields = PendingFields.None;
                     _rollbackStartupOsState = null;
+                    mergedExternal = updated.Behavior != behavior
+                        || !string.Equals(updated.MonitorMode, monitorMode, StringComparison.Ordinal)
+                        || !string.Equals(updated.PreferredMonitorDeviceName, preferredMonitor, StringComparison.Ordinal)
+                        || updated.LaunchAtStartup != launchAtStartup;
+                    _pendingBehavior = updated.Behavior;
+                    _pendingMonitorMode = updated.MonitorMode;
+                    _pendingPreferredMonitor = updated.PreferredMonitorDeviceName;
+                    _pendingLaunchAtStartup = updated.LaunchAtStartup;
                 }
 
                 anyRemaining = _hasPending;
@@ -958,6 +1023,18 @@ public sealed partial class BehaviorSettingsViewModel : ObservableObject, IDispo
                     if (!_disposed)
                     {
                         SaveError = null;
+                        if (mergedExternal)
+                        {
+                            lock (_stateSync)
+                            {
+                                if (_changeSeq != seq)
+                                {
+                                    return;
+                                }
+                            }
+
+                            ApplySnapshot(updated);
+                        }
                     }
                 });
             }

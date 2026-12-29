@@ -144,6 +144,8 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
 
     private ShortcutSettings _currentSettings;
     private ShortcutSettings _pendingSettings;
+    private readonly HashSet<ShortcutAction> _dirtyActions = [];
+    private bool _resetAllPending;
     private bool _hasPending;
     private bool _hasUnresolvedRollback;
     private long _changeSeq;
@@ -375,7 +377,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
 
         var nextSettings = _currentSettings.WithBinding(nextBinding);
-        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        var persisted = await PersistBindingAsync(nextBinding, nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
             // Roll back OS registration on the owning HWND dispatcher thread.
@@ -412,7 +414,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             {
                 item.ErrorMessage = null;
                 item.IsUnavailable = false;
-                ApplySnapshot(nextSettings);
+                ApplyLatestSnapshot();
                 RaiseAnnouncement($"{item.Title} shortcut set to {gesture.DisplayText}.");
             }
         });
@@ -447,7 +449,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
 
         var nextSettings = _currentSettings.WithBinding(clearedBinding);
-        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        var persisted = await PersistBindingAsync(clearedBinding, nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
             if (_registrationService is not null)
@@ -475,7 +477,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 var item = GetItem(action);
                 item.ErrorMessage = null;
                 item.IsUnavailable = false;
-                ApplySnapshot(nextSettings);
+                ApplyLatestSnapshot();
             }
         });
         return true;
@@ -511,7 +513,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
 
         var nextSettings = _currentSettings.WithBinding(toggled);
-        var persisted = await PersistImmediateAsync(nextSettings).ConfigureAwait(false);
+        var persisted = await PersistBindingAsync(toggled, nextSettings).ConfigureAwait(false);
         if (!persisted)
         {
             if (_registrationService is not null)
@@ -529,7 +531,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 var item = GetItem(action);
                 item.ErrorMessage = null;
                 item.IsUnavailable = false;
-                ApplySnapshot(nextSettings);
+                ApplyLatestSnapshot();
             }
         });
         return true;
@@ -579,7 +581,7 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             }
         }
 
-        var persisted = await PersistImmediateAsync(defaults).ConfigureAwait(false);
+        var persisted = await PersistResetAsync(defaults).ConfigureAwait(false);
         if (!persisted)
         {
             if (_registrationService is not null)
@@ -672,6 +674,8 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         {
             authoritative = _currentSettings;
             _pendingSettings = authoritative;
+            _dirtyActions.Clear();
+            _resetAllPending = false;
             _hasPending = false;
             _changeSeq++;
         }
@@ -784,11 +788,26 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
         }
     }
 
-    private Task<bool> PersistImmediateAsync(ShortcutSettings next)
+    private Task<bool> PersistBindingAsync(ShortcutBinding binding, ShortcutSettings next)
     {
         lock (_stateSync)
         {
             _pendingSettings = next;
+            _dirtyActions.Add(binding.Action);
+            _hasPending = true;
+            _changeSeq++;
+        }
+
+        return TrackWriteAsync(PersistPendingCoreAsync);
+    }
+
+    private Task<bool> PersistResetAsync(ShortcutSettings defaults)
+    {
+        lock (_stateSync)
+        {
+            _pendingSettings = defaults;
+            _dirtyActions.Clear();
+            _resetAllPending = true;
             _hasPending = true;
             _changeSeq++;
         }
@@ -799,6 +818,8 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     private async Task<bool> PersistPendingCoreAsync()
     {
         ShortcutSettings snapshot;
+        ShortcutAction[] dirtyActions;
+        bool resetAll;
         long seq;
         lock (_stateSync)
         {
@@ -808,20 +829,33 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
             }
 
             snapshot = _pendingSettings;
+            dirtyActions = [.. _dirtyActions];
+            resetAll = _resetAllPending;
             seq = _changeSeq;
         }
 
         try
         {
-            await _settingsService.UpdateAsync(s => s with { Shortcuts = snapshot }).ConfigureAwait(false);
+            var updated = await _settingsService.UpdateAsync(s =>
+            {
+                var merged = resetAll
+                    ? snapshot
+                    : dirtyActions.Aggregate(s.Shortcuts, (acc, act) => acc.WithBinding(snapshot.GetBinding(act)));
+                return s with { Shortcuts = merged };
+            }).ConfigureAwait(false);
 
+            bool mergedExternal;
             lock (_stateSync)
             {
-                _currentSettings = snapshot;
+                _currentSettings = updated.Shortcuts;
                 _hasUnresolvedRollback = false;
+                mergedExternal = updated.Shortcuts != snapshot;
                 if (_changeSeq == seq)
                 {
                     _hasPending = false;
+                    _dirtyActions.Clear();
+                    _resetAllPending = false;
+                    _pendingSettings = updated.Shortcuts;
                 }
             }
 
@@ -830,6 +864,10 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 if (!_disposed)
                 {
                     SaveError = null;
+                    if (mergedExternal)
+                    {
+                        ApplyLatestSnapshot();
+                    }
                 }
             });
             return true;
@@ -887,6 +925,17 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
     }
 
     private ShortcutItemViewModel GetItem(ShortcutAction action) => Items.First(i => i.Action == action);
+
+    private void ApplyLatestSnapshot()
+    {
+        ShortcutSettings latest;
+        lock (_stateSync)
+        {
+            latest = _currentSettings;
+        }
+
+        ApplySnapshot(latest);
+    }
 
     private void ApplySnapshot(ShortcutSettings settings)
     {
@@ -958,6 +1007,8 @@ public sealed partial class ShortcutsSettingsViewModel : ObservableObject, IDisp
                 {
                     return;
                 }
+
+                _pendingSettings = ShortcutValidator.Normalize(settings.Shortcuts);
             }
 
             ApplySnapshot(settings.Shortcuts);
