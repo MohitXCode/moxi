@@ -228,7 +228,7 @@ public partial class SettingsWindow : Window
     {
         if (_viewModel.Shortcuts.RecordingAction is { } recordingAction)
         {
-            if (SearchBox.IsKeyboardFocusWithin)
+            if (SearchBox.IsKeyboardFocusWithin || CompactSearchBox.IsKeyboardFocusWithin)
             {
                 _viewModel.Shortcuts.CancelRecording();
             }
@@ -243,40 +243,23 @@ public partial class SettingsWindow : Window
                 if (key == Key.Escape)
                 {
                     _viewModel.Shortcuts.CancelRecording();
+                    RestoreShortcutFocus(recordingAction);
                     e.Handled = true;
                     return;
                 }
 
+                var mods = GetCurrentShortcutModifiers();
                 var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
                 if (Moxi.Core.Shortcuts.ShortcutValidator.IsModifierVirtualKey(vk))
                 {
+                    _viewModel.Shortcuts.UpdateRecordingModifiers(mods);
                     e.Handled = true;
                     return;
-                }
-
-                var mods = Moxi.Core.Shortcuts.ShortcutModifiers.None;
-                if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
-                {
-                    mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Control;
-                }
-
-                if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
-                {
-                    mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Alt;
-                }
-
-                if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
-                {
-                    mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Shift;
-                }
-
-                if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows)
-                {
-                    mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Win;
                 }
 
                 var gesture = new Moxi.Core.Shortcuts.ShortcutGesture(mods, vk);
                 _ = _viewModel.Shortcuts.ApplyRecordedGestureAsync(recordingAction, gesture);
+                RestoreShortcutFocus(recordingAction);
                 e.Handled = true;
                 return;
             }
@@ -299,6 +282,63 @@ public partial class SettingsWindow : Window
             }
 
             e.Handled = true;
+        }
+    }
+
+    private void OnWindowPreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (_viewModel.Shortcuts.IsRecording)
+        {
+            _viewModel.Shortcuts.UpdateRecordingModifiers(GetCurrentShortcutModifiers());
+        }
+    }
+
+    private static Moxi.Core.Shortcuts.ShortcutModifiers GetCurrentShortcutModifiers()
+    {
+        var mods = Moxi.Core.Shortcuts.ShortcutModifiers.None;
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Control;
+        }
+
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
+        {
+            mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Alt;
+        }
+
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+        {
+            mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Shift;
+        }
+
+        if ((Keyboard.Modifiers & ModifierKeys.Windows) == ModifierKeys.Windows)
+        {
+            mods |= Moxi.Core.Shortcuts.ShortcutModifiers.Win;
+        }
+
+        return mods;
+    }
+
+    private void RestoreShortcutFocus(Moxi.Core.Shortcuts.ShortcutAction action)
+    {
+        var settingId = action switch
+        {
+            Moxi.Core.Shortcuts.ShortcutAction.ToggleExpand => "shortcuts-toggle",
+            Moxi.Core.Shortcuts.ShortcutAction.ToggleVisibility => "shortcuts-visibility",
+            Moxi.Core.Shortcuts.ShortcutAction.TogglePin => "shortcuts-pin",
+            Moxi.Core.Shortcuts.ShortcutAction.OpenSettings => "shortcuts-settings",
+            _ => string.Empty,
+        };
+
+        if (string.IsNullOrEmpty(settingId))
+        {
+            return;
+        }
+
+        var container = SettingsNavigation.FindDestinationElement(ContentScrollViewer, settingId);
+        if (container is not null)
+        {
+            _ = SettingsNavigation.FocusDestinationControl(container);
         }
     }
 
