@@ -645,6 +645,297 @@ public sealed class BehaviorAndShortcutsViewModelTests
     }
 
     [Fact]
+    public async Task BehaviorViewModel_StaleQueuedSnapshot_AfterPersistAndPendingClear_DoesNotRestoreOldOffset()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings
+        {
+            Behavior = new BehaviorSettings { HorizontalOffsetDip = 20 },
+        });
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var queuedCallbacks = new Queue<Action>();
+        using var vm = new BehaviorSettingsViewModel(
+            service,
+            new FakeStartupService(),
+            new FakeWindowService(),
+            a => queuedCallbacks.Enqueue(a),
+            debounceDelay: TimeSpan.FromMilliseconds(250));
+
+        // 1. External settings update queues a UI callback.
+        await service.UpdateAsync(s => s with { Theme = "Light" });
+        Assert.Single(queuedCallbacks);
+
+        // 2. User changes the horizontal offset before the queued callback runs.
+        vm.HorizontalOffsetDip = -180;
+
+        // 3. Newer offset is successfully persisted and pending flags are cleared.
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal(-180, service.Current.Behavior.HorizontalOffsetDip);
+
+        // 4. Older queued callback executes afterward.
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+
+        // 5. Older snapshot must not restore outdated offset or stale pending state.
+        Assert.Equal(-180, vm.HorizontalOffsetDip);
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal(-180, service.Current.Behavior.HorizontalOffsetDip);
+        Assert.True(await vm.FlushPendingAsync());
+        Assert.Equal(-180, service.Current.Behavior.HorizontalOffsetDip);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_StaleQueuedSnapshot_AfterPersistAndPendingClear_DoesNotRestoreOldShortcut()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var queuedCallbacks = new Queue<Action>();
+        using var vm = new ShortcutsSettingsViewModel(
+            service,
+            registrationService: null,
+            uiDispatch: a => queuedCallbacks.Enqueue(a));
+
+        // 1. External settings update queues a UI callback.
+        await service.UpdateAsync(s => s with { Theme = "Light" });
+        Assert.Single(queuedCallbacks);
+        var staleCallback = queuedCallbacks.Dequeue();
+
+        // 2. User records and persists a new shortcut before the queued callback runs.
+        var nextGesture = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4B);
+        var applyTask = vm.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, nextGesture);
+
+        // Drain any UI callbacks queued by Apply/Persist so the write finishes.
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+
+        Assert.True(await applyTask);
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal(nextGesture, service.Current.Shortcuts.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+
+        // 3. Older queued callback executes afterward.
+        staleCallback();
+
+        // 4. Older snapshot must not restore outdated shortcut or stale pending state.
+        var item = Assert.Single(vm.Items, i => i.Action == ShortcutAction.ToggleExpand);
+        Assert.Equal(nextGesture, item.Gesture);
+        Assert.False(vm.HasPendingChanges);
+        Assert.Equal(nextGesture, service.Current.Shortcuts.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_MonitorSelectionChange_UpdatesPreviewMonitorsInPlaceWithoutReset()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var window = new MutableWindowService([
+            new DisplayInfo(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0, 0, 0),
+            new DisplayInfo(@"\\.\DISPLAY2", false, 2560, 1440, 1.25, 1.25, 1920, 0),
+        ]);
+        using var vm = new BehaviorSettingsViewModel(service, new FakeStartupService(), window, a => a());
+
+        var actions = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        vm.PreviewMonitors.CollectionChanged += (_, e) => actions.Add(e.Action);
+
+        vm.MonitorMode = DisplaySelectionPolicy.ModeSpecific;
+        vm.PreferredMonitorDeviceName = @"\\.\DISPLAY2";
+
+        Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset, actions);
+        Assert.Equal(2, vm.PreviewMonitors.Count);
+        Assert.False(vm.PreviewMonitors[0].IsSelected);
+        Assert.True(vm.PreviewMonitors[1].IsSelected);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_ExternalHideInFullscreenAndLocalOffset_BothSurvive()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var queuedCallbacks = new Queue<Action>();
+        using var vm = new BehaviorSettingsViewModel(
+            service,
+            new FakeStartupService(),
+            new FakeWindowService(),
+            a => queuedCallbacks.Enqueue(a),
+            debounceDelay: TimeSpan.FromMilliseconds(250));
+
+        // 1. External update changes HideInFullscreen; hold queued UI callback.
+        await service.UpdateAsync(s => s with { Behavior = s.Behavior with { HideInFullscreen = true } });
+        Assert.Single(queuedCallbacks);
+        var staleCallback = queuedCallbacks.Dequeue();
+
+        // 2. User changes HorizontalOffsetDip and flushes.
+        vm.HorizontalOffsetDip = -180;
+        Assert.True(await vm.FlushPendingAsync());
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+
+        // 3. Execute older queued callback afterward.
+        staleCallback();
+
+        // 4. Both HideInFullscreen and HorizontalOffsetDip survive across UI, service, and persisted storage.
+        Assert.True(vm.HideInFullscreen);
+        Assert.Equal(-180, vm.HorizontalOffsetDip);
+        Assert.True(service.Current.Behavior.HideInFullscreen);
+        Assert.Equal(-180, service.Current.Behavior.HorizontalOffsetDip);
+        var persisted = await store.LoadAsync();
+        Assert.True(persisted.Behavior.HideInFullscreen);
+        Assert.Equal(-180, persisted.Behavior.HorizontalOffsetDip);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_ExternalMonitorPreferenceAndLocalField_BothSurvive()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var queuedCallbacks = new Queue<Action>();
+        var window = new MutableWindowService([
+            new DisplayInfo(@"\\.\DISPLAY1", true, 1920, 1080, 1.0, 1.0, 0, 0),
+            new DisplayInfo(@"\\.\DISPLAY2", false, 2560, 1440, 1.25, 1.25, 1920, 0),
+        ]);
+        using var vm = new BehaviorSettingsViewModel(
+            service,
+            new FakeStartupService(),
+            window,
+            a => queuedCallbacks.Enqueue(a),
+            debounceDelay: TimeSpan.FromMilliseconds(250));
+
+        // 1. External update changes monitor preference; delay its UI callback.
+        await service.UpdateAsync(s => s with
+        {
+            MonitorMode = DisplaySelectionPolicy.ModeSpecific,
+            PreferredMonitorDeviceName = @"\\.\DISPLAY2",
+        });
+        Assert.Single(queuedCallbacks);
+        var staleCallback = queuedCallbacks.Dequeue();
+
+        // 2. Local edit changes an unrelated Behavior field and persists.
+        vm.StartHiddenInTray = true;
+        Assert.True(await vm.FlushPendingAsync());
+
+        // 3. Drain queued callbacks including the stale one.
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+        staleCallback();
+
+        // 4. Both changes survive across UI, service, and persisted storage.
+        Assert.Equal(DisplaySelectionPolicy.ModeSpecific, vm.MonitorMode);
+        Assert.Equal(@"\\.\DISPLAY2", vm.PreferredMonitorDeviceName);
+        Assert.True(vm.StartHiddenInTray);
+        Assert.Equal(DisplaySelectionPolicy.ModeSpecific, service.Current.MonitorMode);
+        Assert.Equal(@"\\.\DISPLAY2", service.Current.PreferredMonitorDeviceName);
+        Assert.True(service.Current.Behavior.StartHiddenInTray);
+        var persisted = await store.LoadAsync();
+        Assert.Equal(DisplaySelectionPolicy.ModeSpecific, persisted.MonitorMode);
+        Assert.Equal(@"\\.\DISPLAY2", persisted.PreferredMonitorDeviceName);
+        Assert.True(persisted.Behavior.StartHiddenInTray);
+    }
+
+    [Fact]
+    public async Task ShortcutsViewModel_ExternalBindingAndLocalDifferentBinding_BothSurviveAndRegistrationConsistent()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var reg = new FakeShortcutService();
+        var queuedCallbacks = new Queue<Action>();
+        using var vm = new ShortcutsSettingsViewModel(
+            service,
+            registrationService: reg,
+            uiDispatch: a => queuedCallbacks.Enqueue(a));
+
+        // 1. External update changes TogglePin; delay its UI callback.
+        var externalPinGesture = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x50); // Ctrl+Alt+P
+        await service.UpdateAsync(s => s with
+        {
+            Shortcuts = s.Shortcuts.WithBinding(new ShortcutBinding(ShortcutAction.TogglePin, externalPinGesture, IsEnabled: true)),
+        });
+        Assert.Single(queuedCallbacks);
+        var staleCallback = queuedCallbacks.Dequeue();
+
+        // 2. User edits a different shortcut (ToggleExpand) and persists.
+        var localExpandGesture = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Alt, 0x4B); // Ctrl+Alt+K
+        var applyTask = vm.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, localExpandGesture);
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+        Assert.True(await applyTask);
+
+        // 3. Drain stale callback afterward.
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+        staleCallback();
+
+        // 4. Both independent bindings survive across UI, service, and storage, and registration status is consistent.
+        Assert.Equal(externalPinGesture, Assert.Single(vm.Items, i => i.Action == ShortcutAction.TogglePin).Gesture);
+        Assert.Equal(localExpandGesture, Assert.Single(vm.Items, i => i.Action == ShortcutAction.ToggleExpand).Gesture);
+        Assert.Equal(externalPinGesture, service.Current.Shortcuts.GetBinding(ShortcutAction.TogglePin).Gesture);
+        Assert.Equal(localExpandGesture, service.Current.Shortcuts.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+        var persisted = await store.LoadAsync();
+        Assert.Equal(externalPinGesture, persisted.Shortcuts.GetBinding(ShortcutAction.TogglePin).Gesture);
+        Assert.Equal(localExpandGesture, persisted.Shortcuts.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+        Assert.False(Assert.Single(vm.Items, i => i.Action == ShortcutAction.ToggleExpand).IsUnavailable);
+    }
+
+    [Fact]
+    public async Task BehaviorViewModel_SameFieldConflict_PreservesMostRecentUserEdit()
+    {
+        var store = new CountingSettingsStore(new MoxiSettings());
+        using var service = new MoxiSettingsService(store);
+        await service.LoadAsync();
+
+        var queuedCallbacks = new Queue<Action>();
+        using var vm = new BehaviorSettingsViewModel(
+            service,
+            new FakeStartupService(),
+            new FakeWindowService(),
+            a => queuedCallbacks.Enqueue(a),
+            debounceDelay: TimeSpan.FromMilliseconds(250));
+
+        // 1. External update changes HorizontalOffsetDip; hold its UI callback.
+        await service.UpdateAsync(s => s with { Behavior = s.Behavior with { HorizontalOffsetDip = 50 } });
+        Assert.Single(queuedCallbacks);
+        var staleCallback = queuedCallbacks.Dequeue();
+
+        // 2. Intentional user edit changes the same field locally and flushes.
+        vm.HorizontalOffsetDip = -220;
+        Assert.True(await vm.FlushPendingAsync());
+        while (queuedCallbacks.Count > 0)
+        {
+            queuedCallbacks.Dequeue()();
+        }
+
+        // 3. Stale callback executes afterward.
+        staleCallback();
+
+        // 4. Most recent intentional user edit (-220) wins in UI, service, and storage.
+        Assert.Equal(-220, vm.HorizontalOffsetDip);
+        Assert.Equal(-220, service.Current.Behavior.HorizontalOffsetDip);
+        Assert.Equal(-220, (await store.LoadAsync()).Behavior.HorizontalOffsetDip);
+    }
+
+    [Fact]
     public async Task BehaviorViewModel_SupersededDebounceAndDispose_DoesNotCommitPrematurelyOrAfterDisposal()
     {
         var store = new CountingSettingsStore(new MoxiSettings());
