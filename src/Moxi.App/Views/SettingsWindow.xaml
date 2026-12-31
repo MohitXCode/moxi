@@ -1962,28 +1962,64 @@
           </StackPanel.Style>
 
           <TextBlock Text="Privacy &amp; Data" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
-          <TextBlock Text="Everything stays on your device. Manage local storage, clipboard privacy, exports, and diagnostics." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,20" />
+          <TextBlock Text="Your data stays on this device. Manage local storage, exports, and diagnostics." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,18" />
+
+          <!-- Screen-reader live region for Privacy & Data feedback -->
+          <TextBlock x:Name="PrivacyAnnouncementText"
+                     Text="{Binding AnnouncementMessage}"
+                     AutomationProperties.LiveSetting="Polite"
+                     Width="0"
+                     Height="0"
+                     Opacity="0"
+                     IsHitTestVisible="False" />
 
           <!-- Status / Feedback Banner -->
           <Border Margin="0,0,0,14"
                   Padding="12,10"
                   CornerRadius="8"
-                  Background="{DynamicResource SettingsElevatedSurfaceBrush}"
-                  BorderBrush="{DynamicResource SettingsBorderBrush}"
-                  BorderThickness="1"
                   Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVis}}">
-            <TextBlock Text="{Binding StatusMessage}"
-                       FontSize="12"
-                       Foreground="{DynamicResource SettingsPrimaryTextBrush}"
-                       TextWrapping="Wrap" />
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource SettingsElevatedSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SettingsSuccessBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SettingsErrorBgBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource SettingsErrorBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <DockPanel>
+              <Path DockPanel.Dock="Left" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0">
+                <Path.Style>
+                  <Style TargetType="Path">
+                    <Setter Property="Data" Value="M12,2 A10,10 0 1,1 2,12 A10,10 0 0,1 12,2 Z M10.2,14.8 L7.4,12 L6,13.4 L10.2,17.6 L18.2,9.6 L16.8,8.2 Z" />
+                    <Setter Property="Fill" Value="{DynamicResource SettingsSuccessBrush}" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                        <Setter Property="Data" Value="M12,2 L2,20 H22 Z M11,9 V14 H13 V9 Z M11,16 V18 H13 V16 Z" />
+                        <Setter Property="Fill" Value="{DynamicResource SettingsErrorBrush}" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Path.Style>
+              </Path>
+              <TextBlock Text="{Binding StatusMessage}"
+                         FontSize="12"
+                         Foreground="{DynamicResource SettingsPrimaryTextBrush}"
+                         TextWrapping="Wrap"
+                         VerticalAlignment="Center" />
+            </DockPanel>
           </Border>
 
           <!-- Unresolved OS Reconciliation Banner -->
           <Border Margin="0,0,0,14"
                   Padding="14,12"
                   CornerRadius="8"
-                  Background="{DynamicResource SettingsElevatedSurfaceBrush}"
-                  BorderBrush="{DynamicResource SettingsAccentBrush}"
+                  Background="{DynamicResource SettingsErrorBgBrush}"
+                  BorderBrush="{DynamicResource SettingsErrorBrush}"
                   BorderThickness="1"
                   Visibility="{Binding HasUnresolvedReconciliation, Converter={StaticResource BoolToVis}}">
             <StackPanel>
@@ -1993,38 +2029,55 @@
                 <Button Content="Dismiss"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding AcknowledgeReconciliationFailureCommand}"
+                        IsEnabled="{Binding IsNotBusy}"
                         Margin="0,0,8,0"
                         AutomationProperties.Name="Dismiss reconciliation error" />
                 <Button Content="Retry reset"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding RetryPreferencesResetCommand}"
+                        IsEnabled="{Binding IsNotBusy}"
                         AutomationProperties.Name="Retry preferences reset" />
               </StackPanel>
             </StackPanel>
           </Border>
 
           <!-- Inline Confirmation Banner -->
-          <Border Margin="0,0,0,16"
+          <Border x:Name="PrivacyConfirmationBanner"
+                  Margin="0,0,0,16"
                   Padding="14,12"
                   CornerRadius="8"
-                  Background="{DynamicResource SettingsElevatedSurfaceBrush}"
-                  BorderBrush="{DynamicResource SettingsAccentBrush}"
+                  Background="{DynamicResource SettingsErrorBgBrush}"
+                  BorderBrush="{DynamicResource SettingsErrorBrush}"
                   BorderThickness="1"
                   Visibility="{Binding HasPendingConfirmation, Converter={StaticResource BoolToVis}}">
             <StackPanel>
-              <TextBlock Text="{Binding ConfirmationTitle}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-              <TextBlock Text="{Binding ConfirmationMessage}" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,10" />
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="Cancel"
+              <DockPanel>
+                <Path DockPanel.Dock="Left"
+                      Width="16" Height="16"
+                      Stretch="Uniform"
+                      Fill="{DynamicResource SettingsErrorBrush}"
+                      Data="M12,2 L2,20 H22 Z M11,9 V14 H13 V9 Z M11,16 V18 H13 V16 Z"
+                      VerticalAlignment="Top"
+                      Margin="0,2,10,0" />
+                <StackPanel>
+                  <TextBlock Text="{Binding ConfirmationTitle}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="{Binding ConfirmationMessage}" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,10" />
+                </StackPanel>
+              </DockPanel>
+              <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="PrivacyConfirmationCancelButton"
+                        Content="Cancel"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding CancelPendingConfirmationCommand}"
+                        IsEnabled="{Binding IsNotBusy}"
                         Margin="0,0,8,0"
                         AutomationProperties.Name="Cancel data action" />
                 <Button Content="{Binding ConfirmationButtonText}"
-                        Style="{StaticResource SettingsButtonStyle}"
+                        Style="{StaticResource SettingsDangerButtonStyle}"
                         Command="{Binding ConfirmPendingActionCommand}"
-                        AutomationProperties.Name="Confirm data action" />
-              </StackPanel>
+                        IsEnabled="{Binding IsNotBusy}"
+                        AutomationProperties.Name="{Binding ConfirmationButtonText}" />
+              </WrapPanel>
             </StackPanel>
           </Border>
 
@@ -2032,193 +2085,307 @@
           <TextBlock Text="PRIVACY OVERVIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-overview">
             <StackPanel>
-              <TextBlock Text="Local-first by design" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-              <TextBlock Text="Moxi includes zero telemetry, zero analytics SDKs, zero accounts, and zero background network uploads. Notes are encrypted locally with Windows DPAPI, while Clipboard history and File Shelf references live in memory only and clear on exit."
-                         FontSize="12"
-                         Foreground="{DynamicResource SettingsSecondaryTextBrush}"
-                         TextWrapping="Wrap"
-                         Margin="0,4,0,10" />
-              <Button Content="Read Privacy Policy (PRIVACY.md)"
-                      Style="{StaticResource SettingsButtonStyle}"
-                      Command="{Binding OpenPrivacyDocumentationCommand}"
-                      HorizontalAlignment="Left"
-                      AutomationProperties.Name="Open Moxi privacy policy documentation" />
-            </StackPanel>
-          </Border>
-
-          <!-- Clipboard Privacy -->
-          <TextBlock Text="CLIPBOARD PRIVACY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
-          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-clipboard">
-            <StackPanel>
-              <DockPanel>
-                <Border DockPanel.Dock="Right"
-                        Padding="8,3"
-                        CornerRadius="6"
-                        Background="{DynamicResource SettingsElevatedSurfaceBrush}"
-                        BorderBrush="{DynamicResource SettingsBorderBrush}"
-                        BorderThickness="1"
-                        VerticalAlignment="Center">
-                  <TextBlock Text="{Binding ClipboardStatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+              <DockPanel Margin="0,0,0,6">
+                <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Margin="0,0,12,0" VerticalAlignment="Top">
+                  <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource SettingsAccentBrush}"
+                        Data="M12,2 L4,5.5 V11.5 C4,16.8 7.4,21.6 12,23 C16.6,21.6 20,16.8 20,11.5 V5.5 L12,2 Z M12,4.2 L18,6.8 V11.5 C18,15.7 15.5,19.5 12,20.9 C8.5,19.5 6,15.7 6,11.5 V6.8 L12,4.2 Z" />
                 </Border>
                 <StackPanel>
-                  <TextBlock Text="Opt-in clipboard monitoring" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                  <TextBlock Text="{Binding ClipboardEntrySummary}" FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,2,0,0" />
+                  <TextBlock Text="Your data stays on this device" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+                  <TextBlock Text="Moxi processes your information locally. You control what is stored, exported, and deleted."
+                             FontSize="12"
+                             Foreground="{DynamicResource SettingsSecondaryTextBrush}"
+                             TextWrapping="Wrap"
+                             Margin="0,3,0,0" />
                 </StackPanel>
               </DockPanel>
-              <WrapPanel Margin="0,12,0,0">
-                <Button Content="Enable monitoring"
-                        Command="{Binding EnableClipboardCommand}"
-                        Margin="0,0,8,6"
-                        AutomationProperties.Name="Enable clipboard monitoring">
-                  <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
-                      <Setter Property="Visibility" Value="Visible" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsClipboardEnabled}" Value="True">
-                          <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
-                <Button Content="{Binding ClipboardPauseButtonText}"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding TogglePauseClipboardCommand}"
-                        IsEnabled="{Binding CanPauseOrResumeClipboard}"
-                        Margin="0,0,8,6"
-                        AutomationProperties.Name="Pause or resume clipboard monitoring" />
-                <Button Content="Clear history"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestClearClipboardConfirmationCommand}"
-                        IsEnabled="{Binding CanClearClipboard}"
-                        Margin="0,0,8,6"
-                        AutomationProperties.Name="Clear clipboard history" />
-                <Button Content="Disable &amp; erase"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestDisableClipboardConfirmationCommand}"
-                        IsEnabled="{Binding IsClipboardEnabled}"
-                        Margin="0,0,0,6"
-                        AutomationProperties.Name="Disable and erase clipboard history" />
-              </WrapPanel>
+              <TextBlock Text="No telemetry, analytics, or background network uploads. Clipboard history and File Shelf stay in memory only and disappear on exit. Quick Notes are encrypted locally with Windows DPAPI, and diagnostic reports are generated only when you ask."
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SettingsMutedTextBrush}"
+                         TextWrapping="Wrap"
+                         Margin="0,4,0,12" />
+              <Button Style="{StaticResource SettingsButtonStyle}"
+                      Command="{Binding OpenPrivacyDocumentationCommand}"
+                      HorizontalAlignment="Left"
+                      AutomationProperties.Name="Read Moxi Privacy Policy (PRIVACY.md) in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Privacy Policy (PRIVACY.md)" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center"
+                        Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
             </StackPanel>
           </Border>
 
-          <!-- Local Data Overview -->
+          <!-- Local Data -->
           <DockPanel Margin="0,0,0,8">
             <Button DockPanel.Dock="Right"
                     Content="Refresh"
                     Style="{StaticResource SettingsButtonStyle}"
                     Command="{Binding RefreshOverviewCommand}"
+                    IsEnabled="{Binding IsNotLoadingOverview}"
                     AutomationProperties.Name="Refresh local data overview" />
-            <TextBlock Text="LOCAL DATA OVERVIEW" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="LOCAL DATA" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" VerticalAlignment="Center" />
+              <TextBlock Text=" · Inspecting…"
+                         FontSize="11"
+                         Foreground="{DynamicResource SettingsMutedTextBrush}"
+                         VerticalAlignment="Center"
+                         Visibility="{Binding IsLoadingOverview, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
           </DockPanel>
-          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-storage">
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16,8" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-storage">
             <ItemsControl ItemsSource="{Binding DataCategories}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Border Padding="0,8" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="0,0,0,1">
-                    <DockPanel>
-                      <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <TextBlock Text="{Binding SizeDisplay}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" HorizontalAlignment="Right" />
-                        <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" HorizontalAlignment="Right" />
-                      </StackPanel>
-                      <StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                          <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
-                          <TextBlock Text="{Binding StorageLabel, StringFormat=' · {0}'}" FontSize="11.5" Foreground="{DynamicResource SettingsMutedTextBrush}" VerticalAlignment="Center" />
+                  <Border Padding="0,12" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="0,0,0,1">
+                    <StackPanel>
+                      <DockPanel>
+                        <!-- Category Vector Icon -->
+                        <Border DockPanel.Dock="Left"
+                                Width="30" Height="30"
+                                CornerRadius="7"
+                                Background="{DynamicResource SettingsElevatedSurfaceBrush}"
+                                VerticalAlignment="Top"
+                                Margin="0,2,12,0">
+                          <Path Width="15" Height="15" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}">
+                            <Path.Style>
+                              <Style TargetType="Path">
+                                <Setter Property="Data" Value="M12,3 C7,3 3,4.8 3,7 V17 C3,19.2 7,21 12,21 C17,21 21,19.2 21,17 V7 C21,4.8 17,3 12,3 Z" />
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding Id}" Value="Clipboard">
+                                    <Setter Property="Data" Value="M16,4 H14.8 C14.4,2.8 13.3,2 12,2 C10.7,2 9.6,2.8 9.2,4 H8 C6.9,4 6,4.9 6,6 V20 C6,21.1 6.9,22 8,22 H16 C17.1,22 18,21.1 18,20 V6 C18,4.9 17.1,4 16,4 Z M12,4 C12.6,4 13,4.4 13,5 C13,5.6 12.6,6 12,6 C11.4,6 11,5.6 11,5 C11,4.4 11.4,4 12,4 Z M16,20 H8 V6 H10 V8 H14 V6 H16 V20 Z" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding Id}" Value="Shelf">
+                                    <Setter Property="Data" Value="M10,4 H4 C2.9,4 2,4.9 2,6 V18 C2,19.1 2.9,20 4,20 H20 C21.1,20 22,19.1 22,18 V8 C22,6.9 21.1,6 20,6 H12 L10,4 Z M4,8 H20 V18 H4 V8 Z" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding Id}" Value="Notes">
+                                    <Setter Property="Data" Value="M14,2 H6 C4.9,2 4,2.9 4,4 V20 C4,21.1 4.9,22 6,22 H18 C19.1,22 20,21.1 20,20 V8 L14,2 Z M13,9 V3.5 L18.5,9 H13 Z M8,13 H16 V15 H8 V13 Z M8,17 H14 V19 H8 V17 Z" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding Id}" Value="Timer">
+                                    <Setter Property="Data" Value="M15,1 H9 V3 H15 V1 Z M11,14 H13 V8 H11 V14 Z M19.03,7.39 L20.45,5.97 C20.02,5.46 19.55,4.98 19.04,4.56 L17.62,5.98 C16.07,4.74 14.12,4 12,4 C7.03,4 3,8.03 3,13 C3,17.97 7.02,22 12,22 C16.98,22 21,17.97 21,13 C21,10.88 20.26,8.93 19.03,7.39 Z M12,20 C8.13,20 5,16.87 5,13 C5,9.13 8.13,6 12,6 C15.87,6 19,9.13 19,13 C19,16.87 15.87,20 12,20 Z" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding Id}" Value="Preferences">
+                                    <Setter Property="Data" Value="M19.14,12.94 C19.18,12.64 19.2,12.33 19.2,12 C19.2,11.67 19.18,11.36 19.14,11.06 L21.16,9.48 C21.34,9.34 21.39,9.08 21.28,8.87 L19.36,5.55 C19.24,5.34 18.99,5.26 18.77,5.34 L16.38,6.3 C15.88,5.92 15.34,5.6 14.75,5.36 L14.39,2.82 C14.36,2.59 14.16,2.42 13.92,2.42 H10.08 C9.84,2.42 9.64,2.59 9.61,2.82 L9.25,5.36 C8.66,5.6 8.12,5.92 7.62,6.3 L5.23,5.34 C5.01,5.26 4.76,5.34 4.64,5.55 L2.72,8.87 C2.6,9.08 2.66,9.34 2.84,9.48 L4.86,11.06 C4.82,11.36 4.8,11.67 4.8,12 C4.8,12.33 4.82,12.64 4.86,12.94 L2.84,14.52 C2.66,14.66 2.61,14.92 2.72,15.13 L4.64,18.45 C4.76,18.66 5.01,18.74 5.23,18.66 L7.62,17.7 C8.12,18.08 8.66,18.4 9.25,18.64 L9.61,21.18 C9.64,21.41 9.84,21.58 10.08,21.58 H13.92 C14.16,21.58 14.36,21.41 14.39,21.18 L14.75,18.64 C15.34,18.4 15.88,18.08 16.38,17.7 L18.77,18.66 C18.99,18.74 19.24,18.66 19.36,18.45 L21.28,15.13 C21.39,14.92 21.34,14.66 21.16,14.52 L19.14,12.94 Z M12,15.5 C10.07,15.5 8.5,13.93 8.5,12 C8.5,10.07 10.07,8.5 12,8.5 C13.93,8.5 15.5,10.07 15.5,12 C15.5,13.93 13.93,15.5 12,15.5 Z" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Path.Style>
+                          </Path>
+                        </Border>
+
+                        <!-- Right Size & Status -->
+                        <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12,0,0,0">
+                          <TextBlock Text="{Binding SizeDisplay}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" HorizontalAlignment="Right" />
+                          <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" HorizontalAlignment="Right" />
                         </StackPanel>
-                        <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                        <TextBlock Text="{Binding LocationHint}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                      </StackPanel>
-                    </DockPanel>
+
+                        <!-- Name, Storage Kind Badge, Description, Location Hint -->
+                        <StackPanel>
+                          <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SettingsPrimaryTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Border Padding="6,2" CornerRadius="4" Background="{DynamicResource SettingsElevatedSurfaceBrush}" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding StorageLabel}" FontSize="10.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
+                            </Border>
+                          </WrapPanel>
+                          <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                          <TextBlock Text="{Binding LocationHint}" FontSize="11" Foreground="{DynamicResource SettingsMutedTextBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                        </StackPanel>
+                      </DockPanel>
+
+                      <!-- Contextual Category Actions -->
+                      <WrapPanel Margin="42,10,0,0">
+                        <!-- Clipboard Actions -->
+                        <WrapPanel>
+                          <WrapPanel.Style>
+                            <Style TargetType="WrapPanel">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Id}" Value="Clipboard">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </WrapPanel.Style>
+                          <Button Content="Enable monitoring"
+                                  Command="{Binding DataContext.EnableClipboardCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  Margin="0,0,8,4"
+                                  AutomationProperties.Name="Enable clipboard monitoring">
+                            <Button.Style>
+                              <Style TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding DataContext.IsClipboardEnabled, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Button.Style>
+                          </Button>
+                          <Button Content="{Binding DataContext.ClipboardPauseButtonText, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  Style="{StaticResource SettingsButtonStyle}"
+                                  Command="{Binding DataContext.TogglePauseClipboardCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  IsEnabled="{Binding DataContext.CanPauseOrResumeClipboard, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  Margin="0,0,8,4"
+                                  AutomationProperties.Name="Pause or resume clipboard monitoring" />
+                          <Button Content="Clear history"
+                                  Style="{StaticResource SettingsButtonStyle}"
+                                  Command="{Binding DataContext.RequestClearClipboardConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  IsEnabled="{Binding DataContext.CanClearClipboard, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  Margin="0,0,8,4"
+                                  AutomationProperties.Name="Clear clipboard history" />
+                          <Button Content="Disable &amp; erase"
+                                  Style="{StaticResource SettingsDangerButtonStyle}"
+                                  Command="{Binding DataContext.RequestDisableClipboardConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  IsEnabled="{Binding DataContext.IsClipboardEnabled, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  Margin="0,0,0,4"
+                                  AutomationProperties.Name="Disable and erase clipboard history" />
+                        </WrapPanel>
+
+                        <!-- Shelf Action -->
+                        <Button Content="Clear shelf"
+                                Command="{Binding DataContext.RequestClearShelfConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                Margin="0,0,0,4"
+                                AutomationProperties.Name="Clear File Shelf references">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Id}" Value="Shelf">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
+                        </Button>
+
+                        <!-- Notes Action -->
+                        <Button Content="Delete all notes"
+                                Command="{Binding DataContext.RequestDeleteNotesConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                Margin="0,0,0,4"
+                                AutomationProperties.Name="Delete all Quick Notes">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SettingsDangerButtonStyle}">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Id}" Value="Notes">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
+                        </Button>
+
+                        <!-- Timer Action -->
+                        <Button Content="Reset timer"
+                                Command="{Binding DataContext.RequestResetTimerConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                Margin="0,0,0,4"
+                                AutomationProperties.Name="Reset Focus Timer data">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Id}" Value="Timer">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
+                        </Button>
+
+                        <!-- Preferences Action -->
+                        <Button Content="Reset preferences"
+                                Command="{Binding DataContext.RequestResetPreferencesConfirmationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                Margin="0,0,0,4"
+                                AutomationProperties.Name="Reset application preferences">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SettingsDangerButtonStyle}">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Id}" Value="Preferences">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
+                        </Button>
+                      </WrapPanel>
+                    </StackPanel>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </Border>
 
-          <!-- Data Removal & Reset -->
-          <TextBlock Text="DATA MANAGEMENT &amp; RESET" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
-          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-delete">
-            <StackPanel>
-              <TextBlock Text="Remove individual data categories without affecting unrelated features." FontSize="12" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
-              <WrapPanel>
-                <Button Content="Clear File Shelf"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestClearShelfConfirmationCommand}"
-                        Margin="0,0,8,8"
-                        AutomationProperties.Name="Clear File Shelf references" />
-                <Button Content="Delete all Quick Notes"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestDeleteNotesConfirmationCommand}"
-                        Margin="0,0,8,8"
-                        AutomationProperties.Name="Delete all Quick Notes" />
-                <Button Content="Reset Focus Timer"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestResetTimerConfirmationCommand}"
-                        Margin="0,0,8,8"
-                        AutomationProperties.Name="Reset Focus Timer data" />
-                <Button Content="Reset app preferences"
-                        Style="{StaticResource SettingsButtonStyle}"
-                        Command="{Binding RequestResetPreferencesConfirmationCommand}"
-                        Margin="0,0,0,8"
-                        AutomationProperties.Name="Reset application preferences" />
-              </WrapPanel>
-            </StackPanel>
-          </Border>
-
           <!-- Quick Notes Export -->
           <TextBlock Text="QUICK NOTES EXPORT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,18" services:SettingsNavigation.SettingId="privacy-export">
             <StackPanel>
-              <TextBlock Text="Exported files are written as plain UTF-8 text and are no longer DPAPI-encrypted. Store exported files carefully if your notes contain sensitive information."
+              <TextBlock Text="Exported files are written as unencrypted plain UTF-8 text and may contain private information. Existing files are never overwritten without confirmation."
                          FontSize="12"
                          Foreground="{DynamicResource SettingsSecondaryTextBrush}"
                          TextWrapping="Wrap"
-                         Margin="0,0,0,10" />
+                         Margin="0,0,0,8" />
+              <TextBlock Text="Markdown (.md) provides readable headings and timestamps. JSON (.json) preserves note IDs, pin state, and ISO-8601 timestamps."
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SettingsMutedTextBrush}"
+                         TextWrapping="Wrap"
+                         Margin="0,0,0,12" />
               <WrapPanel>
                 <Button Content="Export as Markdown (.md)"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding ExportNotesMarkdownCommand}"
-                        Margin="0,0,8,0"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Margin="0,0,8,4"
                         AutomationProperties.Name="Export Quick Notes as Markdown" />
                 <Button Content="Export as JSON (.json)"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding ExportNotesJsonCommand}"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Margin="0,0,0,4"
                         AutomationProperties.Name="Export Quick Notes as JSON" />
               </WrapPanel>
             </StackPanel>
           </Border>
 
           <!-- Privacy-Safe Diagnostics -->
-          <TextBlock Text="PRIVACY-SAFE DIAGNOSTICS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
+          <TextBlock Text="DIAGNOSTICS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
           <Border Style="{StaticResource SettingsGroupStyle}" Padding="16" Margin="0,0,0,8" services:SettingsNavigation.SettingId="privacy-diagnostics">
             <StackPanel>
-              <TextBlock Text="Generates an allowlisted plain-text summary (versions, OS, store health, and memory/handle counts). Contains zero usernames, paths, note text, clipboard text, or media titles."
+              <TextBlock Text="Generates an allowlisted plain-text summary (app version, OS, store health, and memory/handle counts) only when you request it. Excludes usernames, file paths, note contents, clipboard entries, and media titles."
                          FontSize="12"
                          Foreground="{DynamicResource SettingsSecondaryTextBrush}"
                          TextWrapping="Wrap"
-                         Margin="0,0,0,10" />
-              <WrapPanel Margin="0,0,0,10">
+                         Margin="0,0,0,12" />
+              <WrapPanel Margin="0,0,0,8">
                 <Button Content="Generate report"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding GenerateDiagnosticReportCommand}"
-                        Margin="0,0,8,0"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Margin="0,0,8,4"
                         AutomationProperties.Name="Generate privacy-safe diagnostic report" />
                 <Button Content="Copy report"
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding CopyDiagnosticReportCommand}"
-                        Margin="0,0,8,0"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Margin="0,0,8,4"
                         AutomationProperties.Name="Copy diagnostic report to clipboard" />
                 <Button Content="Save report..."
                         Style="{StaticResource SettingsButtonStyle}"
                         Command="{Binding SaveDiagnosticReportCommand}"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Margin="0,0,0,4"
                         AutomationProperties.Name="Save diagnostic report to file" />
               </WrapPanel>
               <TextBlock Text="{Binding DiagnosticCopyStatus}"
                          FontSize="11.5"
                          Foreground="{DynamicResource SettingsMutedTextBrush}"
-                         Margin="0,0,0,6"
+                         Margin="0,0,0,8"
                          Visibility="{Binding HasDiagnosticCopyStatus, Converter={StaticResource BoolToVis}}" />
               <TextBox Text="{Binding DiagnosticReportText, Mode=OneWay}"
                        IsReadOnly="True"
@@ -2258,15 +2425,16 @@
           </StackPanel.Style>
 
           <TextBlock Text="About" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
-          <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="0,4,0,20" />
+          <TextBlock Text="Product details, open-source license, and project resources." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,20" />
 
-          <Border Style="{StaticResource SettingsGroupStyle}" Padding="20" services:SettingsNavigation.SettingId="about-version">
+          <!-- Product Identity -->
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="20" Margin="0,0,0,18" services:SettingsNavigation.SettingId="about-version">
             <StackPanel>
               <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" Padding="8" Margin="0,0,14,0">
+                <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" Padding="8" Margin="0,0,14,0">
                   <Viewbox Stretch="Uniform">
                     <Canvas Width="64" Height="64">
-                      <Path Data="M12,11 H21.5 L32,24.5 L42.5,11 H52 C55.3,11 58,13.7 58,17 V39 C58,46.7 51.7,53 44,53 H37 V36.5 L32,43 L27,36.5 V53 H20 C12.3,53 6,46.7 6,39 V17 C6,13.7 8.7,11 12,11 Z"
+                      <Path Data="{StaticResource MoxiBrandSymbolGeometry}"
                             Fill="{DynamicResource SettingsPrimaryTextBrush}" />
                       <Rectangle Canvas.Left="27" Canvas.Top="48" Width="10" Height="5" Fill="{DynamicResource SettingsAccentBrush}" />
                     </Canvas>
@@ -2280,29 +2448,86 @@
 
               <TextBlock Text="{Binding Description}" FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
-              <StackPanel Orientation="Horizontal">
-                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
-                  <TextBlock Text="{Binding VersionText, StringFormat='Version {0}'}" FontSize="11.5" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
+              <WrapPanel>
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,8,4">
+                  <TextBlock Text="{Binding VersionText, StringFormat='Version {0}'}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource SettingsPrimaryTextBrush}" />
                 </Border>
-                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
-                  <TextBlock Text="{Binding DevelopmentStatus}" FontSize="11.5" Foreground="{DynamicResource SettingsAccentBrush}" />
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,8,4">
+                  <TextBlock Text="{Binding DevelopmentStatus}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource SettingsAccentTextBrush}" />
                 </Border>
-                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" CornerRadius="6" Padding="8,3">
+                <Border Background="{DynamicResource SettingsElevatedSurfaceBrush}" BorderBrush="{DynamicResource SettingsBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,0,0,4">
                   <TextBlock Text="{Binding LicenseText}" FontSize="11.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" />
                 </Border>
-              </StackPanel>
+              </WrapPanel>
             </StackPanel>
           </Border>
 
-          <TextBlock Text="Resources" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SettingsSecondaryTextBrush}" Margin="2,4,0,8" />
-          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16">
+          <!-- Project Links -->
+          <TextBlock Text="PROJECT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16,12" Margin="0,0,0,18" services:SettingsNavigation.SettingId="about-project">
             <WrapPanel>
-              <Button Content="GitHub repository" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.RepositoryUrl}" Margin="0,0,8,8" />
-              <Button Content="Documentation" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.DocsUrl}" Margin="0,0,8,8" />
-              <Button Content="Changelog" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.ChangelogUrl}" Margin="0,0,8,8" />
-              <Button Content="Report an issue" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.IssuesUrl}" Margin="0,0,8,8" />
-              <Button Content="MIT License" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.LicenseUrl}" Margin="0,0,8,8" />
-              <Button Content="Third-party notices" Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.NoticesUrl}" Margin="0,0,8,8" />
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.RepositoryUrl}" Margin="0,0,8,4" AutomationProperties.Name="Open Moxi GitHub repository in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="GitHub repository" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.DocsUrl}" Margin="0,0,8,4" AutomationProperties.Name="Open Moxi documentation in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Documentation" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.ChangelogUrl}" Margin="0,0,0,4" AutomationProperties.Name="Open Moxi changelog in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Changelog" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+            </WrapPanel>
+          </Border>
+
+          <!-- Support Links -->
+          <TextBlock Text="SUPPORT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16,12" Margin="0,0,0,18" services:SettingsNavigation.SettingId="about-support">
+            <WrapPanel>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.IssuesUrl}" Margin="0,0,8,4" AutomationProperties.Name="Report an issue on GitHub in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Report an issue" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.SecurityUrl}" Margin="0,0,0,4" AutomationProperties.Name="Open Moxi security reporting guidelines in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Security reporting" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+            </WrapPanel>
+          </Border>
+
+          <!-- Legal Links -->
+          <TextBlock Text="LEGAL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SettingsMutedTextBrush}" Margin="0,0,0,8" />
+          <Border Style="{StaticResource SettingsGroupStyle}" Padding="16,12" Margin="0,0,0,8" services:SettingsNavigation.SettingId="about-legal">
+            <WrapPanel>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.LicenseUrl}" Margin="0,0,8,4" AutomationProperties.Name="Open MIT License in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="MIT License" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.PrivacyPolicyUrl}" Margin="0,0,8,4" AutomationProperties.Name="Open Moxi Privacy Policy in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Privacy policy" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource SettingsButtonStyle}" Command="{Binding OpenUrlCommand}" CommandParameter="{x:Static settings:AboutSettingsViewModel.NoticesUrl}" Margin="0,0,0,4" AutomationProperties.Name="Open third-party notices in browser">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Third-party notices" VerticalAlignment="Center" />
+                  <Path Width="11" Height="11" Stretch="Uniform" Fill="{DynamicResource SettingsSecondaryTextBrush}" Margin="7,0,0,0" VerticalAlignment="Center" Data="M14,3 H21 V10 H19 V6.4 L10.4,15 L9,13.6 L17.6,5 H14 V3 Z M5,5 H11 V7 H7 V17 H17 V13 H19 V19 H5 V5 Z" />
+                </StackPanel>
+              </Button>
             </WrapPanel>
           </Border>
         </StackPanel>

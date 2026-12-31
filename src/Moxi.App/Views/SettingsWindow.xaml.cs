@@ -65,6 +65,11 @@ public partial class SettingsWindow : Window
         _viewModel.Widgets.WidgetMoved += OnWidgetMoved;
         _viewModel.Widgets.AnnouncementRaised += OnWidgetAnnouncementRaised;
         _viewModel.Shortcuts.AnnouncementRaised += OnShortcutAnnouncementRaised;
+        if (_viewModel.Privacy is not null)
+        {
+            _viewModel.Privacy.AnnouncementRaised += OnPrivacyAnnouncementRaised;
+            _viewModel.Privacy.PropertyChanged += OnPrivacyPropertyChanged;
+        }
         SourceInitialized += OnWindowSourceInitialized;
         Loaded += (_, _) =>
         {
@@ -282,6 +287,16 @@ public partial class SettingsWindow : Window
                 CompactSearchButton.Focus();
             }
 
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape
+            && _viewModel.IsPrivacySelected
+            && !_viewModel.IsSearching
+            && _viewModel.Privacy is { HasPendingConfirmation: true } privacy)
+        {
+            privacy.CancelPendingConfirmationCommand.Execute(null);
             e.Handled = true;
         }
     }
@@ -800,6 +815,58 @@ public partial class SettingsWindow : Window
         peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
     }
 
+    private UIElement? _privacyConfirmationReturnFocus;
+
+    private void OnPrivacyAnnouncementRaised(object? sender, string message)
+    {
+        if (_isClosed || !_viewModel.IsPrivacySelected || _viewModel.IsSearching)
+        {
+            return;
+        }
+
+        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(PrivacyAnnouncementText);
+        peer?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    }
+
+    private void OnPrivacyPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isClosed || e.PropertyName != nameof(PrivacySettingsViewModel.HasPendingConfirmation) || _viewModel.Privacy is null)
+        {
+            return;
+        }
+
+        if (_viewModel.Privacy.HasPendingConfirmation)
+        {
+            _privacyConfirmationReturnFocus = Keyboard.FocusedElement as UIElement;
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosed || _viewModel.Privacy is not { HasPendingConfirmation: true })
+                {
+                    return;
+                }
+
+                ContentScrollViewer.ScrollToTop();
+                PrivacyConfirmationBanner.BringIntoView();
+                PrivacyConfirmationCancelButton.Focus();
+            }, DispatcherPriority.Input);
+        }
+        else if (_privacyConfirmationReturnFocus is { IsVisible: true, IsEnabled: true } returnTarget)
+        {
+            _privacyConfirmationReturnFocus = null;
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_isClosed && returnTarget.IsVisible && returnTarget.IsEnabled)
+                {
+                    returnTarget.Focus();
+                }
+            }, DispatcherPriority.Input);
+        }
+        else
+        {
+            _privacyConfirmationReturnFocus = null;
+        }
+    }
+
     private void OnShortcutAnnouncementRaised(object? sender, string message)
     {
         if (_isClosed || !_viewModel.IsShortcutsSelected || _viewModel.IsSearching)
@@ -1285,6 +1352,11 @@ public partial class SettingsWindow : Window
         _viewModel.Widgets.WidgetMoved -= OnWidgetMoved;
         _viewModel.Widgets.AnnouncementRaised -= OnWidgetAnnouncementRaised;
         _viewModel.Shortcuts.AnnouncementRaised -= OnShortcutAnnouncementRaised;
+        if (_viewModel.Privacy is not null)
+        {
+            _viewModel.Privacy.AnnouncementRaised -= OnPrivacyAnnouncementRaised;
+            _viewModel.Privacy.PropertyChanged -= OnPrivacyPropertyChanged;
+        }
         _viewModel.Appearance.PropertyChanged -= OnMotionPreferenceChanged;
         _viewModel.General.PropertyChanged -= OnMotionPreferenceChanged;
         Closing -= OnWindowClosing;

@@ -75,6 +75,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private string _reconciliationErrorMessage = string.Empty;
 
+    [ObservableProperty]
+    private string? _announcementMessage;
+
+    public event EventHandler<string>? AnnouncementRaised;
+
     public PrivacySettingsViewModel(
         DataManagementService dataService,
         ClipboardViewModel clipboard,
@@ -125,7 +130,21 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
 
     public bool CanClearClipboard => _clipboard.Entries.Count > 0;
 
+    public bool IsNotBusy => !IsBusy;
+
+    public bool IsNotLoadingOverview => !IsLoadingOverview;
+
     public string ClipboardPauseButtonText => _clipboard.IsPaused ? "Resume monitoring" : "Pause monitoring";
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNotBusy));
+    }
+
+    partial void OnIsLoadingOverviewChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNotLoadingOverview));
+    }
 
     partial void OnPendingConfirmationActionChanged(string? value)
     {
@@ -180,10 +199,23 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     return;
                 }
 
-                DataCategories.Clear();
-                foreach (var item in items)
+                if (DataCategories.Count == items.Count)
                 {
-                    DataCategories.Add(item);
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Equals(DataCategories[i], items[i]))
+                        {
+                            DataCategories[i] = items[i];
+                        }
+                    }
+                }
+                else
+                {
+                    DataCategories.Clear();
+                    foreach (var item in items)
+                    {
+                        DataCategories.Add(item);
+                    }
                 }
             });
         }
@@ -206,6 +238,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private async Task EnableClipboardAsync()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         _clipboard.EnableCommand.Execute(null);
         NotifyClipboardState();
         SetStatus("Clipboard monitoring enabled for this session (memory-only).", isError: false);
@@ -215,7 +252,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private async Task TogglePauseClipboardAsync()
     {
-        if (!_clipboard.IsEnabled)
+        if (!_clipboard.IsEnabled || IsBusy || _disposed)
         {
             return;
         }
@@ -233,59 +270,89 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private void RequestClearClipboardConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionClearClipboard,
             "Clear clipboard history?",
-            "Removes all entries (including pinned items) from Moxi's memory. Monitoring stays active and your Windows clipboard is unchanged.",
+            "Removes all entries (including pinned items) from Moxi's memory. Monitoring stays active and your Windows clipboard is unchanged. This cannot be undone.",
             "Clear history");
     }
 
     [RelayCommand]
     private void RequestDisableClipboardConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionDisableClipboard,
             "Disable and erase clipboard history?",
-            "Stops clipboard monitoring and erases all stored entries from memory. You can re-enable monitoring later at any time.",
+            "Stops clipboard monitoring and erases all stored entries (including pinned items) from memory. Your Windows clipboard is unchanged and you can re-enable monitoring later.",
             "Disable & erase");
     }
 
     [RelayCommand]
     private void RequestClearShelfConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionClearShelf,
             "Clear File Shelf references?",
-            "Clears all temporary references from Moxi's File Shelf. Original files and folders on your disk are never modified or deleted.",
+            "Clears all temporary references from Moxi's File Shelf. Original files and folders on your disk are never modified or deleted. This cannot be undone.",
             "Clear shelf");
     }
 
     [RelayCommand]
     private void RequestDeleteNotesConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         var draftNotice = _dataService.HasUnsavedNotesDraft
             ? " Unsaved or over-limit editor drafts will also be permanently discarded."
             : string.Empty;
         SetConfirmation(
             ActionDeleteNotes,
             "Delete all Quick Notes?",
-            $"Permanently deletes all Quick Notes from memory and removes the local encrypted notes store.{draftNotice} This cannot be undone.",
+            $"Permanently deletes all Quick Notes from memory and removes the local encrypted notes store.{draftNotice} Application preferences and Focus Timer data remain preserved. This cannot be undone.",
             "Delete all notes");
     }
 
     [RelayCommand]
     private void RequestResetTimerConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionResetTimer,
             "Reset Focus Timer data?",
-            "Stops any active session, clears daily focus statistics, and deletes the local timer state file.",
+            "Stops any active session, clears daily focus statistics, and deletes the local timer state file. Quick Notes and application preferences remain preserved. This cannot be undone.",
             "Reset timer");
     }
 
     [RelayCommand]
     private void RequestResetPreferencesConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionResetPreferences,
             "Reset application preferences?",
@@ -534,6 +601,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     {
         DiagnosticCopyStatus = string.Empty;
         DiagnosticReportText = _dataService.GenerateDiagnosticReport();
+        RaiseAnnouncement("Privacy-safe diagnostic report generated.");
     }
 
     [RelayCommand]
@@ -548,6 +616,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         DiagnosticCopyStatus = copied
             ? "Copied diagnostic report to clipboard."
             : "Could not copy to clipboard.";
+        RaiseAnnouncement(DiagnosticCopyStatus);
     }
 
     [RelayCommand]
@@ -597,6 +666,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         ConfirmationTitle = title;
         ConfirmationMessage = message;
         ConfirmationButtonText = buttonText;
+        RaiseAnnouncement($"{title} {message}");
     }
 
     private void SetStatus(string message, bool isError)
@@ -604,6 +674,16 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         StatusMessage = message;
         IsStatusError = isError;
         HasStatusMessage = !string.IsNullOrWhiteSpace(message);
+        if (HasStatusMessage)
+        {
+            RaiseAnnouncement(message);
+        }
+    }
+
+    private void RaiseAnnouncement(string message)
+    {
+        AnnouncementMessage = message;
+        AnnouncementRaised?.Invoke(this, message);
     }
 
     private void OnClipboardPropertyChanged(object? sender, PropertyChangedEventArgs e)
