@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Premium Privacy & Data and About Settings (Phase 12F.6)** (`SettingsWindow`, `SettingsWindow.xaml.cs`, `Settings.xaml`, `PrivacySettingsViewModel`, `AboutSettingsViewModel`, `DataManagementService`, `SettingsSearchItem`, `PrivacyDataManagementTests`):
+  - Redesigned **Privacy & Data** with a calm `"Your data stays on this device"` overview, unified **Local Data** category rows with original vector icons, retention explanations, storage badges (`Local file` / `Memory-only`), and contextual per-category actions, plus in-place `DataCategories` updates in `RefreshOverviewAsync()` to avoid visual-tree rebuilds.
+  - Hardened confirmation and feedback UX with `IsNotBusy` / `IsNotLoadingOverview` command guards, error/success banner styling, `Cancel` default focus + focus restoration, `Escape` dismissal, and `AutomationProperties.LiveSetting="Polite"` announcements.
+  - Refined **About** with a compact left-aligned `MoxiBrandSymbolGeometry` identity card, wrapping version/status/license pills, and grouped **Project** (`GitHub repository`, `Documentation`, `Changelog`), **Support** (`Report an issue`, `Security reporting`), and **Legal** (`MIT License`, `Privacy policy`, `Third-party notices`) resources with external-link indicators and Settings search integration.
+  - Added 3 integration tests in `PrivacyDataManagementTests` (**767 total passing tests**).
+
 - **Premium Behavior & Keyboard Shortcuts Settings (Phase 12F.5)** (`SettingsWindow`, `SettingsWindow.xaml.cs`, `BehaviorSettingsViewModel`, `ShortcutsSettingsViewModel`, `BehaviorAndShortcutsViewModelTests`):
   - Upgraded **Behavior** Settings with a compact synthetic **Display & Position** workspace preview showing the resolved target display, multi-monitor topology strip (when multiple displays are connected), and effective position pill backed by shared `DisplaySelectionPolicy.ResolveDisplay` and `DisplaySelectionPolicy.CalculatePlacement` calculations.
   - Replaced the horizontal alignment dropdown with accessible segmented alignment pills (`Left`, `Center`, `Right` with vector icons and tooltips), added `-400 DIP` / `+400 DIP` range cues and `CanResetPosition` state, and added 250 ms debounced persistence on `HorizontalOffsetDip` slider drags with `FlushPendingAsync` / `DiscardPendingChanges` / `Dispose` cleanup.
