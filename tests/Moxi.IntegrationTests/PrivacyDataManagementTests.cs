@@ -1065,4 +1065,99 @@ public sealed class PrivacyDataManagementTests
             Directory.Delete(h.RootDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void AboutSettingsViewModel_ExposesAuthoritativeVersionAndTrustedHttpsUrls()
+    {
+        var about = new AboutSettingsViewModel();
+
+        Assert.Equal("Moxi", about.ProductName);
+        Assert.Equal("Your desktop, simplified.", about.Tagline);
+        Assert.False(string.IsNullOrWhiteSpace(about.VersionText));
+        Assert.Equal("Pre-Alpha", about.DevelopmentStatus);
+
+        string[] urls =
+        [
+            AboutSettingsViewModel.RepositoryUrl,
+            AboutSettingsViewModel.DocsUrl,
+            AboutSettingsViewModel.ChangelogUrl,
+            AboutSettingsViewModel.IssuesUrl,
+            AboutSettingsViewModel.SecurityUrl,
+            AboutSettingsViewModel.LicenseUrl,
+            AboutSettingsViewModel.PrivacyPolicyUrl,
+            AboutSettingsViewModel.NoticesUrl,
+        ];
+
+        Assert.All(urls, u =>
+        {
+            Assert.True(Uri.TryCreate(u, UriKind.Absolute, out var uri));
+            Assert.Equal(Uri.UriSchemeHttps, uri!.Scheme);
+            Assert.Equal("github.com", uri.Host);
+            Assert.StartsWith("/MohitXCode/moxi", uri.AbsolutePath, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void SettingsSearchCatalog_FindsPrivacyAndAboutEntriesWithoutExecutingActions()
+    {
+        var queries = new (string Query, SettingsSectionId ExpectedSection, string ExpectedId)[]
+        {
+            ("privacy", SettingsSectionId.Privacy, "privacy-overview"),
+            ("storage", SettingsSectionId.Privacy, "privacy-storage"),
+            ("export", SettingsSectionId.Privacy, "privacy-export"),
+            ("diagnostics", SettingsSectionId.Privacy, "privacy-diagnostics"),
+            ("delete", SettingsSectionId.Privacy, "privacy-storage"),
+            ("documentation", SettingsSectionId.About, "about-project"),
+            ("changelog", SettingsSectionId.About, "about-project"),
+            ("security", SettingsSectionId.About, "about-support"),
+            ("license", SettingsSectionId.About, "about-legal"),
+        };
+
+        foreach (var (query, section, id) in queries)
+        {
+            var results = SettingsSearchCatalog.Search(query);
+            Assert.Contains(results, r => r.Section == section && r.Id == id);
+        }
+    }
+
+    [Fact]
+    public async Task PrivacyViewModel_AnnouncementsAndBusyGuard_PreventDuplicateActions()
+    {
+        var h = CreateHarness();
+        try
+        {
+            var announcements = new List<string>();
+            h.PrivacyVm.AnnouncementRaised += (_, msg) => announcements.Add(msg);
+
+            h.PrivacyVm.GenerateDiagnosticReport();
+            Assert.Contains(announcements, a => a.Contains("diagnostic report generated", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.CopyDiagnosticReport();
+            Assert.Contains(announcements, a => a.Contains("Copied diagnostic report", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.RequestClearShelfConfirmationCommand.Execute(null);
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains(announcements, a => a.Contains("Clear File Shelf", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.CancelPendingConfirmationCommand.Execute(null);
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Equal(string.Empty, h.PrivacyVm.ConfirmationTitle);
+
+            // While IsBusy is true, new confirmation requests and ConfirmPendingActionAsync must not execute.
+            h.PrivacyVm.IsBusy = true;
+            Assert.False(h.PrivacyVm.IsNotBusy);
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            h.PrivacyVm.IsBusy = false;
+            Assert.True(h.PrivacyVm.IsNotBusy);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
 }
