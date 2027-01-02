@@ -100,6 +100,12 @@ public sealed class DataManagementService
 
     public bool HasUnsavedNotesDraft => _notes.HasUnsavedChanges || _notes.IsOverCharacterLimit;
 
+    public int NotesCount => _notes.GetNotesSnapshot().Count;
+
+    public int ShelfCount => _shelf.Count;
+
+    public bool IsTimerActive => _timer.State is Core.Timer.FocusTimerState.Running or Core.Timer.FocusTimerState.Paused;
+
     public void AcknowledgeReconciliationFailure()
     {
         _pendingRollbackPreviousSettings = null;

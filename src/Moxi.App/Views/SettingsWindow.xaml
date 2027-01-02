@@ -1962,7 +1962,7 @@
           </StackPanel.Style>
 
           <TextBlock Text="Privacy &amp; Data" Style="{StaticResource MoxiSettingsPageTitleStyle}" />
-          <TextBlock Text="Your data stays on this device. Manage local storage, exports, and diagnostics." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,18" />
+          <TextBlock Text="Manage local storage, exports, and diagnostics." FontSize="12.5" Foreground="{DynamicResource SettingsSecondaryTextBrush}" TextWrapping="Wrap" Margin="0,4,0,18" />
 
           <!-- Screen-reader live region for Privacy & Data feedback -->
           <TextBlock x:Name="PrivacyAnnouncementText"

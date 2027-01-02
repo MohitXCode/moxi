@@ -690,6 +690,7 @@ public partial class SettingsWindow : Window
     private async void OnWindowClosing(object? sender, CancelEventArgs e)
     {
         _viewModel.Shortcuts.CancelRecording();
+        _viewModel.Privacy?.CancelPendingConfirmationCommand.Execute(null);
 
         if (_allowClose)
         {
@@ -840,7 +841,10 @@ public partial class SettingsWindow : Window
             _privacyConfirmationReturnFocus = Keyboard.FocusedElement as UIElement;
             _ = Dispatcher.BeginInvoke(() =>
             {
-                if (_isClosed || _viewModel.Privacy is not { HasPendingConfirmation: true })
+                if (_isClosed
+                    || !_viewModel.IsPrivacySelected
+                    || _viewModel.IsSearching
+                    || _viewModel.Privacy is not { HasPendingConfirmation: true })
                 {
                     return;
                 }
@@ -855,7 +859,11 @@ public partial class SettingsWindow : Window
             _privacyConfirmationReturnFocus = null;
             _ = Dispatcher.BeginInvoke(() =>
             {
-                if (!_isClosed && returnTarget.IsVisible && returnTarget.IsEnabled)
+                if (!_isClosed
+                    && _viewModel.IsPrivacySelected
+                    && !_viewModel.IsSearching
+                    && returnTarget.IsVisible
+                    && returnTarget.IsEnabled)
                 {
                     returnTarget.Focus();
                 }
