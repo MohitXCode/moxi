@@ -196,6 +196,8 @@ public sealed partial class NotesViewModel : ObservableObject, IDisposable
 
     public bool IsDirty => Volatile.Read(ref _editRevision) != Volatile.Read(ref _savedRevision);
 
+    public long ContentRevision => Volatile.Read(ref _editRevision);
+
     public bool HasUnsavedChanges => IsDirty || IsOverCharacterLimit;
 
     public bool CanCreateOrEdit => !IsLoading && !IsStorageBlocked && !IsDeleting;

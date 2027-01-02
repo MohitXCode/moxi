@@ -99,7 +99,10 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
     private int _selectionAnchorIndex = -1;
     private CancellationTokenSource? _refreshCts;
     private CancellationTokenSource _clearCts = new();
+    private long _contentRevision;
     private bool _disposed;
+
+    public long ContentRevision => Volatile.Read(ref _contentRevision);
 
     [ObservableProperty]
     private bool _isEmpty = true;
@@ -168,6 +171,11 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
     {
         CancelPendingRefresh();
         var result = _shelf.AddRange(paths, _shellFileService, DateTimeOffset.UtcNow);
+        if (result.AddedCount > 0)
+        {
+            Interlocked.Increment(ref _contentRevision);
+        }
+
         Refresh();
         ApplyAddFeedback(result);
         return result;
@@ -197,6 +205,11 @@ public sealed partial class ShelfViewModel : ObservableObject, IDisposable
             if (linked.IsCancellationRequested || result.WasInvalidated || _disposed)
             {
                 return new ShelfAddResult(0, 0, 0, 0, WasInvalidated: true);
+            }
+
+            if (result.AddedCount > 0)
+            {
+                Interlocked.Increment(ref _contentRevision);
             }
 
             Refresh();

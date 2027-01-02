@@ -466,6 +466,7 @@ public sealed class AccessibilityTests
                 var dec22Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 22));
                 Assert.NotNull(dec22Btn);
                 Keyboard.Focus(dec22Btn);
+                FlushDispatcher(host.Dispatcher);
                 var source = PresentationSource.FromVisual(dec22Btn)!;
                 dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.PreviewKeyDownEvent });
                 dec22Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
@@ -476,6 +477,7 @@ public sealed class AccessibilityTests
                 var dec23Btn = FindDescendant<Button>(calControl, b => b.DataContext is CalendarDayCellItem c && c.Date == new DateOnly(2026, 12, 23));
                 Assert.NotNull(dec23Btn);
                 Keyboard.Focus(dec23Btn);
+                FlushDispatcher(host.Dispatcher);
                 dec23Btn!.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.PreviewKeyDownEvent });
                 dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
                 dec23Btn.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Space) { RoutedEvent = UIElement.KeyUpEvent });

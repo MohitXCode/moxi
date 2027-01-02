@@ -102,7 +102,13 @@ public sealed class DataManagementService
 
     public int NotesCount => _notes.GetNotesSnapshot().Count;
 
+    public long NotesRevision => _notes.ContentRevision;
+
+    public long ClipboardRevision => _clipboard.HistoryRevision;
+
     public int ShelfCount => _shelf.Count;
+
+    public long ShelfRevision => _shelf.ContentRevision;
 
     public bool IsTimerActive => _timer.State is Core.Timer.FocusTimerState.Running or Core.Timer.FocusTimerState.Paused;
 

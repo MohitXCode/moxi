@@ -87,7 +87,10 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
 {
     private readonly IClipboardService _clipboardService;
     private readonly ClipboardHistory _history;
+    private long _historyRevision;
     private bool _disposed;
+
+    public long HistoryRevision => Volatile.Read(ref _historyRevision);
 
     [ObservableProperty]
     private bool _isEnabled;
@@ -602,6 +605,8 @@ public sealed partial class ClipboardViewModel : ObservableObject, IDisposable
         {
             return;
         }
+
+        Interlocked.Increment(ref _historyRevision);
 
         if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
         {
