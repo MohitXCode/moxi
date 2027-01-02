@@ -44,8 +44,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     private sealed record ConfirmationSnapshot(
         bool HasUnsavedNotesDraft,
         int NotesCount,
+        long NotesRevision,
         int ClipboardCount,
+        long ClipboardRevision,
         int ShelfCount,
+        long ShelfRevision,
         bool IsTimerActive);
 
     [ObservableProperty]
@@ -522,7 +525,10 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             case ActionDeleteNotes:
                 var hasDraftNow = _dataService.HasUnsavedNotesDraft;
                 var notesCountNow = _dataService.NotesCount;
-                if ((!prior.HasUnsavedNotesDraft && hasDraftNow) || notesCountNow > prior.NotesCount)
+                var notesRevNow = _dataService.NotesRevision;
+                if ((!prior.HasUnsavedNotesDraft && hasDraftNow)
+                    || notesCountNow > prior.NotesCount
+                    || notesRevNow > prior.NotesRevision)
                 {
                     var draftNotice = hasDraftNow
                         ? " Unsaved or over-limit editor drafts will also be permanently discarded."
@@ -530,13 +536,14 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     SetConfirmation(
                         ActionDeleteNotes,
                         "Quick Notes changed — confirm deletion?",
-                        $"New or unsaved Quick Notes were created since you opened this confirmation.{draftNotice} Permanently deletes all Quick Notes from memory and local storage. This cannot be undone.",
+                        $"Quick Notes were created or edited since you opened this confirmation.{draftNotice} Permanently deletes all Quick Notes from memory and local storage. This cannot be undone.",
                         "Delete all notes");
                     return true;
                 }
                 break;
 
-            case ActionClearClipboard when _clipboard.Entries.Count > prior.ClipboardCount:
+            case ActionClearClipboard when _clipboard.Entries.Count > prior.ClipboardCount
+                || _dataService.ClipboardRevision > prior.ClipboardRevision:
                 SetConfirmation(
                     ActionClearClipboard,
                     "Clipboard history updated — confirm clear?",
@@ -544,7 +551,8 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     "Clear history");
                 return true;
 
-            case ActionDisableClipboard when _clipboard.Entries.Count > prior.ClipboardCount:
+            case ActionDisableClipboard when _clipboard.Entries.Count > prior.ClipboardCount
+                || _dataService.ClipboardRevision > prior.ClipboardRevision:
                 SetConfirmation(
                     ActionDisableClipboard,
                     "Clipboard history updated — confirm disable & erase?",
@@ -552,11 +560,12 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
                     "Disable & erase");
                 return true;
 
-            case ActionClearShelf when _dataService.ShelfCount > prior.ShelfCount:
+            case ActionClearShelf when _dataService.ShelfCount > prior.ShelfCount
+                || _dataService.ShelfRevision > prior.ShelfRevision:
                 SetConfirmation(
                     ActionClearShelf,
                     "File Shelf updated — confirm clear?",
-                    $"New items were added to the File Shelf ({_dataService.ShelfCount} references). Clears all temporary references from Moxi's File Shelf without modifying or deleting original files.",
+                    $"File Shelf items were added or replaced since you opened this confirmation ({_dataService.ShelfCount} references). Clears all temporary references from Moxi's File Shelf without modifying or deleting original files.",
                     "Clear shelf");
                 return true;
 
@@ -851,8 +860,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         _confirmationSnapshot = new ConfirmationSnapshot(
             _dataService.HasUnsavedNotesDraft,
             _dataService.NotesCount,
+            _dataService.NotesRevision,
             _clipboard.Entries.Count,
+            _dataService.ClipboardRevision,
             _dataService.ShelfCount,
+            _dataService.ShelfRevision,
             _dataService.IsTimerActive);
         PendingConfirmationAction = action;
         ConfirmationTitle = title;
