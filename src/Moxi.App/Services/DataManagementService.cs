@@ -100,6 +100,12 @@ public sealed class DataManagementService
 
     public bool HasUnsavedNotesDraft => _notes.HasUnsavedChanges || _notes.IsOverCharacterLimit;
 
+    public int NotesCount => _notes.GetNotesSnapshot().Count;
+
+    public int ShelfCount => _shelf.Count;
+
+    public bool IsTimerActive => _timer.State is Core.Timer.FocusTimerState.Running or Core.Timer.FocusTimerState.Paused;
+
     public void AcknowledgeReconciliationFailure()
     {
         _pendingRollbackPreviousSettings = null;
@@ -212,8 +218,8 @@ public sealed class DataManagementService
             [
                 new DataCategoryInfo(
                     DataCategoryId.Preferences,
-                    "Application Preferences",
-                    "Theme, notch geometry, widget layout, display positioning, and shortcuts.",
+                    "Application Settings",
+                    "Theme, notch geometry, widget layout, display positioning, and shortcuts. Resetting preserves Quick Notes and Focus Timer.",
                     DataStorageKind.PersistentFile,
                     SafeSettingsDisplayPath,
                     settingsBytes,
@@ -222,7 +228,7 @@ public sealed class DataManagementService
                 new DataCategoryInfo(
                     DataCategoryId.Notes,
                     "Quick Notes",
-                    "Personal notes encrypted locally using Windows DPAPI for your user account.",
+                    "Encrypted locally using Windows DPAPI for your Windows account; persists until deleted.",
                     DataStorageKind.PersistentFile,
                     SafeNotesDisplayPath,
                     notesBytes,
@@ -231,7 +237,7 @@ public sealed class DataManagementService
                 new DataCategoryInfo(
                     DataCategoryId.Timer,
                     "Focus Timer",
-                    "Timer durations, daily session counts, and active session recovery state.",
+                    "Saves timer durations, daily session counts, and active-session recovery state locally.",
                     DataStorageKind.PersistentFile,
                     SafeTimerDisplayPath,
                     timerBytes,
@@ -240,7 +246,7 @@ public sealed class DataManagementService
                 new DataCategoryInfo(
                     DataCategoryId.Clipboard,
                     "Clipboard History",
-                    "Opt-in session history held in memory only and cleared automatically when Moxi exits.",
+                    "Opt-in session history held in memory only; entries, including pinned items, disappear when Moxi exits. Clearing never changes your Windows clipboard.",
                     DataStorageKind.MemoryOnly,
                     "In memory only · Cleared on exit",
                     null,
@@ -248,8 +254,8 @@ public sealed class DataManagementService
                     clipboardStatus),
                 new DataCategoryInfo(
                     DataCategoryId.Shelf,
-                    "File Shelf References",
-                    "Temporary file and folder references held in memory only; original files are never moved or deleted.",
+                    "File Shelf",
+                    "Temporary local references held in memory only; clearing the Shelf never modifies or deletes original files.",
                     DataStorageKind.MemoryOnly,
                     "In memory only · Cleared on exit",
                     null,

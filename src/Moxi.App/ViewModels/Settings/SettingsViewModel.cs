@@ -125,7 +125,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         || Widgets.HasPendingChanges
         || (Behavior?.HasPendingChanges ?? false)
         || Shortcuts.HasPendingChanges
-        || (Privacy?.HasUnresolvedReconciliation ?? false);
+        || (Privacy?.HasUnresolvedReconciliation ?? false)
+        || (Privacy?.HasActiveOperation ?? false);
 
     public bool HasSaveError =>
         General.HasSaveError
@@ -293,6 +294,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnSelectedSectionChanged(SettingsSectionId value)
     {
         Shortcuts.CancelRecording();
+        Privacy?.CancelPendingConfirmationCommand.Execute(null);
         OnPropertyChanged(nameof(IsGeneralSelected));
         OnPropertyChanged(nameof(IsAppearanceSelected));
         OnPropertyChanged(nameof(IsWidgetsSelected));
@@ -308,6 +310,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnSearchTextChanged(string value)
     {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            Privacy?.CancelPendingConfirmationCommand.Execute(null);
+        }
+
         SearchResults.Clear();
         GroupedSearchResults.Clear();
 
@@ -521,6 +528,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var widgetsOk = await Widgets.FlushPendingAsync().ConfigureAwait(false);
         var behaviorOk = Behavior is null || await Behavior.FlushPendingAsync().ConfigureAwait(false);
         var shortcutsOk = await Shortcuts.FlushPendingAsync().ConfigureAwait(false);
+        if (Privacy is not null)
+        {
+            await Privacy.WaitForPendingOperationAsync().ConfigureAwait(false);
+        }
+
         var privacyOk = Privacy is not { HasUnresolvedReconciliation: true }
             || (await Privacy.RetryRollbackRestorationAsync().ConfigureAwait(false)).Succeeded;
         RaiseFeedbackPropertiesChanged();

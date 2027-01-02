@@ -332,6 +332,12 @@
     </Setter>
   </Style>
 
+  <Style x:Key="SettingsDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource SettingsButtonStyle}">
+    <Setter Property="Background" Value="{DynamicResource SettingsErrorBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SettingsErrorBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SettingsPrimaryTextBrush}" />
+  </Style>
+
   <!-- Search box -->
   <Style x:Key="SettingsSearchBoxStyle" TargetType="TextBox">
     <Setter Property="Background" Value="{DynamicResource SettingsContentSurfaceBrush}" />

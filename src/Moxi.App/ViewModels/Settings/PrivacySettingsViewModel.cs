@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Moxi.App.Services;
@@ -33,8 +34,19 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     private readonly Func<Func<IReadOnlyList<ShortcutRegistrationStatus>>, CancellationToken, Task<IReadOnlyList<ShortcutRegistrationStatus>>>? _uiDispatchAsync;
     private readonly Action? _cancelPendingEdits;
     private readonly SynchronizationContext? _uiContext;
+    private readonly object _opSync = new();
     private CancellationTokenSource? _overviewCts;
+    private long _overviewRefreshSeq;
+    private Task _activeOperation = Task.CompletedTask;
+    private ConfirmationSnapshot? _confirmationSnapshot;
     private bool _disposed;
+
+    private sealed record ConfirmationSnapshot(
+        bool HasUnsavedNotesDraft,
+        int NotesCount,
+        int ClipboardCount,
+        int ShelfCount,
+        bool IsTimerActive);
 
     [ObservableProperty]
     private bool _isLoadingOverview;
@@ -74,6 +86,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
 
     [ObservableProperty]
     private string _reconciliationErrorMessage = string.Empty;
+
+    [ObservableProperty]
+    private string? _announcementMessage;
+
+    public event EventHandler<string>? AnnouncementRaised;
 
     public PrivacySettingsViewModel(
         DataManagementService dataService,
@@ -125,7 +142,43 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
 
     public bool CanClearClipboard => _clipboard.Entries.Count > 0;
 
+    public bool IsNotBusy => !IsBusy;
+
+    public bool HasActiveOperation
+    {
+        get
+        {
+            lock (_opSync)
+            {
+                return IsBusy || !_activeOperation.IsCompleted;
+            }
+        }
+    }
+
+    public Task WaitForPendingOperationAsync()
+    {
+        Task active;
+        lock (_opSync)
+        {
+            active = _activeOperation;
+        }
+
+        return active;
+    }
+
+    public bool IsNotLoadingOverview => !IsLoadingOverview;
+
     public string ClipboardPauseButtonText => _clipboard.IsPaused ? "Resume monitoring" : "Pause monitoring";
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNotBusy));
+    }
+
+    partial void OnIsLoadingOverviewChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNotLoadingOverview));
+    }
 
     partial void OnPendingConfirmationActionChanged(string? value)
     {
@@ -150,12 +203,18 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             return;
         }
 
-        var prev = Interlocked.Exchange(ref _overviewCts, new CancellationTokenSource());
+        var refreshId = Interlocked.Increment(ref _overviewRefreshSeq);
+        var nextCts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _overviewCts, nextCts);
         if (prev is not null)
         {
             try
             {
                 prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed during shutdown.
             }
             finally
             {
@@ -163,27 +222,60 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             }
         }
 
-        var cts = _overviewCts;
-        if (cts is null)
+        if (_disposed)
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _overviewCts, null, nextCts), nextCts))
+            {
+                nextCts.Dispose();
+            }
+
+            return;
+        }
+
+        CancellationToken token;
+        try
+        {
+            token = nextCts.Token;
+        }
+        catch (ObjectDisposedException)
         {
             return;
         }
 
-        DispatchToUi(() => IsLoadingOverview = true);
+        DispatchToUi(() =>
+        {
+            if (!_disposed && Volatile.Read(ref _overviewRefreshSeq) == refreshId)
+            {
+                IsLoadingOverview = true;
+            }
+        });
         try
         {
-            var items = await _dataService.GetDataOverviewAsync(cts.Token).ConfigureAwait(false);
+            var items = await _dataService.GetDataOverviewAsync(token).ConfigureAwait(false);
             DispatchToUi(() =>
             {
-                if (_disposed || cts.IsCancellationRequested)
+                if (_disposed || Volatile.Read(ref _overviewRefreshSeq) != refreshId)
                 {
                     return;
                 }
 
-                DataCategories.Clear();
-                foreach (var item in items)
+                if (DataCategories.Count == items.Count)
                 {
-                    DataCategories.Add(item);
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Equals(DataCategories[i], items[i]))
+                        {
+                            DataCategories[i] = items[i];
+                        }
+                    }
+                }
+                else
+                {
+                    DataCategories.Clear();
+                    foreach (var item in items)
+                    {
+                        DataCategories.Add(item);
+                    }
                 }
             });
         }
@@ -191,11 +283,25 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         {
             // Superseded by newer refresh or disposal.
         }
+        catch (ObjectDisposedException)
+        {
+            // Superseded by disposal.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            DispatchToUi(() =>
+            {
+                if (!_disposed && Volatile.Read(ref _overviewRefreshSeq) == refreshId)
+                {
+                    SetStatus("Could not inspect local storage.", isError: true);
+                }
+            });
+        }
         finally
         {
             DispatchToUi(() =>
             {
-                if (!_disposed)
+                if (!_disposed && Volatile.Read(ref _overviewRefreshSeq) == refreshId)
                 {
                     IsLoadingOverview = false;
                 }
@@ -206,6 +312,11 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private async Task EnableClipboardAsync()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         _clipboard.EnableCommand.Execute(null);
         NotifyClipboardState();
         SetStatus("Clipboard monitoring enabled for this session (memory-only).", isError: false);
@@ -215,7 +326,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private async Task TogglePauseClipboardAsync()
     {
-        if (!_clipboard.IsEnabled)
+        if (!_clipboard.IsEnabled || IsBusy || _disposed)
         {
             return;
         }
@@ -233,59 +344,89 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private void RequestClearClipboardConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionClearClipboard,
             "Clear clipboard history?",
-            "Removes all entries (including pinned items) from Moxi's memory. Monitoring stays active and your Windows clipboard is unchanged.",
+            "Removes all entries (including pinned items) from Moxi's memory. Monitoring stays active and your Windows clipboard is unchanged. This cannot be undone.",
             "Clear history");
     }
 
     [RelayCommand]
     private void RequestDisableClipboardConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionDisableClipboard,
             "Disable and erase clipboard history?",
-            "Stops clipboard monitoring and erases all stored entries from memory. You can re-enable monitoring later at any time.",
+            "Stops clipboard monitoring and erases all stored entries (including pinned items) from memory. Your Windows clipboard is unchanged and you can re-enable monitoring later.",
             "Disable & erase");
     }
 
     [RelayCommand]
     private void RequestClearShelfConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionClearShelf,
             "Clear File Shelf references?",
-            "Clears all temporary references from Moxi's File Shelf. Original files and folders on your disk are never modified or deleted.",
+            "Clears all temporary references from Moxi's File Shelf. Original files and folders on your disk are never modified or deleted. This cannot be undone.",
             "Clear shelf");
     }
 
     [RelayCommand]
     private void RequestDeleteNotesConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         var draftNotice = _dataService.HasUnsavedNotesDraft
             ? " Unsaved or over-limit editor drafts will also be permanently discarded."
             : string.Empty;
         SetConfirmation(
             ActionDeleteNotes,
             "Delete all Quick Notes?",
-            $"Permanently deletes all Quick Notes from memory and removes the local encrypted notes store.{draftNotice} This cannot be undone.",
+            $"Permanently deletes all Quick Notes from memory and removes the local encrypted notes store.{draftNotice} Application preferences and Focus Timer data remain preserved. This cannot be undone.",
             "Delete all notes");
     }
 
     [RelayCommand]
     private void RequestResetTimerConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionResetTimer,
             "Reset Focus Timer data?",
-            "Stops any active session, clears daily focus statistics, and deletes the local timer state file.",
+            "Stops any active session, clears daily focus statistics, and deletes the local timer state file. Quick Notes and application preferences remain preserved. This cannot be undone.",
             "Reset timer");
     }
 
     [RelayCommand]
     private void RequestResetPreferencesConfirmation()
     {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
         SetConfirmation(
             ActionResetPreferences,
             "Reset application preferences?",
@@ -296,6 +437,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     [RelayCommand]
     private void CancelPendingConfirmation()
     {
+        _confirmationSnapshot = null;
         PendingConfirmationAction = null;
         ConfirmationTitle = string.Empty;
         ConfirmationMessage = string.Empty;
@@ -303,90 +445,164 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     }
 
     [RelayCommand]
-    public async Task ConfirmPendingActionAsync()
+    public Task ConfirmPendingActionAsync()
     {
         var action = PendingConfirmationAction;
+        var snapshot = _confirmationSnapshot;
         if (string.IsNullOrEmpty(action) || IsBusy || _disposed)
         {
-            return;
+            return Task.CompletedTask;
+        }
+
+        if (TryRefreshStaleConfirmation(action, snapshot))
+        {
+            return Task.CompletedTask;
         }
 
         CancelPendingConfirmation();
-        IsBusy = true;
-        try
+        return TrackOperationAsync(async () =>
         {
-            DataManagementResult result;
-            switch (action)
+            IsBusy = true;
+            try
             {
-                case ActionClearClipboard:
-                    result = _dataService.ClearClipboardHistory();
-                    NotifyClipboardState();
-                    break;
-                case ActionDisableClipboard:
-                    _clipboard.DisableAndEraseCommand.Execute(null);
-                    NotifyClipboardState();
-                    result = DataManagementResult.Ok("Clipboard monitoring disabled and all in-memory history erased.");
-                    break;
-                case ActionClearShelf:
-                    result = _dataService.ClearFileShelf();
-                    break;
-                case ActionDeleteNotes:
-                    result = await _dataService.DeleteAllNotesAsync().ConfigureAwait(false);
-                    break;
-                case ActionResetTimer:
-                    result = await _dataService.ResetTimerAsync().ConfigureAwait(false);
-                    break;
-                case ActionResetPreferences:
-                    result = await _dataService.ResetApplicationPreferencesAsync(
-                        _cancelPendingEdits,
-                        DispatchShortcutsAsync).ConfigureAwait(false);
-                    DispatchToUi(SyncReconciliationState);
-                    break;
-                default:
-                    return;
-            }
+                DataManagementResult result;
+                switch (action)
+                {
+                    case ActionClearClipboard:
+                        result = _dataService.ClearClipboardHistory();
+                        NotifyClipboardState();
+                        break;
+                    case ActionDisableClipboard:
+                        _clipboard.DisableAndEraseCommand.Execute(null);
+                        NotifyClipboardState();
+                        result = DataManagementResult.Ok("Clipboard monitoring disabled and all in-memory history erased.");
+                        break;
+                    case ActionClearShelf:
+                        result = _dataService.ClearFileShelf();
+                        break;
+                    case ActionDeleteNotes:
+                        result = await _dataService.DeleteAllNotesAsync().ConfigureAwait(false);
+                        break;
+                    case ActionResetTimer:
+                        result = await _dataService.ResetTimerAsync().ConfigureAwait(false);
+                        break;
+                    case ActionResetPreferences:
+                        result = await _dataService.ResetApplicationPreferencesAsync(
+                            _cancelPendingEdits,
+                            DispatchShortcutsAsync).ConfigureAwait(false);
+                        DispatchToUi(SyncReconciliationState);
+                        break;
+                    default:
+                        return;
+                }
 
-            if (!result.IsCancelled)
+                if (!result.IsCancelled)
+                {
+                    DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
+                }
+
+                await RefreshOverviewAsync().ConfigureAwait(false);
+            }
+            finally
             {
-                DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
+                DispatchToUi(() => IsBusy = false);
             }
+        });
+    }
 
-            await RefreshOverviewAsync().ConfigureAwait(false);
-        }
-        finally
+    private bool TryRefreshStaleConfirmation(string action, ConfirmationSnapshot? prior)
+    {
+        if (prior is null)
         {
-            DispatchToUi(() => IsBusy = false);
+            return false;
         }
+
+        switch (action)
+        {
+            case ActionDeleteNotes:
+                var hasDraftNow = _dataService.HasUnsavedNotesDraft;
+                var notesCountNow = _dataService.NotesCount;
+                if ((!prior.HasUnsavedNotesDraft && hasDraftNow) || notesCountNow > prior.NotesCount)
+                {
+                    var draftNotice = hasDraftNow
+                        ? " Unsaved or over-limit editor drafts will also be permanently discarded."
+                        : string.Empty;
+                    SetConfirmation(
+                        ActionDeleteNotes,
+                        "Quick Notes changed — confirm deletion?",
+                        $"New or unsaved Quick Notes were created since you opened this confirmation.{draftNotice} Permanently deletes all Quick Notes from memory and local storage. This cannot be undone.",
+                        "Delete all notes");
+                    return true;
+                }
+                break;
+
+            case ActionClearClipboard when _clipboard.Entries.Count > prior.ClipboardCount:
+                SetConfirmation(
+                    ActionClearClipboard,
+                    "Clipboard history updated — confirm clear?",
+                    $"New clipboard entries were captured ({_clipboard.Entries.Count} in memory). Removes all entries (including pinned items) from Moxi's memory without changing your Windows clipboard.",
+                    "Clear history");
+                return true;
+
+            case ActionDisableClipboard when _clipboard.Entries.Count > prior.ClipboardCount:
+                SetConfirmation(
+                    ActionDisableClipboard,
+                    "Clipboard history updated — confirm disable & erase?",
+                    $"New clipboard entries were captured ({_clipboard.Entries.Count} in memory). Stops monitoring and erases all stored entries from memory. Your Windows clipboard is unchanged.",
+                    "Disable & erase");
+                return true;
+
+            case ActionClearShelf when _dataService.ShelfCount > prior.ShelfCount:
+                SetConfirmation(
+                    ActionClearShelf,
+                    "File Shelf updated — confirm clear?",
+                    $"New items were added to the File Shelf ({_dataService.ShelfCount} references). Clears all temporary references from Moxi's File Shelf without modifying or deleting original files.",
+                    "Clear shelf");
+                return true;
+
+            case ActionResetTimer when !prior.IsTimerActive && _dataService.IsTimerActive:
+                SetConfirmation(
+                    ActionResetTimer,
+                    "Focus Timer is now active — confirm reset?",
+                    "A Focus Timer session started since you opened this confirmation. Confirming stops the active session, clears daily focus statistics, and deletes the local timer state file.",
+                    "Reset timer");
+                return true;
+        }
+
+        return false;
     }
 
     [RelayCommand]
-    public async Task RetryPreferencesResetAsync()
+    public Task RetryPreferencesResetAsync()
     {
         if (IsBusy || _disposed)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        IsBusy = true;
-        try
+        return TrackOperationAsync(async () =>
         {
-            var result = await _dataService.ResetApplicationPreferencesAsync(
-                _cancelPendingEdits,
-                DispatchShortcutsAsync).ConfigureAwait(false);
-            DispatchToUi(() =>
+            IsBusy = true;
+            try
             {
-                SyncReconciliationState();
-                if (!result.IsCancelled)
+                var result = await _dataService.ResetApplicationPreferencesAsync(
+                    _cancelPendingEdits,
+                    DispatchShortcutsAsync).ConfigureAwait(false);
+                DispatchToUi(() =>
                 {
-                    SetStatus(result.Message, isError: !result.Succeeded);
-                }
-            });
-            await RefreshOverviewAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            DispatchToUi(() => IsBusy = false);
-        }
+                    SyncReconciliationState();
+                    if (!result.IsCancelled)
+                    {
+                        SetStatus(result.Message, isError: !result.Succeeded);
+                    }
+                });
+                await RefreshOverviewAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                DispatchToUi(() => IsBusy = false);
+            }
+        });
     }
 
     public async Task<SettingsReconciliationResult> RetryRollbackRestorationAsync(CancellationToken cancellationToken = default)
@@ -507,26 +723,29 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         await ExportNotesCoreAsync(asJson: true).ConfigureAwait(false);
     }
 
-    private async Task ExportNotesCoreAsync(bool asJson)
+    private Task ExportNotesCoreAsync(bool asJson)
     {
         if (IsBusy || _disposed)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        IsBusy = true;
-        try
+        return TrackOperationAsync(async () =>
         {
-            var result = await _dataService.ExportNotesAsync(asJson).ConfigureAwait(false);
-            if (!result.IsCancelled)
+            IsBusy = true;
+            try
             {
-                DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
+                var result = await _dataService.ExportNotesAsync(asJson).ConfigureAwait(false);
+                if (!result.IsCancelled)
+                {
+                    DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
+                }
             }
-        }
-        finally
-        {
-            DispatchToUi(() => IsBusy = false);
-        }
+            finally
+            {
+                DispatchToUi(() => IsBusy = false);
+            }
+        });
     }
 
     [RelayCommand]
@@ -534,6 +753,7 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
     {
         DiagnosticCopyStatus = string.Empty;
         DiagnosticReportText = _dataService.GenerateDiagnosticReport();
+        RaiseAnnouncement("Privacy-safe diagnostic report generated.");
     }
 
     [RelayCommand]
@@ -548,14 +768,15 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         DiagnosticCopyStatus = copied
             ? "Copied diagnostic report to clipboard."
             : "Could not copy to clipboard.";
+        RaiseAnnouncement(DiagnosticCopyStatus);
     }
 
     [RelayCommand]
-    public async Task SaveDiagnosticReportAsync()
+    public Task SaveDiagnosticReportAsync()
     {
         if (IsBusy || _disposed)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (string.IsNullOrWhiteSpace(DiagnosticReportText))
@@ -563,19 +784,53 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
             GenerateDiagnosticReport();
         }
 
-        IsBusy = true;
+        return TrackOperationAsync(async () =>
+        {
+            IsBusy = true;
+            try
+            {
+                var result = await _dataService.SaveDiagnosticReportAsync(DiagnosticReportText).ConfigureAwait(false);
+                if (!result.IsCancelled)
+                {
+                    DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
+                }
+            }
+            finally
+            {
+                DispatchToUi(() => IsBusy = false);
+            }
+        });
+    }
+
+    private Task TrackOperationAsync(Func<Task> operation)
+    {
+        Task next;
+        lock (_opSync)
+        {
+            if (_disposed)
+            {
+                return Task.CompletedTask;
+            }
+
+            next = RunAfterAsync(_activeOperation, operation);
+            _activeOperation = next;
+        }
+
+        return next;
+    }
+
+    private static async Task RunAfterAsync(Task prior, Func<Task> operation)
+    {
         try
         {
-            var result = await _dataService.SaveDiagnosticReportAsync(DiagnosticReportText).ConfigureAwait(false);
-            if (!result.IsCancelled)
-            {
-                DispatchToUi(() => SetStatus(result.Message, isError: !result.Succeeded));
-            }
+            await prior.ConfigureAwait(false);
         }
-        finally
+        catch
         {
-            DispatchToUi(() => IsBusy = false);
+            // Prior operation error already surfaced via status banner.
         }
+
+        await operation().ConfigureAwait(false);
     }
 
     [RelayCommand]
@@ -593,10 +848,17 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
 
     private void SetConfirmation(string action, string title, string message, string buttonText)
     {
+        _confirmationSnapshot = new ConfirmationSnapshot(
+            _dataService.HasUnsavedNotesDraft,
+            _dataService.NotesCount,
+            _clipboard.Entries.Count,
+            _dataService.ShelfCount,
+            _dataService.IsTimerActive);
         PendingConfirmationAction = action;
         ConfirmationTitle = title;
         ConfirmationMessage = message;
         ConfirmationButtonText = buttonText;
+        RaiseAnnouncement($"{title} {message}");
     }
 
     private void SetStatus(string message, bool isError)
@@ -604,6 +866,16 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         StatusMessage = message;
         IsStatusError = isError;
         HasStatusMessage = !string.IsNullOrWhiteSpace(message);
+        if (HasStatusMessage)
+        {
+            RaiseAnnouncement(message);
+        }
+    }
+
+    private void RaiseAnnouncement(string message)
+    {
+        AnnouncementMessage = message;
+        AnnouncementRaised?.Invoke(this, message);
     }
 
     private void OnClipboardPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -661,6 +933,8 @@ public sealed partial class PrivacySettingsViewModel : ObservableObject, IDispos
         }
 
         _disposed = true;
+        CancelPendingConfirmation();
+        Interlocked.Increment(ref _overviewRefreshSeq);
         _clipboard.PropertyChanged -= OnClipboardPropertyChanged;
         _clipboard.Entries.CollectionChanged -= OnClipboardEntriesChanged;
 

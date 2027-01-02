@@ -1065,4 +1065,474 @@ public sealed class PrivacyDataManagementTests
             Directory.Delete(h.RootDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void AboutSettingsViewModel_ExposesAuthoritativeVersionAndTrustedHttpsUrls()
+    {
+        var about = new AboutSettingsViewModel();
+
+        Assert.Equal("Moxi", about.ProductName);
+        Assert.Equal("Your desktop, simplified.", about.Tagline);
+        Assert.False(string.IsNullOrWhiteSpace(about.VersionText));
+        Assert.Equal("Pre-Alpha", about.DevelopmentStatus);
+
+        string[] urls =
+        [
+            AboutSettingsViewModel.RepositoryUrl,
+            AboutSettingsViewModel.DocsUrl,
+            AboutSettingsViewModel.ChangelogUrl,
+            AboutSettingsViewModel.IssuesUrl,
+            AboutSettingsViewModel.SecurityUrl,
+            AboutSettingsViewModel.LicenseUrl,
+            AboutSettingsViewModel.PrivacyPolicyUrl,
+            AboutSettingsViewModel.NoticesUrl,
+        ];
+
+        Assert.All(urls, u =>
+        {
+            Assert.True(Uri.TryCreate(u, UriKind.Absolute, out var uri));
+            Assert.Equal(Uri.UriSchemeHttps, uri!.Scheme);
+            Assert.Equal("github.com", uri.Host);
+            Assert.StartsWith("/MohitXCode/moxi", uri.AbsolutePath, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void SettingsSearchCatalog_FindsPrivacyAndAboutEntriesWithoutExecutingActions()
+    {
+        var queries = new (string Query, SettingsSectionId ExpectedSection, string ExpectedId)[]
+        {
+            ("privacy", SettingsSectionId.Privacy, "privacy-overview"),
+            ("storage", SettingsSectionId.Privacy, "privacy-storage"),
+            ("export", SettingsSectionId.Privacy, "privacy-export"),
+            ("diagnostics", SettingsSectionId.Privacy, "privacy-diagnostics"),
+            ("delete", SettingsSectionId.Privacy, "privacy-storage"),
+            ("documentation", SettingsSectionId.About, "about-project"),
+            ("changelog", SettingsSectionId.About, "about-project"),
+            ("security", SettingsSectionId.About, "about-support"),
+            ("license", SettingsSectionId.About, "about-legal"),
+        };
+
+        foreach (var (query, section, id) in queries)
+        {
+            var results = SettingsSearchCatalog.Search(query);
+            Assert.Contains(results, r => r.Section == section && r.Id == id);
+        }
+    }
+
+    [Fact]
+    public async Task PrivacyViewModel_AnnouncementsAndBusyGuard_PreventDuplicateActions()
+    {
+        var h = CreateHarness();
+        try
+        {
+            var announcements = new List<string>();
+            h.PrivacyVm.AnnouncementRaised += (_, msg) => announcements.Add(msg);
+
+            h.PrivacyVm.GenerateDiagnosticReport();
+            Assert.Contains(announcements, a => a.Contains("diagnostic report generated", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.CopyDiagnosticReport();
+            Assert.Contains(announcements, a => a.Contains("Copied diagnostic report", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.RequestClearShelfConfirmationCommand.Execute(null);
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains(announcements, a => a.Contains("Clear File Shelf", StringComparison.OrdinalIgnoreCase));
+
+            h.PrivacyVm.CancelPendingConfirmationCommand.Execute(null);
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Equal(string.Empty, h.PrivacyVm.ConfirmationTitle);
+
+            // While IsBusy is true, new confirmation requests and ConfirmPendingActionAsync must not execute.
+            h.PrivacyVm.IsBusy = true;
+            Assert.False(h.PrivacyVm.IsNotBusy);
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            h.PrivacyVm.IsBusy = false;
+            Assert.True(h.PrivacyVm.IsNotBusy);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteNotesConfirmation_IncludesUnsavedDraftWarning_ForUnsavedAndOverLimitDrafts()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.Notes.InitializeAsync();
+
+            // 1. Saved notes only -> no unsaved draft warning
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "Saved synthetic note";
+            Assert.True(await h.Notes.FlushPendingSaveAsync());
+            Assert.False(h.DataSvc.HasUnsavedNotesDraft);
+
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.DoesNotContain("Unsaved or over-limit editor drafts", h.PrivacyVm.ConfirmationMessage);
+            h.PrivacyVm.CancelPendingConfirmationCommand.Execute(null);
+
+            // 2. Unsaved draft -> warning present
+            h.Notes.EditorText = "Unsaved synthetic edit";
+            Assert.True(h.DataSvc.HasUnsavedNotesDraft);
+
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.Contains("Unsaved or over-limit editor drafts will also be permanently discarded.", h.PrivacyVm.ConfirmationMessage);
+            h.PrivacyVm.CancelPendingConfirmationCommand.Execute(null);
+
+            // 3. Over-limit draft -> warning present
+            h.Notes.EditorText = new string('x', h.Notes.MaxCharactersPerNote + 10);
+            Assert.True(h.Notes.IsOverCharacterLimit);
+            Assert.True(h.DataSvc.HasUnsavedNotesDraft);
+
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.Contains("Unsaved or over-limit editor drafts will also be permanently discarded.", h.PrivacyVm.ConfirmationMessage);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StaleDeleteNotesConfirmation_WhenDraftCreatedAfterOpening_RefreshesWarningAndPreservesUntilReconfirmed()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.Notes.InitializeAsync();
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "Initial saved note";
+            Assert.True(await h.Notes.FlushPendingSaveAsync());
+
+            // Open confirmation with no unsaved draft
+            h.PrivacyVm.RequestDeleteNotesConfirmationCommand.Execute(null);
+            Assert.DoesNotContain("Unsaved or over-limit editor drafts", h.PrivacyVm.ConfirmationMessage);
+
+            // User creates an unsaved draft in the notch before confirming
+            h.Notes.EditorText = "Important unsaved edit";
+            Assert.True(h.DataSvc.HasUnsavedNotesDraft);
+
+            // First confirm must NOT delete; it must refresh the confirmation with the draft warning
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains("Quick Notes changed", h.PrivacyVm.ConfirmationTitle);
+            Assert.Contains("Unsaved or over-limit editor drafts will also be permanently discarded.", h.PrivacyVm.ConfirmationMessage);
+            Assert.Single(h.Notes.GetNotesSnapshot());
+
+            // Renewed confirmation now proceeds
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Empty(h.Notes.GetNotesSnapshot());
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StaleClipboardAndShelfAndTimerConfirmations_RefreshWhenScopeIncreases()
+    {
+        var h = CreateHarness();
+        try
+        {
+            // Clipboard: new entry captured after confirmation opens
+            h.Clipboard.EnableCommand.Execute(null);
+            h.ClipboardSvc.SimulateCapture("first synthetic entry");
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d1)
+            {
+                d1.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+
+            h.PrivacyVm.RequestClearClipboardConfirmationCommand.Execute(null);
+            h.ClipboardSvc.SimulateCapture("second synthetic entry");
+            if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } d2)
+            {
+                d2.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains("Clipboard history updated", h.PrivacyVm.ConfirmationTitle);
+            Assert.Equal(2, h.Clipboard.Entries.Count);
+
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Empty(h.Clipboard.Entries);
+
+            // Timer: active session starts after confirmation opens
+            await h.Timer.InitializeAsync();
+            h.PrivacyVm.RequestResetTimerConfirmationCommand.Execute(null);
+            await h.Timer.StartOrPauseCommand.ExecuteAsync(null);
+            Assert.True(h.DataSvc.IsTimerActive);
+
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains("Focus Timer is now active", h.PrivacyVm.ConfirmationTitle);
+            Assert.True(h.DataSvc.IsTimerActive);
+
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.False(h.PrivacyVm.HasPendingConfirmation);
+            Assert.False(h.DataSvc.IsTimerActive);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_PageSwitchAndSearch_CancelsPendingPrivacyConfirmation()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            using var settingsVm = new SettingsViewModel(
+                h.SettingsService,
+                clipboardViewModel: h.Clipboard,
+                startupService: h.StartupSvc,
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: h.DataSvc,
+                uiDispatch: a => a());
+
+            settingsVm.SelectedSection = SettingsSectionId.Privacy;
+            settingsVm.Privacy!.RequestResetPreferencesConfirmationCommand.Execute(null);
+            Assert.True(settingsVm.Privacy.HasPendingConfirmation);
+
+            // Switching pages dismisses pending confirmation
+            settingsVm.SelectedSection = SettingsSectionId.About;
+            Assert.False(settingsVm.Privacy.HasPendingConfirmation);
+
+            // Switching back does not resurrect it
+            settingsVm.SelectedSection = SettingsSectionId.Privacy;
+            Assert.False(settingsVm.Privacy.HasPendingConfirmation);
+
+            // Entering search dismisses pending confirmation
+            settingsVm.Privacy.RequestResetTimerConfirmationCommand.Execute(null);
+            Assert.True(settingsVm.Privacy.HasPendingConfirmation);
+            settingsVm.SearchText = "delete";
+            Assert.False(settingsVm.Privacy.HasPendingConfirmation);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PrivacyViewModel_RefreshOverview_OutOfOrderAndDisposal_PreservesNewestResultAndLoadingState()
+    {
+        var h = CreateHarness();
+        try
+        {
+            // Sequential rapid refreshes: older is cancelled cleanly, IsLoadingOverview returns false only after latest
+            var t1 = h.PrivacyVm.RefreshOverviewAsync();
+            var t2 = h.PrivacyVm.RefreshOverviewAsync();
+            await Task.WhenAll(t1, t2);
+
+            Assert.False(h.PrivacyVm.IsLoadingOverview);
+            Assert.Equal(5, h.PrivacyVm.DataCategories.Count);
+
+            // Disposal during refresh must not throw or leave unobserved exceptions
+            var t3 = h.PrivacyVm.RefreshOverviewAsync();
+            h.PrivacyVm.Dispose();
+            await t3;
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PrivacyViewModel_FlushPendingAsync_AwaitsInFlightPrivacyOperation()
+    {
+        var h = CreateHarness();
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            var writeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var exportPath = Path.Combine(Path.GetTempPath(), $"moxi-slow-export-{Guid.NewGuid():N}.md");
+            var slowDialog = new SlowFileDialogService(
+                exportPath,
+                writeGate.Task);
+
+            var dataSvc = new DataManagementService(
+                h.SettingsService, h.Clipboard, h.Shelf, h.Notes, h.Timer,
+                new FakeDiagnosticEnvProvider(), slowDialog, h.ClipboardSvc,
+                h.StartupSvc, h.ShortcutSvc,
+                Path.Combine(h.RootDir, "settings.json"),
+                Path.Combine(h.RootDir, "notes", "notes.dat"),
+                Path.Combine(h.RootDir, "timer.json"),
+                h.RootDir);
+
+            using var settingsVm = new SettingsViewModel(
+                h.SettingsService,
+                clipboardViewModel: h.Clipboard,
+                startupService: h.StartupSvc,
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: dataSvc,
+                uiDispatch: a => a());
+
+            var exportTask = settingsVm.Privacy!.ExportNotesMarkdownCommand.ExecuteAsync(null);
+            Assert.True(settingsVm.HasPendingChanges);
+
+            var flushTask = settingsVm.FlushPendingAsync();
+            Assert.False(flushTask.IsCompleted);
+
+            writeGate.SetResult();
+            await exportTask;
+            Assert.True(await flushTask);
+            Assert.False(settingsVm.HasPendingChanges);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DiagnosticReport_CopyAndAllowlist_ExcludesSensitiveValuesAndHandlesContention()
+    {
+        var h = CreateHarness();
+        try
+        {
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "SECRET_SYNTHETIC_NOTE_TEXT";
+            h.Clipboard.EnableCommand.Execute(null);
+            h.ClipboardSvc.SimulateCapture("SECRET_SYNTHETIC_CLIPBOARD_TEXT");
+
+            // Disabled / enabled / paused copy succeeds without leaking sensitive values
+            var report = h.DataSvc.GenerateDiagnosticReport();
+            Assert.DoesNotContain("SECRET_SYNTHETIC_NOTE_TEXT", report, StringComparison.Ordinal);
+            Assert.DoesNotContain("SECRET_SYNTHETIC_CLIPBOARD_TEXT", report, StringComparison.Ordinal);
+            Assert.DoesNotContain(h.RootDir, report, StringComparison.OrdinalIgnoreCase);
+
+            h.PrivacyVm.GenerateDiagnosticReport();
+            h.PrivacyVm.CopyDiagnosticReport();
+            Assert.Equal("Copied diagnostic report to clipboard.", h.PrivacyVm.DiagnosticCopyStatus);
+            Assert.Equal(report.Length > 0, !string.IsNullOrEmpty(h.ClipboardSvc.LastWrittenText));
+
+            // Paused monitoring still allows copying
+            h.Clipboard.TogglePauseCommand.Execute(null);
+            h.PrivacyVm.CopyDiagnosticReport();
+            Assert.Equal("Copied diagnostic report to clipboard.", h.PrivacyVm.DiagnosticCopyStatus);
+        }
+        finally
+        {
+            h.PrivacyVm.Dispose();
+            h.Notes.Dispose();
+            h.Timer.Dispose();
+            Directory.Delete(h.RootDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SettingsWindow_PrivacyConfirmation_FocusesCancelAndDismissesOnEscape()
+    {
+        AccessibilityTests.EnsureSharedStaDispatcher().Invoke(() =>
+        {
+            var h = CreateHarness();
+            try
+            {
+                h.SettingsService.LoadAsync().GetAwaiter().GetResult();
+                using var settingsVm = new SettingsViewModel(
+                    h.SettingsService,
+                    clipboardViewModel: h.Clipboard,
+                    startupService: h.StartupSvc,
+                    shortcutRegistrationService: h.ShortcutSvc,
+                    dataManagementService: h.DataSvc);
+
+                var win = new Moxi.App.Views.SettingsWindow(settingsVm, _ => { })
+                {
+                    Width = 780,
+                    Height = 560,
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                    Left = -20000,
+                    Top = 0,
+                    ShowInTaskbar = false,
+                };
+                try
+                {
+                    win.Show();
+                    settingsVm.SelectedSection = SettingsSectionId.Privacy;
+                    win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                    settingsVm.Privacy!.RequestDeleteNotesConfirmationCommand.Execute(null);
+                    win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Input);
+                    Assert.True(settingsVm.Privacy.HasPendingConfirmation);
+
+                    var cancelBtn = win.FindName("PrivacyConfirmationCancelButton") as System.Windows.Controls.Button;
+                    Assert.NotNull(cancelBtn);
+                    Assert.True(cancelBtn!.IsKeyboardFocused || cancelBtn.IsFocused);
+
+                    // Simulate Escape key on window (PreviewKeyDown)
+                    var source = System.Windows.PresentationSource.FromVisual(win);
+                    Assert.NotNull(source);
+                    var escArgs = new System.Windows.Input.KeyEventArgs(
+                        System.Windows.Input.Keyboard.PrimaryDevice,
+                        source!,
+                        0,
+                        System.Windows.Input.Key.Escape)
+                    {
+                        RoutedEvent = System.Windows.UIElement.PreviewKeyDownEvent,
+                    };
+                    win.RaiseEvent(escArgs);
+                    win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Input);
+
+                    Assert.False(settingsVm.Privacy.HasPendingConfirmation);
+                }
+                finally
+                {
+                    win.ForceCloseWithoutPrompt();
+                    win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+            }
+            finally
+            {
+                h.PrivacyVm.Dispose();
+                h.Notes.Dispose();
+                h.Timer.Dispose();
+                Directory.Delete(h.RootDir, recursive: true);
+            }
+        });
+    }
+
+    private sealed class SlowFileDialogService(string targetPath, Task writeGate) : IDataFileDialogService
+    {
+        public Task<string?> PromptSaveFileAsync(string defaultFileName, string filter, string title) =>
+            Task.FromResult<string?>(targetPath);
+
+        public async Task WriteUtf8AtomicAsync(string destinationPath, string content, CancellationToken cancellationToken = default)
+        {
+            await writeGate.ConfigureAwait(false);
+        }
+    }
 }

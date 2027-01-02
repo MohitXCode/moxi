@@ -11,9 +11,11 @@ public sealed partial class AboutSettingsViewModel
 {
     public const string RepositoryUrl = "https://github.com/MohitXCode/moxi";
     public const string IssuesUrl = "https://github.com/MohitXCode/moxi/issues";
+    public const string SecurityUrl = "https://github.com/MohitXCode/moxi/blob/main/SECURITY.md";
     public const string ChangelogUrl = "https://github.com/MohitXCode/moxi/blob/main/CHANGELOG.md";
     public const string DocsUrl = "https://github.com/MohitXCode/moxi/tree/main/docs";
     public const string LicenseUrl = "https://github.com/MohitXCode/moxi/blob/main/LICENSE";
+    public const string PrivacyPolicyUrl = "https://github.com/MohitXCode/moxi/blob/main/PRIVACY.md";
     public const string NoticesUrl = "https://github.com/MohitXCode/moxi/blob/main/THIRD_PARTY_NOTICES.md";
 
     public string ProductName { get; } = "Moxi";
@@ -25,9 +27,9 @@ public sealed partial class AboutSettingsViewModel
     public string DevelopmentStatus { get; } = "Pre-Alpha";
 
     public string Description { get; } =
-        "A lightweight, local-first native Windows desktop notch providing quick access to everyday productivity tools with zero telemetry or cloud accounts.";
+        "A lightweight, open-source dynamic notch for Windows with local-first tools, zero telemetry, and no cloud accounts.";
 
-    public string LicenseText { get; } = "MIT License · Open Source";
+    public string LicenseText { get; } = "MIT License";
 
     [RelayCommand]
     private static void OpenUrl(string? url)
