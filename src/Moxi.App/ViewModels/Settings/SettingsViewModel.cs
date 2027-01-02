@@ -91,6 +91,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                     General.DiscardPendingChanges();
                     Appearance.DiscardPendingChanges();
                     Widgets.DiscardPendingChanges();
+                    Behavior?.DiscardPendingChanges();
+                    Shortcuts.DiscardPendingChanges();
                 })
             : null;
         About = new AboutSettingsViewModel();
