@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using Moxi.App.Services;
 using Moxi.App.ViewModels;
@@ -117,6 +118,84 @@ public sealed class SettingsAcceptanceTests
     }
 
     [Fact]
+    public async Task CrossPage_ResetDuringActiveStorageWrite_NoObsoleteValuesOrStaleCallbacks()
+    {
+        var writeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new ControlledSettingsStore(new MoxiSettings());
+        var h = CreatePrivacyHarness(store: store);
+        try
+        {
+            await h.SettingsService.LoadAsync();
+            var queued = new ConcurrentQueue<Action>();
+            using var vm = new SettingsViewModel(
+                h.SettingsService,
+                debounceDelay: TimeSpan.FromMilliseconds(250),
+                uiDispatch: a => queued.Enqueue(a),
+                startupService: h.StartupSvc,
+                windowService: new StubWindowService(),
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: h.DataSvc,
+                clipboardViewModel: h.Clipboard);
+
+            // First persist a non-default shortcut so both Behavior and Shortcuts have non-default state
+            var customGesture = new ShortcutGesture(ShortcutModifiers.Control | ShortcutModifiers.Shift, 0x4D);
+            var prepTask = vm.Shortcuts.ApplyRecordedGestureAsync(ShortcutAction.ToggleExpand, customGesture);
+            while (!prepTask.IsCompleted)
+            {
+                while (queued.TryDequeue(out var next))
+                {
+                    next();
+                }
+                await Task.Yield();
+            }
+            Assert.True(await prepTask);
+
+            // Arm the store gate and start an active storage write, waiting until it genuinely enters SaveAsync
+            store.DelayNextSave = writeGate;
+            store.OnSaveEntered = writeEntered;
+            vm.Behavior!.HorizontalOffsetDip = -200;
+            var flushTask = vm.FlushPendingAsync();
+            await writeEntered.Task;
+
+            // Request preference reset while the storage write is active and incomplete
+            vm.Privacy!.RequestResetPreferencesConfirmationCommand.Execute(null);
+            var confirmTask = vm.Privacy.ConfirmPendingActionAsync();
+
+            // Release the delayed write gate so both active write and reset complete safely
+            writeGate.SetResult();
+
+            while (!flushTask.IsCompleted || !confirmTask.IsCompleted)
+            {
+                while (queued.TryDequeue(out var next))
+                {
+                    next();
+                }
+                await Task.Yield();
+            }
+            await flushTask;
+            await confirmTask;
+
+            while (queued.TryDequeue(out var next))
+            {
+                next();
+            }
+
+            var defaultGesture = ShortcutSettings.CreateDefault().GetBinding(ShortcutAction.ToggleExpand).Gesture;
+            Assert.Equal(0, h.SettingsService.Current.Behavior.HorizontalOffsetDip);
+            Assert.Equal(0, vm.Behavior.HorizontalOffsetDip);
+            Assert.Equal(defaultGesture, h.SettingsService.Current.Shortcuts.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+            Assert.Equal(defaultGesture, vm.Shortcuts.Items.First(b => b.Action == ShortcutAction.ToggleExpand).Gesture);
+            Assert.Equal(defaultGesture, h.ShortcutSvc.LastAppliedAll?.GetBinding(ShortcutAction.ToggleExpand).Gesture);
+            Assert.False(h.StartupSvc.LastEnabled);
+        }
+        finally
+        {
+            CleanupPrivacyHarness(h);
+        }
+    }
+
+    [Fact]
     public async Task CrossPage_ResetDuringDelayedWrite_OlderCallbackCannotRestoreObsoleteValues()
     {
         var h = CreatePrivacyHarness();
@@ -173,7 +252,7 @@ public sealed class SettingsAcceptanceTests
         using var service = new MoxiSettingsService(store);
         await service.LoadAsync();
 
-        using var vm = new SettingsViewModel(
+        var vm = new SettingsViewModel(
             service,
             debounceDelay: TimeSpan.FromMilliseconds(15),
             uiDispatch: a => a(),
@@ -189,6 +268,24 @@ public sealed class SettingsAcceptanceTests
         vm.SelectedSection = SettingsSectionId.Appearance;
         Assert.True(vm.HasSaveError);
 
+        // Attempt shutdown through ShutdownCoordinator and choose Cancel
+        var timerCancelled = false;
+        var canExit = await ShutdownCoordinator.RunAsync(
+            hasUnsavedNotes: () => false,
+            flushNotesAsync: () => Task.FromResult(true),
+            promptNotesFailure: () => ShutdownFailureChoice.Cancel,
+            flushTimerAsync: () => Task.FromResult(true),
+            promptTimerFailure: () => ShutdownFailureChoice.Cancel,
+            cancelTimerShutdown: () => timerCancelled = true,
+            flushSettingsAsync: () => vm.FlushPendingAsync(),
+            promptSettingsFailure: () => ShutdownFailureChoice.Cancel,
+            hasUnsavedSettings: () => vm.HasPendingChanges);
+
+        Assert.False(canExit);
+        Assert.False(timerCancelled);
+        Assert.True(vm.HasPendingChanges);
+        Assert.True(vm.HasSaveError);
+
         // Discard restores authoritative state
         var discard = await vm.DiscardPendingChangesAsync();
         Assert.True(discard.Succeeded);
@@ -201,6 +298,21 @@ public sealed class SettingsAcceptanceTests
         store.FailSaves = false;
         Assert.True(await vm.FlushPendingAsync());
         Assert.Equal("Light", service.Current.Theme);
+
+        // Dispose and recreate SettingsViewModel reloaded from the isolated authoritative store
+        vm.Dispose();
+        using var reloadedService = new MoxiSettingsService(store);
+        await reloadedService.LoadAsync();
+        using var reopenedVm = new SettingsViewModel(
+            reloadedService,
+            debounceDelay: TimeSpan.FromMilliseconds(15),
+            uiDispatch: a => a(),
+            startupService: new StubStartupService(),
+            windowService: new StubWindowService(),
+            shortcutRegistrationService: new StubShortcutService());
+
+        Assert.Equal("Light", reopenedVm.Appearance.Theme);
+        Assert.True(reopenedVm.General.HoverToExpand);
     }
 
     [Fact]
@@ -321,17 +433,34 @@ public sealed class SettingsAcceptanceTests
     [Fact]
     public async Task PrivacyConfirmation_HarmlessTimerTick_DoesNotTriggerReconfirmation()
     {
-        var h = CreatePrivacyHarness();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero));
+        var h = CreatePrivacyHarness(timeProvider: clock);
         try
         {
             await h.Timer.InitializeAsync();
             await h.Timer.StartOrPauseCommand.ExecuteAsync(null);
-            h.PrivacyVm.RequestResetTimerConfirmationCommand.Execute(null);
+            Assert.Equal("25:00", h.Timer.TimeRemainingText);
 
-            // Harmless tick does not change IsTimerActive
+            h.PrivacyVm.RequestResetTimerConfirmationCommand.Execute(null);
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+
+            // Advance controlled timer clock: remaining time changes, same session remains active
+            clock.Advance(TimeSpan.FromSeconds(5));
+            h.Timer.RefreshVisualTick();
+            Assert.Equal("24:55", h.Timer.TimeRemainingText);
+            Assert.True(h.DataSvc.IsTimerActive);
+
+            // Harmless tick does not request renewed confirmation
             await h.PrivacyVm.ConfirmPendingActionAsync();
             Assert.False(h.PrivacyVm.HasPendingConfirmation);
             Assert.False(h.DataSvc.IsTimerActive);
+
+            // Material session change (idle -> active) after opening confirmation DOES require renewed confirmation
+            h.PrivacyVm.RequestResetTimerConfirmationCommand.Execute(null);
+            await h.Timer.StartOrPauseCommand.ExecuteAsync(null);
+            await h.PrivacyVm.ConfirmPendingActionAsync();
+            Assert.True(h.PrivacyVm.HasPendingConfirmation);
+            Assert.Contains("Focus Timer is now active", h.PrivacyVm.ConfirmationTitle);
         }
         finally
         {
@@ -340,18 +469,60 @@ public sealed class SettingsAcceptanceTests
     }
 
     [Fact]
-    public void SettingsSearchCatalog_AllRegisteredItems_ResolveToValidSectionsAndNeverTriggerActions()
+    public async Task SettingsSearch_SelectingAllResults_NavigatesWithoutTriggeringSideEffects()
     {
-        Assert.NotEmpty(SettingsSearchCatalog.Items);
-        foreach (var item in SettingsSearchCatalog.Items)
+        var h = CreatePrivacyHarness();
+        try
         {
-            var matches = SettingsSearchCatalog.Search(item.Title);
-            Assert.Contains(matches, m => m.Id == item.Id && m.Section == item.Section);
-        }
+            await h.SettingsService.LoadAsync();
+            await h.Notes.InitializeAsync();
+            h.Notes.CreateNoteCommand.Execute(null);
+            h.Notes.EditorText = "Synthetic note";
+            await h.Notes.FlushPendingSaveAsync();
 
-        Assert.Empty(SettingsSearchCatalog.Search("   "));
-        Assert.Empty(SettingsSearchCatalog.Search("!@#$%^&*()_+-=[]{}|;':,./<>?"));
-        Assert.Empty(SettingsSearchCatalog.Search(new string('z', 512)));
+            using var vm = new SettingsViewModel(
+                h.SettingsService,
+                debounceDelay: TimeSpan.FromMilliseconds(15),
+                uiDispatch: a => a(),
+                startupService: h.StartupSvc,
+                windowService: new StubWindowService(),
+                shortcutRegistrationService: h.ShortcutSvc,
+                dataManagementService: h.DataSvc,
+                clipboardViewModel: h.Clipboard);
+
+            var navigatedEvents = new List<SettingsSearchNavigationEventArgs>();
+            vm.SearchNavigated += (_, e) => navigatedEvents.Add(e);
+
+            Assert.NotEmpty(SettingsSearchCatalog.Items);
+            foreach (var item in SettingsSearchCatalog.Items)
+            {
+                vm.SearchText = item.Title;
+                var match = Assert.Single(vm.SearchResults, r => r.Id == item.Id);
+                vm.OpenSearchResult(match);
+
+                Assert.Equal(item.Section, vm.SelectedSection);
+                Assert.Equal(item.Id, vm.HighlightedSettingId);
+                Assert.Contains(navigatedEvents, e => e.Item.Id == item.Id);
+            }
+
+            Assert.Empty(SettingsSearchCatalog.Search("   "));
+            Assert.Empty(SettingsSearchCatalog.Search("!@#$%^&*()_+-=[]{}|;':,./<>?"));
+            Assert.Empty(SettingsSearchCatalog.Search(new string('z', 512)));
+
+            // Verify zero side effects across all instrumented services
+            Assert.Equal(0, h.StartupSvc.SetEnabledCalls);
+            Assert.Equal(0, h.ShortcutSvc.ApplyBindingCalls);
+            Assert.Equal(0, h.ShortcutSvc.ApplyAllCalls);
+            Assert.Equal(0, h.ClipboardSvc.StartMonitoringCalls);
+            Assert.Equal(0, h.FileDialogSvc.PromptSaveFileCalls);
+            Assert.Equal(0, h.FileDialogSvc.WriteCalls);
+            Assert.False(h.PrivacyVm.HasDiagnosticReport);
+            Assert.Single(h.Notes.GetNotesSnapshot());
+        }
+        finally
+        {
+            CleanupPrivacyHarness(h);
+        }
     }
 
     private static void PumpAppDispatcher()
@@ -372,10 +543,13 @@ public sealed class SettingsAcceptanceTests
         StubClipboardService ClipboardSvc,
         StubStartupService StartupSvc,
         StubShortcutService ShortcutSvc,
+        StubFileDialogService FileDialogSvc,
         DataManagementService DataSvc,
         PrivacySettingsViewModel PrivacyVm);
 
-    private static PrivacyHarness CreatePrivacyHarness()
+    private static PrivacyHarness CreatePrivacyHarness(
+        ControlledSettingsStore? store = null,
+        TimeProvider? timeProvider = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"moxi-12f7-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -383,21 +557,22 @@ public sealed class SettingsAcceptanceTests
         var notesPath = Path.Combine(root, "notes", "notes.dat");
         var timerPath = Path.Combine(root, "timer.json");
 
-        var settingsService = new MoxiSettingsService(new ControlledSettingsStore(new MoxiSettings()));
+        var settingsService = new MoxiSettingsService(store ?? new ControlledSettingsStore(new MoxiSettings()));
         var clipSvc = new StubClipboardService();
         var clipVm = new ClipboardViewModel(clipSvc, new ClipboardHistory());
         var shelfVm = new ShelfViewModel(new FileShelf(), new StubShellFileService());
         var notesVm = new NotesViewModel(new NoteBook(), new WindowsNoteStore(notesPath), autosaveDebounceMs: 40);
-        var timerVm = new TimerViewModel(new FocusTimerEngine(), new WindowsFocusTimerStore(timerPath));
+        var timerVm = new TimerViewModel(new FocusTimerEngine(timeProvider), new WindowsFocusTimerStore(timerPath), timeProvider);
         var startupSvc = new StubStartupService();
         var shortcutSvc = new StubShortcutService();
+        var fileDialogSvc = new StubFileDialogService();
         var dataSvc = new DataManagementService(
             settingsService, clipVm, shelfVm, notesVm, timerVm,
-            new StubEnvProvider(), new StubFileDialogService(), clipSvc,
+            new StubEnvProvider(), fileDialogSvc, clipSvc,
             startupSvc, shortcutSvc, settingsPath, notesPath, timerPath, root);
         var privacyVm = new PrivacySettingsViewModel(dataSvc, clipVm, uiDispatch: a => a());
 
-        return new PrivacyHarness(root, settingsService, clipVm, shelfVm, notesVm, timerVm, clipSvc, startupSvc, shortcutSvc, dataSvc, privacyVm);
+        return new PrivacyHarness(root, settingsService, clipVm, shelfVm, notesVm, timerVm, clipSvc, startupSvc, shortcutSvc, fileDialogSvc, dataSvc, privacyVm);
     }
 
     private static void CleanupPrivacyHarness(PrivacyHarness h)
@@ -414,9 +589,11 @@ public sealed class SettingsAcceptanceTests
         private MoxiSettings _s = initial;
         public bool FailSaves { get; set; }
         public TaskCompletionSource? DelayNextSave { get; set; }
+        public TaskCompletionSource? OnSaveEntered { get; set; }
         public Task<MoxiSettings> LoadAsync(CancellationToken ct = default) => Task.FromResult(_s);
         public async Task SaveAsync(MoxiSettings settings, CancellationToken ct = default)
         {
+            OnSaveEntered?.TrySetResult();
             if (DelayNextSave is { } gate)
             {
                 DelayNextSave = null;
@@ -447,16 +624,35 @@ public sealed class SettingsAcceptanceTests
 
     private sealed class StubStartupService : IStartupService
     {
-        public StartupRegistrationResult GetState() => new(true, StartupRegistrationState.Disabled, "Off.");
-        public StartupRegistrationResult SetEnabled(bool enabled) => GetState();
+        public int SetEnabledCalls { get; private set; }
+        public bool LastEnabled { get; private set; }
+        public StartupRegistrationResult GetState() => new(true, LastEnabled ? StartupRegistrationState.Enabled : StartupRegistrationState.Disabled, LastEnabled ? "On." : "Off.");
+        public StartupRegistrationResult SetEnabled(bool enabled)
+        {
+            SetEnabledCalls++;
+            LastEnabled = enabled;
+            return GetState();
+        }
     }
 
     private sealed class StubShortcutService : IShortcutRegistrationService
     {
         public event EventHandler<ShortcutAction>? ShortcutPressed { add { } remove { } }
+        public int ApplyBindingCalls { get; private set; }
+        public int ApplyAllCalls { get; private set; }
+        public ShortcutSettings? LastAppliedAll { get; private set; }
         public IReadOnlyDictionary<ShortcutAction, ShortcutRegistrationStatus> Statuses { get; } = new Dictionary<ShortcutAction, ShortcutRegistrationStatus>();
-        public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding) => new(binding.Action, true, binding.IsAssigned, binding.Gesture, binding.Gesture, 0, null);
-        public IReadOnlyList<ShortcutRegistrationStatus> ApplyAll(ShortcutSettings settings) => settings.Bindings.Select(ApplyBinding).ToArray();
+        public ShortcutRegistrationStatus ApplyBinding(ShortcutBinding binding)
+        {
+            ApplyBindingCalls++;
+            return new(binding.Action, true, binding.IsAssigned, binding.Gesture, binding.Gesture, 0, null);
+        }
+        public IReadOnlyList<ShortcutRegistrationStatus> ApplyAll(ShortcutSettings settings)
+        {
+            ApplyAllCalls++;
+            LastAppliedAll = settings;
+            return settings.Bindings.Select(b => new ShortcutRegistrationStatus(b.Action, true, b.IsAssigned, b.Gesture, b.Gesture, 0, null)).ToArray();
+        }
         public string GetDisplayGesture(ShortcutAction action) => string.Empty;
         public void Dispose() { }
     }
@@ -464,9 +660,10 @@ public sealed class SettingsAcceptanceTests
     private sealed class StubClipboardService : IClipboardService
     {
         public event EventHandler<ClipboardCapture>? TextCaptured;
+        public int StartMonitoringCalls { get; private set; }
         public bool IsMonitoring { get; private set; }
         public bool IsPaused { get; private set; }
-        public bool StartMonitoring() { IsMonitoring = true; return true; }
+        public bool StartMonitoring() { StartMonitoringCalls++; IsMonitoring = true; return true; }
         public void StopMonitoring() { IsMonitoring = false; IsPaused = false; }
         public void SetPaused(bool paused) => IsPaused = paused;
         public void CancelPendingCaptures() { }
@@ -495,7 +692,31 @@ public sealed class SettingsAcceptanceTests
 
     private sealed class StubFileDialogService : IDataFileDialogService
     {
-        public Task<string?> PromptSaveFileAsync(string defaultFileName, string filter, string title) => Task.FromResult<string?>(null);
-        public Task WriteUtf8AtomicAsync(string path, string content, CancellationToken ct = default) => Task.CompletedTask;
+        public int PromptSaveFileCalls { get; private set; }
+        public int WriteCalls { get; private set; }
+        public Task<string?> PromptSaveFileAsync(string defaultFileName, string filter, string title)
+        {
+            PromptSaveFileCalls++;
+            return Task.FromResult<string?>(null);
+        }
+        public Task WriteUtf8AtomicAsync(string path, string content, CancellationToken ct = default)
+        {
+            WriteCalls++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset _now = startUtc;
+        private long _timestampTicks = startUtc.UtcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override long GetTimestamp() => _timestampTicks;
+        public void Advance(TimeSpan delta)
+        {
+            _now = _now.Add(delta);
+            _timestampTicks += delta.Ticks;
+        }
     }
 }
